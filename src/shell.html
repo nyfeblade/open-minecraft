@@ -1,0 +1,1748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Open Minecraft</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  :root {
+    --mc-font: ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+    --mc-stone-dark: #21242b;
+    --mc-stone-mid: #323741;
+    --mc-stone-light: #4a5160;
+    --mc-inv-bg: #c6c6c6;
+    --mc-inv-hi: #ffffff;
+    --mc-inv-lo: #555555;
+    --mc-slot-bg: #8b8b8b;
+    --mc-slot-hi: #ffffff;
+    --mc-slot-lo: #373737;
+    --mc-btn-bg: #6b7280;
+    --mc-btn-hi: #9ca3af;
+    --mc-btn-lo: #374151;
+    --mc-btn-hover: #6c80b5;
+    --mc-green: #3c8527;
+    --mc-green-hi: #6cc349;
+    --mc-green-lo: #235316;
+    --mc-danger: #9e2a2b;
+    --mc-danger-hi: #d65758;
+    --mc-danger-lo: #5c1415;
+    --mc-text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.78);
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #10151f;
+    color: #f3f4f6;
+    font-family: var(--mc-font);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .hidden { display: none !important; }
+  .pixelated { image-rendering: pixelated; image-rendering: crisp-edges; }
+
+  #glcanvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    z-index: 1;
+  }
+
+  /* Full-screen environmental & damage overlays */
+  #underwater-overlay,
+  #lava-overlay,
+  #damage-vignette,
+  #portal-overlay,
+  #sleep-overlay {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 4;
+    transition: opacity 0.14s ease;
+  }
+
+  #underwater-overlay {
+    background: radial-gradient(circle at 50% 50%, rgba(20, 88, 175, 0.28) 28%, rgba(8, 36, 86, 0.78) 100%);
+  }
+  #underwater-overlay.active { opacity: 1; }
+
+  #lava-overlay {
+    background: radial-gradient(circle at 50% 50%, rgba(234, 88, 12, 0.45) 20%, rgba(154, 24, 8, 0.88) 100%);
+  }
+  #lava-overlay.active { opacity: 1; }
+
+  #damage-vignette {
+    z-index: 5;
+    background: radial-gradient(circle at 50% 50%, rgba(220, 38, 38, 0) 42%, rgba(220, 20, 20, 0.68) 100%);
+    transition: opacity 0.08s ease;
+  }
+
+  #portal-overlay {
+    z-index: 6;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 50% 50%, rgba(168, 85, 247, 0.22) 15%, rgba(126, 34, 206, 0.62) 65%, rgba(59, 7, 100, 0.90) 100%);
+    transition: opacity 0.08s linear;
+  }
+  #portal-overlay::before {
+    content: '';
+    position: absolute;
+    inset: -35%;
+    background: repeating-conic-gradient(
+      from 0deg,
+      rgba(192, 132, 252, 0.24) 0deg 22deg,
+      rgba(88, 28, 135, 0.06) 22deg 45deg
+    );
+    animation: portalSwirl 4.2s linear infinite;
+  }
+  @keyframes portalSwirl {
+    from { transform: rotate(0deg) scale(1.02); }
+    50%  { transform: rotate(180deg) scale(1.12); }
+    to   { transform: rotate(360deg) scale(1.02); }
+  }
+
+  #sleep-overlay {
+    z-index: 28;
+    background: radial-gradient(circle at 50% 50%, rgba(8, 10, 20, 0.88) 0%, rgba(3, 5, 12, 0.98) 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.12s linear;
+  }
+  #sleep-overlay .sleep-caption {
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: #e2e8f0;
+    text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.95);
+    padding: 10px 20px;
+    border: 2px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.6);
+  }
+
+  /* Crisp Minecraft Crosshair */
+  #crosshair {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 22px;
+    height: 22px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 10;
+    opacity: 0;
+  }
+  #crosshair.visible { opacity: 0.92; }
+  #crosshair::before,
+  #crosshair::after {
+    content: '';
+    position: absolute;
+    background: #ffffff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.85);
+  }
+  #crosshair::before { top: 10px; left: 2px; width: 18px; height: 2px; }
+  #crosshair::after { top: 2px; left: 10px; width: 2px; height: 18px; }
+
+  #bow-reticle {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 52px;
+    height: 52px;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 11;
+    opacity: 0;
+    transition: opacity 0.08s ease;
+  }
+  #bow-reticle.visible { opacity: 0.95; }
+  #bow-reticle svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.85));
+  }
+
+  /* Minecraft Beveled Panels & Buttons */
+  .mc-panel {
+    background: rgba(24, 27, 34, 0.92);
+    border: 2px solid #0e1015;
+    box-shadow:
+      inset 2px 2px 0 rgba(255, 255, 255, 0.14),
+      inset -2px -2px 0 rgba(0, 0, 0, 0.55),
+      0 14px 36px rgba(0, 0, 0, 0.65);
+  }
+
+  .mc-stone-box {
+    background: #1b1e25;
+    border: 2px solid #0c0e13;
+    box-shadow:
+      inset 2px 2px 0 rgba(0, 0, 0, 0.55),
+      inset -2px -2px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .mc-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 9px 16px;
+    min-height: 36px;
+    font-family: var(--mc-font);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: #f3f4f6;
+    text-shadow: var(--mc-text-shadow);
+    background: linear-gradient(180deg, #747b87 0%, #5e6570 100%);
+    border: 2px solid #0f1116;
+    box-shadow:
+      inset 2px 2px 0 rgba(255, 255, 255, 0.28),
+      inset -2px -2px 0 rgba(0, 0, 0, 0.42);
+    cursor: pointer;
+    outline: none;
+  }
+  .mc-btn:hover:not(:disabled) {
+    background: linear-gradient(180deg, #7a8ec4 0%, #5b6ea3 100%);
+    color: #ffffa0;
+  }
+  .mc-btn:active:not(:disabled) {
+    box-shadow:
+      inset 2px 2px 0 rgba(0, 0, 0, 0.48),
+      inset -2px -2px 0 rgba(255, 255, 255, 0.2);
+    transform: translateY(1px);
+  }
+  .mc-btn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  .mc-btn-primary {
+    background: linear-gradient(180deg, #4b9f32 0%, #367822 100%);
+    box-shadow:
+      inset 2px 2px 0 rgba(167, 243, 128, 0.45),
+      inset -2px -2px 0 rgba(18, 48, 10, 0.58);
+  }
+  .mc-btn-primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, #5ab83d 0%, #428f2a 100%);
+    color: #ffffff;
+  }
+
+  .mc-btn-accent {
+    background: linear-gradient(180deg, #3b7db5 0%, #2a5f8f 100%);
+    box-shadow:
+      inset 2px 2px 0 rgba(147, 197, 253, 0.4),
+      inset -2px -2px 0 rgba(14, 34, 58, 0.58);
+  }
+  .mc-btn-accent:hover:not(:disabled) {
+    background: linear-gradient(180deg, #4a90cc 0%, #3470a6 100%);
+    color: #ffffff;
+  }
+
+  .mc-btn-danger {
+    background: linear-gradient(180deg, #b03a3b 0%, #8a2425 100%);
+    box-shadow:
+      inset 2px 2px 0 rgba(252, 165, 165, 0.35),
+      inset -2px -2px 0 rgba(62, 12, 12, 0.58);
+  }
+  .mc-btn-danger:hover:not(:disabled) {
+    background: linear-gradient(180deg, #c94647 0%, #a02c2d 100%);
+    color: #ffffff;
+  }
+
+  .mc-btn-sm {
+    padding: 5px 10px;
+    min-height: 28px;
+    font-size: 11px;
+  }
+
+  .mc-input {
+    width: 100%;
+    padding: 8px 10px;
+    font-family: var(--mc-font);
+    font-size: 13px;
+    color: #f8fafc;
+    background: #0d1016;
+    border: 2px solid #4b5563;
+    box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.7);
+    outline: none;
+  }
+  .mc-input:focus {
+    border-color: #a3e635;
+  }
+
+  /* ==================== HUD ==================== */
+  #hud {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 12;
+  }
+
+  #mini-hud {
+    position: fixed;
+    top: 10px;
+    left: 10px;
+    padding: 6px 10px;
+    background: rgba(16, 19, 25, 0.68);
+    border: 2px solid rgba(0, 0, 0, 0.75);
+    box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.12);
+    font-size: 11px;
+    line-height: 1.5;
+    color: #e5e7eb;
+    text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.9);
+  }
+  #mini-hud .mini-mode {
+    display: inline-block;
+    padding: 1px 6px;
+    margin-right: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    background: #367822;
+    border: 1px solid #0f1116;
+    color: #f0fdf4;
+  }
+  #mini-hud .mini-mode.creative { background: #2a5f8f; }
+  #mini-hud .mini-hint { color: #9ca3af; font-size: 10px; margin-top: 2px; }
+
+  /* F3 Debug Overlay */
+  #f3-overlay {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    pointer-events: none;
+    z-index: 15;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .f3-col {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .f3-col.right { align-items: flex-end; text-align: right; }
+  .f3-line {
+    display: inline-block;
+    padding: 1px 6px;
+    background: rgba(20, 22, 28, 0.62);
+    color: #f3f4f6;
+    text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.92);
+    white-space: nowrap;
+  }
+
+  /* Bottom HUD: Item Toast + Status Bars + Hotbar */
+  #hud-bottom {
+    position: fixed;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    pointer-events: none;
+  }
+
+  #item-toast {
+    min-height: 20px;
+    padding: 2px 10px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffffff;
+    text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.92);
+    opacity: 0;
+    transition: opacity 0.28s ease;
+    white-space: nowrap;
+  }
+  #item-toast.visible { opacity: 1; }
+
+  #status-bars {
+    width: 414px;
+    max-width: calc(100vw - 24px);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding: 0 2px;
+    margin-bottom: 2px;
+  }
+  .status-left,
+  .status-right {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .status-right { align-items: flex-end; }
+  .icon-row {
+    display: flex;
+    gap: 1px;
+    height: 18px;
+    align-items: center;
+  }
+  .hud-icon {
+    width: 18px;
+    height: 18px;
+    display: block;
+    image-rendering: pixelated;
+    filter: drop-shadow(1px 1px 0 rgba(0, 0, 0, 0.85));
+  }
+  #hearts-bar.low-health .hud-icon {
+    animation: heartJitter 0.35s steps(2) infinite;
+  }
+  @keyframes heartJitter {
+    0% { transform: translateY(0); }
+    50% { transform: translateY(-2px); }
+    100% { transform: translateY(0); }
+  }
+
+  /* Green Segmented XP Bar & Centered Level Number */
+  #xp-bar-wrap {
+    position: relative;
+    width: 414px;
+    max-width: calc(100vw - 24px);
+    height: 12px;
+    margin-bottom: 1px;
+    display: flex;
+    align-items: flex-end;
+  }
+  #xp-bar-track {
+    position: relative;
+    width: 100%;
+    height: 9px;
+    background: #172312;
+    border: 2px solid #090c0a;
+    box-shadow:
+      inset 0 1px 0 rgba(0, 0, 0, 0.75),
+      0 1px 0 rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+  #xp-bar-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 0%;
+    background: linear-gradient(180deg, #a3ff3a 0%, #65df22 55%, #3ea112 100%);
+    box-shadow: 0 0 6px rgba(128, 255, 32, 0.55);
+    transition: width 0.12s linear;
+  }
+  #xp-bar-segments {
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(
+      90deg,
+      transparent 0,
+      transparent calc(100% / 18 - 1px),
+      rgba(9, 14, 10, 0.72) calc(100% / 18 - 1px),
+      rgba(9, 14, 10, 0.72) calc(100% / 18)
+    );
+    pointer-events: none;
+  }
+  #xp-level {
+    position: absolute;
+    left: 50%;
+    bottom: 4px;
+    transform: translateX(-50%);
+    z-index: 3;
+    font-size: 13px;
+    font-weight: 900;
+    line-height: 1;
+    color: #80ff20;
+    text-shadow:
+      1px 0 0 #0a1406,
+      -1px 0 0 #0a1406,
+      0 1px 0 #0a1406,
+      0 -1px 0 #0a1406,
+      1px 2px 0 #060b04;
+    pointer-events: none;
+  }
+
+  /* 9-Slot Dark Beveled Hotbar */
+  #hotbar {
+    display: flex;
+    gap: 2px;
+    padding: 4px;
+    background: rgba(24, 26, 32, 0.86);
+    border: 2px solid #0b0d11;
+    box-shadow:
+      inset 2px 2px 0 rgba(255, 255, 255, 0.14),
+      inset -2px -2px 0 rgba(0, 0, 0, 0.62),
+      0 6px 20px rgba(0, 0, 0, 0.55);
+    pointer-events: auto;
+  }
+
+  .hotbar-slot {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    background: rgba(54, 58, 68, 0.72);
+    border: 2px solid #181a20;
+    box-shadow:
+      inset 2px 2px 0 rgba(0, 0, 0, 0.55),
+      inset -2px -2px 0 rgba(255, 255, 255, 0.12);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .hotbar-slot.active {
+    border-color: #f8fafc;
+    background: rgba(110, 120, 140, 0.55);
+    box-shadow:
+      0 0 0 2px #111318,
+      inset 2px 2px 0 rgba(255, 255, 255, 0.45),
+      inset -2px -2px 0 rgba(0, 0, 0, 0.45);
+    z-index: 2;
+  }
+  .hotbar-slot .slot-key {
+    position: absolute;
+    top: 1px;
+    left: 3px;
+    font-size: 9px;
+    font-weight: 700;
+    color: rgba(226, 232, 240, 0.6);
+    text-shadow: 1px 1px 0 #000;
+    pointer-events: none;
+  }
+
+  /* Shared Item Graphic / Count / Durability inside any Slot */
+  .slot-icon {
+    width: 32px;
+    height: 32px;
+    pointer-events: none;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    display: block;
+  }
+  .slot-fallback {
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 800;
+    color: #ffffff;
+    text-shadow: 1px 1px 0 #000;
+    border: 1px solid rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+  }
+  .slot-count {
+    position: absolute;
+    right: 3px;
+    bottom: 2px;
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1;
+    color: #ffffff;
+    text-shadow: 1px 1px 0 #000, -1px 0 0 rgba(0,0,0,0.6);
+    pointer-events: none;
+  }
+  .slot-durability {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    bottom: 3px;
+    height: 4px;
+    background: #111111;
+    pointer-events: none;
+  }
+  .slot-durability-fill {
+    height: 100%;
+    background: #4ade80;
+  }
+
+  /* ==================== CHAT & COMMANDS ==================== */
+  #chat-wrap {
+    position: fixed;
+    left: 12px;
+    bottom: 138px;
+    width: min(440px, calc(100vw - 24px));
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: none;
+  }
+  #chat-log {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 220px;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    pointer-events: none;
+  }
+  #chat-log::-webkit-scrollbar {
+    display: none;
+  }
+  #chat-wrap.chat-open #chat-log {
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.35) rgba(0, 0, 0, 0.25);
+    pointer-events: auto;
+  }
+  #chat-wrap.chat-open #chat-log::-webkit-scrollbar {
+    display: block;
+    width: 6px;
+  }
+  #chat-wrap.chat-open #chat-log::-webkit-scrollbar-track {
+    background: rgba(0, 0, 0, 0.25);
+  }
+  #chat-wrap.chat-open #chat-log::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.35);
+  }
+  .chat-msg {
+    padding: 4px 8px;
+    background: rgba(12, 14, 18, 0.72);
+    color: #f3f4f6;
+    font-size: 12px;
+    line-height: 1.4;
+    text-shadow: 1px 1px 0 #000;
+    border-left: 2px solid rgba(255, 255, 255, 0.25);
+    word-break: break-word;
+    transition: opacity 0.6s ease;
+  }
+  .chat-msg.faded { opacity: 0; }
+  #chat-wrap.chat-open .chat-msg.faded { opacity: 0.92; }
+  .chat-msg.sys { color: #fde68a; border-left-color: #f59e0b; }
+  .chat-msg.err { color: #fca5a5; border-left-color: #ef4444; }
+  .chat-msg.ok  { color: #bbf7d0; border-left-color: #22c55e; }
+
+  #chat-input-wrap {
+    display: flex;
+    gap: 6px;
+    pointer-events: auto;
+  }
+  #chat-input {
+    flex: 1;
+    padding: 8px 10px;
+    font-family: var(--mc-font);
+    font-size: 13px;
+    color: #ffffff;
+    background: rgba(10, 12, 16, 0.9);
+    border: 2px solid #9ca3af;
+    outline: none;
+  }
+  #chat-input:focus { border-color: #fef08a; }
+
+  /* ==================== TITLE / WORLD SELECT SCREEN ==================== */
+  #title-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    background: radial-gradient(circle at 50% 30%, rgba(10, 15, 26, 0.22) 0%, rgba(7, 10, 18, 0.62) 100%);
+    overflow-y: auto;
+  }
+
+  .title-header {
+    position: relative;
+    text-align: center;
+    margin-bottom: 14px;
+  }
+  .mc-logo {
+    margin: 0;
+    font-size: clamp(32px, 5vw, 54px);
+    font-weight: 900;
+    letter-spacing: 0.1em;
+    color: #e2e8f0;
+    text-transform: uppercase;
+    text-shadow:
+      0 2px 0 #94a3b8,
+      0 4px 0 #475569,
+      0 6px 0 #1e293b,
+      0 8px 0 #0f172a,
+      0 14px 26px rgba(0, 0, 0, 0.78);
+    line-height: 1.05;
+  }
+  .mc-logo span {
+    color: #86efac;
+    text-shadow:
+      0 2px 0 #4ade80,
+      0 4px 0 #15803d,
+      0 6px 0 #14532d,
+      0 8px 0 #052e16,
+      0 14px 26px rgba(0, 0, 0, 0.78);
+  }
+  .title-splash {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 13px;
+    font-weight: 800;
+    color: #fde047;
+    text-shadow: 2px 2px 0 #3f3f00;
+    animation: splashPulse 1.6s ease-in-out infinite;
+  }
+  @keyframes splashPulse {
+    0%, 100% { transform: scale(1) rotate(-2deg); }
+    50% { transform: scale(1.07) rotate(-2deg); }
+  }
+
+  .quick-play-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  #fatal-error-box {
+    max-width: 780px;
+    width: 100%;
+    margin-bottom: 12px;
+    padding: 10px 14px;
+    background: rgba(153, 27, 27, 0.9);
+    border: 2px solid #fca5a5;
+    color: #fee2e2;
+    font-size: 12px;
+  }
+
+  .title-shell {
+    width: min(860px, 100%);
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 14px;
+    padding: 16px;
+  }
+  @media (max-width: 760px) {
+    .title-shell { grid-template-columns: 1fr; }
+  }
+
+  .title-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .section-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    border-bottom: 2px solid rgba(255, 255, 255, 0.1);
+  }
+  .section-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #e5e7eb;
+    text-shadow: 1px 1px 0 #000;
+  }
+
+  #world-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 280px;
+    overflow-y: auto;
+    padding: 8px;
+    min-height: 160px;
+  }
+  .world-empty {
+    margin: auto;
+    text-align: center;
+    color: #9ca3af;
+    font-size: 12px;
+    padding: 20px 10px;
+    line-height: 1.5;
+  }
+  .world-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 10px;
+    background: rgba(45, 51, 63, 0.85);
+    border: 2px solid #101319;
+    box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .world-card:hover {
+    background: rgba(60, 70, 88, 0.92);
+    border-color: #94a3b8;
+  }
+  .world-meta { min-width: 0; flex: 1; }
+  .world-name {
+    font-size: 13px;
+    font-weight: 800;
+    color: #f8fafc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .world-sub {
+    margin-top: 3px;
+    font-size: 11px;
+    color: #cbd5e1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .mode-pill {
+    display: inline-block;
+    padding: 1px 5px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    border: 1px solid #000;
+    background: #367822;
+    color: #ecfdf5;
+  }
+  .mode-pill.creative { background: #2a5f8f; }
+  .world-actions {
+    display: flex;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .form-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #cbd5e1;
+    letter-spacing: 0.05em;
+  }
+  .mode-toggle {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .mode-toggle .mc-btn.selected {
+    outline: 2px solid #fde047;
+    color: #ffffa0;
+  }
+  .title-footer {
+    margin-top: 10px;
+    font-size: 11px;
+    color: rgba(226, 232, 240, 0.78);
+    text-shadow: 1px 1px 0 #000;
+    text-align: center;
+  }
+
+  /* ==================== PAUSE / SETTINGS / CONTROLS ==================== */
+  #pause-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(8, 10, 16, 0.62);
+  }
+  .pause-card {
+    width: min(460px, 100%);
+    padding: 20px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .pause-title {
+    margin: 0 0 4px;
+    text-align: center;
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-shadow: var(--mc-text-shadow);
+  }
+  .pause-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .setting-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 12px;
+    align-items: center;
+    padding: 6px 8px;
+    background: rgba(15, 18, 24, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .setting-row label {
+    font-size: 12px;
+    font-weight: 700;
+    color: #e5e7eb;
+  }
+  .setting-val {
+    font-size: 12px;
+    font-weight: 800;
+    color: #fde047;
+    min-width: 48px;
+    text-align: right;
+  }
+  .setting-row input[type="range"] {
+    grid-column: 1 / -1;
+    width: 100%;
+    accent-color: #4ade80;
+    cursor: pointer;
+  }
+  .setting-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 10px;
+    background: rgba(15, 18, 24, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .controls-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+    padding: 10px;
+    font-size: 11px;
+  }
+  .ctrl-pair {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .kbd {
+    padding: 1px 6px;
+    background: #111318;
+    border: 1px solid #6b7280;
+    color: #fef08a;
+    font-size: 10px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+
+  /* ==================== MODAL SCREENS (INVENTORY / CRAFTING / FURNACE / CHEST / CREATIVE) ==================== */
+  #modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    background: rgba(8, 10, 16, 0.66);
+  }
+
+  .modal-layout {
+    display: flex;
+    align-items: stretch;
+    gap: 10px;
+    max-width: 98vw;
+    max-height: 94vh;
+  }
+
+  /* Classic Minecraft Stone Inventory Window */
+  #modal-window,
+  #recipe-book-panel {
+    background: var(--mc-inv-bg);
+    color: #262626;
+    border: 3px solid #1a1a1a;
+    box-shadow:
+      inset 3px 3px 0 var(--mc-inv-hi),
+      inset -3px -3px 0 var(--mc-inv-lo),
+      0 18px 44px rgba(0, 0, 0, 0.72);
+    padding: 12px 14px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: auto;
+  }
+
+  #recipe-book-panel {
+    width: 270px;
+    max-height: 510px;
+  }
+
+  .modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .modal-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    color: #2f2f2f;
+    letter-spacing: 0.03em;
+  }
+  .modal-close-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    min-height: 26px;
+    font-size: 14px;
+    line-height: 1;
+  }
+
+  .modal-tabs {
+    display: flex;
+    gap: 6px;
+  }
+  .modal-tab {
+    padding: 5px 10px;
+    font-family: var(--mc-font);
+    font-size: 11px;
+    font-weight: 800;
+    color: #262626;
+    background: #a3a3a3;
+    border: 2px solid #262626;
+    box-shadow: inset 2px 2px 0 #d4d4d4, inset -2px -2px 0 #525252;
+    cursor: pointer;
+  }
+  .modal-tab.active {
+    background: #d8d8d8;
+    box-shadow: inset 2px 2px 0 #ffffff, inset -2px -2px 0 #737373;
+  }
+
+  /* Sunken Minecraft Item Slot */
+  .inv-slot {
+    position: relative;
+    width: 42px;
+    height: 42px;
+    background: var(--mc-slot-bg);
+    border: 2px solid transparent;
+    border-top-color: var(--mc-slot-lo);
+    border-left-color: var(--mc-slot-lo);
+    border-right-color: var(--mc-slot-hi);
+    border-bottom-color: var(--mc-slot-hi);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .inv-slot:hover {
+    background: #a5a5a5;
+  }
+  .inv-slot.output-slot {
+    width: 48px;
+    height: 48px;
+  }
+  .inv-slot.active-hotbar {
+    outline: 2px solid #16a34a;
+    outline-offset: -2px;
+  }
+
+  .slot-grid-9 {
+    display: grid;
+    grid-template-columns: repeat(9, 42px);
+    gap: 2px;
+  }
+  .slot-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 42px);
+    gap: 2px;
+  }
+  .slot-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, 42px);
+    gap: 2px;
+  }
+
+  .inv-section-label {
+    font-size: 11px;
+    font-weight: 800;
+    color: #404040;
+    margin-bottom: 4px;
+  }
+  .inv-divider {
+    height: 2px;
+    background: #9ca3af;
+    border-bottom: 1px solid #ffffff;
+    margin: 2px 0;
+  }
+
+  /* Crafting Layout */
+  .craft-area {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 8px 4px;
+  }
+  .inv-top-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 2px;
+  }
+  .armor-column-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  #armor-slots-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .inv-slot.armor-slot::before {
+    content: attr(data-placeholder);
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: rgba(45, 45, 45, 0.55);
+    pointer-events: none;
+  }
+  .inv-slot.armor-slot.filled::before {
+    display: none;
+  }
+  #inv-armor-badge {
+    padding: 2px 6px;
+    background: #2f343d;
+    border: 1px solid #1a1a1a;
+    color: #e2e8f0;
+    font-size: 10px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+  #inv-armor-badge span { color: #93c5fd; }
+  .player-badge-box {
+    flex: 1;
+    padding: 10px 12px;
+    background: #3b3f47;
+    color: #f3f4f6;
+    border: 2px solid #262626;
+    box-shadow: inset 2px 2px 0 rgba(0,0,0,0.45);
+    font-size: 11px;
+    line-height: 1.65;
+  }
+  .player-badge-box strong { color: #fde047; }
+
+  .mc-arrow {
+    position: relative;
+    width: 44px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    font-weight: 900;
+    color: #525252;
+  }
+
+  /* Furnace Progress UI */
+  .furnace-area {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    padding: 10px 6px;
+  }
+  .furnace-left {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .furnace-flame-box {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    background: #525252;
+    border: 2px solid #262626;
+    overflow: hidden;
+  }
+  #furnace-flame-fill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 0%;
+    background: linear-gradient(180deg, #fef08a 0%, #f97316 55%, #dc2626 100%);
+    transition: height 0.1s linear;
+  }
+  .furnace-flame-glyph {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 900;
+    color: #1f2937;
+  }
+  .furnace-arrow-box {
+    position: relative;
+    width: 64px;
+    height: 22px;
+    background: #6b6b6b;
+    border: 2px solid #262626;
+    overflow: hidden;
+  }
+  #furnace-arrow-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 0%;
+    background: linear-gradient(90deg, #facc15 0%, #ffffff 100%);
+    transition: width 0.1s linear;
+  }
+  .furnace-arrow-label {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 900;
+    color: #1f2937;
+  }
+
+  /* Creative Item Picker */
+  .creative-toolbar {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .creative-toolbar input {
+    flex: 1;
+    padding: 5px 8px;
+    font-family: var(--mc-font);
+    font-size: 12px;
+    background: #2b2f38;
+    color: #f8fafc;
+    border: 2px solid #262626;
+    outline: none;
+  }
+  #creative-grid {
+    display: grid;
+    grid-template-columns: repeat(9, 42px);
+    gap: 2px;
+    max-height: 228px;
+    overflow-y: auto;
+    padding: 4px;
+    background: #737373;
+    border: 2px solid #373737;
+  }
+
+  /* Recipe Book Sidebar */
+  .recipe-controls {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .recipe-controls input {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 7px;
+    font-family: var(--mc-font);
+    font-size: 11px;
+    background: #2b2f38;
+    color: #f8fafc;
+    border: 2px solid #262626;
+    outline: none;
+  }
+  #recipe-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+    flex: 1;
+    padding: 4px;
+    background: #8b8b8b;
+    border: 2px solid #373737;
+  }
+  .recipe-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    background: #b5b5b5;
+    border: 2px solid #404040;
+    box-shadow: inset 1px 1px 0 #e5e5e5;
+    cursor: pointer;
+    text-align: left;
+    font-family: var(--mc-font);
+  }
+  .recipe-row:hover { background: #d4d4d4; }
+  .recipe-row.craftable {
+    background: #d9f99d;
+    border-color: #3f6212;
+  }
+  .recipe-row.craftable:hover { background: #ecfccb; }
+  .recipe-row.locked { opacity: 0.62; }
+  .recipe-row .slot-icon,
+  .recipe-row .slot-fallback {
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+  }
+  .recipe-info { min-width: 0; flex: 1; }
+  .recipe-name {
+    font-size: 11px;
+    font-weight: 800;
+    color: #171717;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .recipe-reqs {
+    font-size: 10px;
+    color: #404040;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Floating Cursor Item & Tooltip */
+  #cursor-item {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 40px;
+    height: 40px;
+    pointer-events: none;
+    z-index: 60;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #item-tooltip {
+    position: fixed;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    z-index: 65;
+    padding: 5px 9px;
+    background: rgba(16, 4, 24, 0.94);
+    border: 2px solid #581c87;
+    box-shadow: 0 0 0 2px #0f0318;
+    color: #f8fafc;
+    font-size: 12px;
+    line-height: 1.35;
+    white-space: nowrap;
+  }
+  #item-tooltip .tt-sub {
+    display: block;
+    font-size: 10px;
+    color: #a1a1aa;
+  }
+
+  /* ==================== DEATH SCREEN ==================== */
+  #death-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: rgba(130, 14, 14, 0.72);
+    text-align: center;
+    padding: 20px;
+  }
+  .death-heading {
+    margin: 0;
+    font-size: clamp(36px, 6vw, 56px);
+    font-weight: 900;
+    color: #ffffff;
+    text-shadow: 3px 3px 0 #3f0a0a;
+  }
+  #death-cause {
+    font-size: 15px;
+    color: #fee2e2;
+    text-shadow: 1px 1px 0 #000;
+  }
+  #death-coords {
+    font-size: 12px;
+    color: #fecaca;
+    text-shadow: 1px 1px 0 #000;
+  }
+  .death-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  /* Top Toast Banner */
+  #toast-banner {
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 70;
+    padding: 7px 14px;
+    background: rgba(20, 24, 32, 0.92);
+    border: 2px solid #4ade80;
+    color: #f0fdf4;
+    font-size: 12px;
+    font-weight: 700;
+    text-shadow: 1px 1px 0 #000;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.22s ease;
+  }
+  #toast-banner.visible { opacity: 1; }
+</style>
+</head>
+<body>
+  <canvas id="glcanvas"></canvas>
+
+  <div id="underwater-overlay"></div>
+  <div id="lava-overlay"></div>
+  <div id="damage-vignette"></div>
+  <div id="portal-overlay"></div>
+  <div id="sleep-overlay" class="hidden"><div class="sleep-caption">Sleeping until dawn...</div></div>
+  <div id="crosshair"></div>
+  <div id="bow-reticle" aria-hidden="true">
+    <svg viewBox="0 0 52 52">
+      <circle cx="26" cy="26" r="18" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
+      <circle id="bow-reticle-arc" cx="26" cy="26" r="18" fill="none" stroke="#fde047" stroke-width="2.5" stroke-linecap="square" stroke-dasharray="113.1" stroke-dashoffset="113.1" transform="rotate(-90 26 26)"/>
+      <line id="bow-tick-t" x1="26" y1="2" x2="26" y2="8" stroke="#ffffff" stroke-width="2"/>
+      <line id="bow-tick-b" x1="26" y1="44" x2="26" y2="50" stroke="#ffffff" stroke-width="2"/>
+      <line id="bow-tick-l" x1="2" y1="26" x2="8" y2="26" stroke="#ffffff" stroke-width="2"/>
+      <line id="bow-tick-r" x1="44" y1="26" x2="50" y2="26" stroke="#ffffff" stroke-width="2"/>
+    </svg>
+  </div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div id="mini-hud">
+      <div>
+        <span id="mini-mode" class="mini-mode">Survival</span>
+        <span id="mini-coords">XYZ: 0 / 0 / 0</span>
+      </div>
+      <div id="mini-info">Day 1 &middot; 06:00 &middot; Plains</div>
+      <div class="mini-hint">E: Inventory &middot; F3: Debug &middot; /: Cmd &middot; Esc: Menu</div>
+    </div>
+
+    <div id="f3-overlay" class="hidden">
+      <div class="f3-col left" id="f3-left"></div>
+      <div class="f3-col right" id="f3-right"></div>
+    </div>
+
+    <div id="hud-bottom">
+      <div id="item-toast"></div>
+      <div id="status-bars">
+        <div class="status-left">
+          <div id="armor-bar" class="icon-row hidden" aria-label="Armor"></div>
+          <div id="hearts-bar" class="icon-row" aria-label="Health"></div>
+        </div>
+        <div class="status-right">
+          <div id="air-bar" class="icon-row hidden" aria-label="Oxygen"></div>
+          <div id="hunger-bar" class="icon-row" aria-label="Hunger"></div>
+        </div>
+      </div>
+      <div id="xp-bar-wrap" aria-label="Experience">
+        <div id="xp-level" class="hidden">0</div>
+        <div id="xp-bar-track">
+          <div id="xp-bar-fill"></div>
+          <div id="xp-bar-segments"></div>
+        </div>
+      </div>
+      <div id="hotbar"></div>
+    </div>
+  </div>
+
+  <!-- Chat & Slash Commands -->
+  <div id="chat-wrap" class="hidden">
+    <div id="chat-log"></div>
+    <div id="chat-input-wrap" class="hidden">
+      <input id="chat-input" type="text" autocomplete="off" spellcheck="false" placeholder="Type message or /command (/help)...">
+    </div>
+  </div>
+
+  <!-- Title / World Select Screen -->
+  <div id="title-screen">
+    <div class="title-header">
+      <h1 class="mc-logo">OPEN <span>MINECRAFT</span></h1>
+      <div class="title-splash" id="title-splash">100% Pure WebGL2 &middot; Zero Dependencies!</div>
+    </div>
+
+    <div id="fatal-error-box" class="hidden"></div>
+
+    <div class="quick-play-row">
+      <button id="btn-quick-play" class="mc-btn mc-btn-primary">Quick Play (Survival)</button>
+      <button id="btn-quick-creative" class="mc-btn mc-btn-accent">Quick Play (Creative)</button>
+    </div>
+
+    <div class="title-shell mc-panel">
+      <div class="title-section">
+        <div class="section-bar">
+          <h2 class="section-title">Saved Worlds</h2>
+          <button id="btn-import-world" class="mc-btn mc-btn-sm">Import JSON</button>
+          <input id="import-world-file" type="file" accept=".json,application/json" class="hidden">
+        </div>
+        <div id="world-list" class="mc-stone-box">
+          <div class="world-empty">No saved worlds yet. Create one or click Quick Play!</div>
+        </div>
+      </div>
+
+      <form id="create-world-form" class="title-section">
+        <div class="section-bar">
+          <h2 class="section-title">Create New World</h2>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="new-world-name">World Name</label>
+          <input id="new-world-name" class="mc-input" type="text" maxlength="40" value="New World" placeholder="My Voxel World">
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="new-world-seed">Seed (optional)</label>
+          <input id="new-world-seed" class="mc-input" type="text" maxlength="32" placeholder="Leave blank for random">
+        </div>
+        <div class="form-field">
+          <span class="form-label">Game Mode</span>
+          <div class="mode-toggle">
+            <button type="button" id="mode-survival" class="mc-btn mc-btn-primary selected">Survival</button>
+            <button type="button" id="mode-creative" class="mc-btn mc-btn-accent">Creative</button>
+          </div>
+        </div>
+        <button type="submit" id="btn-create-world" class="mc-btn mc-btn-primary" style="margin-top:auto;">Create &amp; Play World</button>
+      </form>
+    </div>
+
+    <div class="title-footer">
+      WASD Move &middot; Space Jump (2x Fly in Creative) &middot; LMB Mine/Attack &middot; RMB Place/Use &middot; E Inventory &middot; F3 Debug &middot; / Commands
+    </div>
+  </div>
+
+  <!-- Pause Menu -->
+  <div id="pause-screen" class="hidden">
+    <div id="pause-main" class="pause-card mc-panel">
+      <h2 class="pause-title">Game Paused</h2>
+      <div class="pause-stack">
+        <button id="btn-resume" class="mc-btn mc-btn-primary">Resume Game</button>
+        <button id="btn-save-world" class="mc-btn">Save World</button>
+        <button id="btn-open-settings" class="mc-btn">Settings...</button>
+        <button id="btn-open-controls" class="mc-btn">Controls Reference</button>
+        <button id="btn-quit-title" class="mc-btn mc-btn-danger">Save &amp; Quit to Title</button>
+      </div>
+    </div>
+
+    <div id="pause-settings" class="pause-card mc-panel hidden">
+      <h2 class="pause-title">Settings</h2>
+      <div class="setting-row">
+        <label for="set-render-dist">Render Distance</label>
+        <span id="val-render-dist" class="setting-val">6 chunks</span>
+        <input id="set-render-dist" type="range" min="3" max="10" step="1" value="6">
+      </div>
+      <div class="setting-row">
+        <label for="set-fov">Field of View (FOV)</label>
+        <span id="val-fov" class="setting-val">75&deg;</span>
+        <input id="set-fov" type="range" min="60" max="100" step="1" value="75">
+      </div>
+      <div class="setting-row">
+        <label for="set-sensitivity">Mouse Sensitivity</label>
+        <span id="val-sensitivity" class="setting-val">1.0x</span>
+        <input id="set-sensitivity" type="range" min="0.2" max="2.5" step="0.1" value="1.0">
+      </div>
+      <div class="setting-row">
+        <label for="set-volume">Master Volume</label>
+        <span id="val-volume" class="setting-val">70%</span>
+        <input id="set-volume" type="range" min="0" max="100" step="5" value="70">
+      </div>
+      <div class="setting-toggle-row">
+        <span>Ambient Music</span>
+        <button id="set-music" type="button" class="mc-btn mc-btn-sm">ON</button>
+      </div>
+      <div class="setting-toggle-row">
+        <span>3D Clouds</span>
+        <button id="set-clouds" type="button" class="mc-btn mc-btn-sm">ON</button>
+      </div>
+      <div class="setting-toggle-row">
+        <span>Particles</span>
+        <button id="set-particles" type="button" class="mc-btn mc-btn-sm">ON</button>
+      </div>
+      <button id="btn-settings-back" class="mc-btn mc-btn-primary">Done</button>
+    </div>
+
+    <div id="pause-controls" class="pause-card mc-panel hidden">
+      <h2 class="pause-title">Controls</h2>
+      <div class="controls-list mc-stone-box">
+        <div class="ctrl-pair"><span>Move</span><span class="kbd">W A S D</span></div>
+        <div class="ctrl-pair"><span>Jump / Swim</span><span class="kbd">Space</span></div>
+        <div class="ctrl-pair"><span>Fly (Creative)</span><span class="kbd">2x Space</span></div>
+        <div class="ctrl-pair"><span>Crouch / Edge</span><span class="kbd">Shift</span></div>
+        <div class="ctrl-pair"><span>Sprint</span><span class="kbd">Ctrl</span></div>
+        <div class="ctrl-pair"><span>Mine / Attack</span><span class="kbd">LMB</span></div>
+        <div class="ctrl-pair"><span>Place / Use / Eat</span><span class="kbd">RMB</span></div>
+        <div class="ctrl-pair"><span>Hotbar Slot</span><span class="kbd">1-9 / Wheel</span></div>
+        <div class="ctrl-pair"><span>Inventory</span><span class="kbd">E</span></div>
+        <div class="ctrl-pair"><span>Drop Item</span><span class="kbd">Q</span></div>
+        <div class="ctrl-pair"><span>Debug Overlay</span><span class="kbd">F3</span></div>
+        <div class="ctrl-pair"><span>Chat / Command</span><span class="kbd">T or /</span></div>
+        <div class="ctrl-pair"><span>Split / Place 1</span><span class="kbd">Slot RMB</span></div>
+        <div class="ctrl-pair"><span>Quick Transfer</span><span class="kbd">Shift+Click</span></div>
+      </div>
+      <button id="btn-controls-back" class="mc-btn mc-btn-primary">Back</button>
+    </div>
+  </div>
+
+  <!-- Modal Screens (Inventory, Crafting Table, Furnace, Chest, Creative Picker) -->
+  <div id="modal-backdrop" class="hidden">
+    <div class="modal-layout">
+      <!-- Recipe Book Sidebar -->
+      <aside id="recipe-book-panel" class="hidden">
+        <div class="modal-header">
+          <h3 class="modal-title">Recipe Book</h3>
+          <button id="btn-recipe-filter" type="button" class="mc-btn mc-btn-sm">Craftable</button>
+        </div>
+        <div class="recipe-controls">
+          <input id="recipe-search" type="text" placeholder="Search recipes...">
+        </div>
+        <div id="recipe-list"></div>
+      </aside>
+
+      <!-- Primary Container Window -->
+      <section id="modal-window">
+        <div class="modal-header">
+          <h3 id="modal-title" class="modal-title">Inventory</h3>
+          <div id="modal-tabs" class="modal-tabs hidden">
+            <button type="button" id="tab-inv-survival" class="modal-tab active">Inventory</button>
+            <button type="button" id="tab-inv-creative" class="modal-tab">Creative Items</button>
+          </div>
+          <button id="modal-close" type="button" class="mc-btn modal-close-btn" title="Close (E / Esc)">&times;</button>
+        </div>
+
+        <!-- View: Player 2x2 Crafting & 4 Armor Slots -->
+        <div id="view-inventory" class="hidden">
+          <div class="inv-top-row">
+            <div class="armor-column-wrap">
+              <div class="inv-section-label">Armor</div>
+              <div id="armor-slots-grid"></div>
+              <div id="inv-armor-badge">DEF: <span>0/20</span></div>
+            </div>
+            <div id="inv-player-summary" class="player-badge-box"></div>
+            <div class="craft-area">
+              <div>
+                <div class="inv-section-label">Crafting</div>
+                <div id="craft2-grid" class="slot-grid-2"></div>
+              </div>
+              <div class="mc-arrow">&rarr;</div>
+              <div id="craft2-out" class="inv-slot output-slot"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- View: Creative Item Picker -->
+        <div id="view-creative" class="hidden">
+          <div class="creative-toolbar">
+            <input id="creative-search" type="text" placeholder="Search blocks &amp; items...">
+            <button type="button" id="btn-creative-clear" class="mc-btn mc-btn-sm">Clear Inv</button>
+          </div>
+          <div id="creative-grid"></div>
+        </div>
+
+        <!-- View: Crafting Table 3x3 -->
+        <div id="view-crafting" class="hidden">
+          <div class="craft-area">
+            <div>
+              <div class="inv-section-label">Crafting Table</div>
+              <div id="craft3-grid" class="slot-grid-3"></div>
+            </div>
+            <div class="mc-arrow">&rarr;</div>
+            <div id="craft3-out" class="inv-slot output-slot"></div>
+          </div>
+        </div>
+
+        <!-- View: Furnace -->
+        <div id="view-furnace" class="hidden">
+          <div class="furnace-area">
+            <div class="furnace-left">
+              <div class="inv-section-label">Input</div>
+              <div id="furnace-in" class="inv-slot"></div>
+              <div class="furnace-flame-box" title="Burn Fuel">
+                <div id="furnace-flame-fill"></div>
+                <div class="furnace-flame-glyph">FIRE</div>
+              </div>
+              <div id="furnace-fuel" class="inv-slot"></div>
+              <div class="inv-section-label">Fuel</div>
+            </div>
+            <div class="furnace-arrow-box" title="Smelting Progress">
+              <div id="furnace-arrow-fill"></div>
+              <div class="furnace-arrow-label">&rarr;</div>
+            </div>
+            <div class="furnace-left">
+              <div class="inv-section-label">Output</div>
+              <div id="furnace-out" class="inv-slot output-slot"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- View: Chest (27 slots) -->
+        <div id="view-chest" class="hidden">
+          <div class="inv-section-label">Chest</div>
+          <div id="chest-grid" class="slot-grid-9"></div>
+        </div>
+
+        <!-- Shared Player Inventory (27 Main + 9 Hotbar) -->
+        <div id="player-inv-section">
+          <div class="inv-divider"></div>
+          <div class="inv-section-label">Inventory</div>
+          <div id="player-main-grid" class="slot-grid-9"></div>
+          <div style="height:6px;"></div>
+          <div id="player-hotbar-grid" class="slot-grid-9"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Floating Dragged Item Stack & Tooltip -->
+  <div id="cursor-item" class="hidden"></div>
+  <div id="item-tooltip" class="hidden"></div>
+
+  <!-- Death Screen -->
+  <div id="death-screen" class="hidden">
+    <h1 class="death-heading">You Died!</h1>
+    <div id="death-cause">You perished in the wilderness.</div>
+    <div id="death-coords">Death Location: 0, 0, 0</div>
+    <div class="death-actions">
+      <button id="btn-respawn" class="mc-btn mc-btn-primary">Respawn</button>
+      <button id="btn-death-title" class="mc-btn mc-btn-danger">Title Screen</button>
+    </div>
+  </div>
+
+  <div id="toast-banner"></div>
+
+<!--__SCRIPTS__-->
+</body>
+</html>
