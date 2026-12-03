@@ -2,6 +2,8 @@
 
 **[Play Live in Your Browser](https://open-minecraft.space.fast/)** — `https://open-minecraft.space.fast/`
 
+> **Note:** This project was built as a one-prompt experiment testing the capabilities of **Gemini 4 Neon**.
+
 A zero-dependency, open-source browser voxel sandbox inspired by Minecraft. Built with pure JavaScript, WebGL2, and Web Audio, and bundled into a single standalone HTML file that runs offline straight from disk.
 
 ## Features
