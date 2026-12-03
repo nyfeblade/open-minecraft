@@ -1,5 +1,7 @@
 # Open Minecraft
 
+**[Play Live in Your Browser](https://open-minecraft.space.fast/)** — `https://open-minecraft.space.fast/`
+
 A zero-dependency, open-source browser voxel sandbox inspired by Minecraft. Built with pure JavaScript, WebGL2, and Web Audio, and bundled into a single standalone HTML file that runs offline straight from disk.
 
 ## Features
@@ -17,9 +19,9 @@ A zero-dependency, open-source browser voxel sandbox inspired by Minecraft. Buil
 
 ## How to Play
 
-No build step or local server is required:
+Play instantly online at **[https://open-minecraft.space.fast/](https://open-minecraft.space.fast/)**, or run offline with no build step or local server required:
 
-1. Open `dist/index.html` (or `../index.html`) directly in any modern browser (Chrome, Edge, Firefox, Safari) by double-clicking it.
+1. Open `index.html` (or `dist/index.html`) directly in any modern browser (Chrome, Edge, Firefox, Safari) by double-clicking it.
 2. Choose **Create World** (pick a name, optional seed, and Survival or Creative mode) or load an existing world.
 3. Click the viewport to lock the mouse cursor and start playing.
 
