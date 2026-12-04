@@ -1406,57 +1406,51 @@
       }
     }
 
-    // 3. Spiral-ordered generation (including +1 border ring so neighbor lighting & culling are ready)
-    const genOffsets = getSpiralOffsets(rDist + 1);
-    for (let i = 0; i < genOffsets.length; i++) {
+    // 3. Spiral-ordered generation, lighting & meshing from player outward so inner chunks appear immediately
+    const meshOffsets = getSpiralOffsets(rDist);
+    for (let i = 0; i < meshOffsets.length; i++) {
       if (workDone > 0 && getNowMs() - startMs >= budget) return workDone;
-      const cx = pcx + genOffsets[i][0];
-      const cz = pcz + genOffsets[i][1];
-      const existing = this.getChunk(cx, cz);
-      if (!existing || !existing.generated) {
-        this._ensureChunkGenerated(cx, cz);
+      const cx = pcx + meshOffsets[i][0];
+      const cz = pcz + meshOffsets[i][1];
+      let chunk = this.getChunk(cx, cz);
+      if (!chunk || !chunk.generated) {
+        chunk = this._ensureChunkGenerated(cx, cz);
         workDone++;
+        if (getNowMs() - startMs >= budget) return workDone;
       }
-    }
 
-    // 4a. Spiral-ordered lighting across rDist + 1 border ring so every meshed chunk has lit neighbors
-    if (canLight) {
-      for (let i = 0; i < genOffsets.length; i++) {
-        if (workDone > 0 && getNowMs() - startMs >= budget) return workDone;
-        const cx = pcx + genOffsets[i][0];
-        const cz = pcz + genOffsets[i][1];
-        const chunk = this.getChunk(cx, cz);
-        if (!chunk || !chunk.generated || chunk.lit) continue;
+      if (chunk && chunk.generated && !chunk.lit && canLight) {
         MC.Lighting.computeInitialLight(this, chunk);
+        workDone++;
+        if (getNowMs() - startMs >= budget) return workDone;
+      }
+
+      if (!deferMeshToWorker && canMesh && chunk && chunk.generated && chunk.dirty && chunk.lit) {
+        const mesh = MC.Mesher.buildChunkMesh(this, chunk);
+        chunk.dirty = false;
+        chunk.urgent = false;
+        if (typeof onMeshReady === 'function') onMeshReady(chunk.key, mesh);
         workDone++;
         if (getNowMs() - startMs >= budget) return workDone;
       }
     }
 
-    // 4b. Spiral-ordered meshing within renderDist (skip when MC.MeshWorker is active so main thread never stalls)
-    if (!deferMeshToWorker && canMesh) {
-      const meshOffsets = getSpiralOffsets(rDist);
-      for (let i = 0; i < meshOffsets.length; i++) {
-        if (workDone > 0 && getNowMs() - startMs >= budget) return workDone;
-        const cx = pcx + meshOffsets[i][0];
-        const cz = pcz + meshOffsets[i][1];
-        const chunk = this.getChunk(cx, cz);
-        if (!chunk || !chunk.generated) continue;
-
-        if (!chunk.lit && canLight) {
-          MC.Lighting.computeInitialLight(this, chunk);
-          workDone++;
-          if (getNowMs() - startMs >= budget) return workDone;
-        }
-
-        if (chunk.dirty && chunk.lit) {
-          if (workDone > 0 && getNowMs() - startMs >= budget) return workDone;
-          const mesh = MC.Mesher.buildChunkMesh(this, chunk);
-          chunk.dirty = false;
-          chunk.urgent = false;
-          if (typeof onMeshReady === 'function') onMeshReady(chunk.key, mesh);
-          workDone++;
-        }
+    // 4. Opportunistic +1 border ring generation & lighting with remaining budget (seamless outer edge light/culling)
+    const genOffsets = getSpiralOffsets(rDist + 1);
+    for (let i = meshOffsets.length; i < genOffsets.length; i++) {
+      if (workDone > 0 && getNowMs() - startMs >= budget) return workDone;
+      const cx = pcx + genOffsets[i][0];
+      const cz = pcz + genOffsets[i][1];
+      let chunk = this.getChunk(cx, cz);
+      if (!chunk || !chunk.generated) {
+        chunk = this._ensureChunkGenerated(cx, cz);
+        workDone++;
+        if (getNowMs() - startMs >= budget) return workDone;
+      }
+      if (canLight && chunk && chunk.generated && !chunk.lit) {
+        MC.Lighting.computeInitialLight(this, chunk);
+        workDone++;
+        if (getNowMs() - startMs >= budget) return workDone;
       }
     }
 

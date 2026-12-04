@@ -2954,7 +2954,7 @@
 
     var rd = Math.min(5, settings.renderDist);
     if (this.world) {
-      this.world.updateAround(this.previewCenter.x, this.previewCenter.z, rd, 3, this._onMeshReady, this._onChunkUnload);
+      this.world.updateAround(this.previewCenter.x, this.previewCenter.z, rd, 8, this._onMeshReady, this._onChunkUnload);
     }
 
     this._audioCall('updateListener', camX, camY, camZ, yaw, pitch);

@@ -7556,10 +7556,11 @@
       // Crisp wireframe selection outline matching exact block bounding box(es)
       var selCol = [0.05, 0.05, 0.05, 0.72];
       if (MC.VisualPolish && typeof MC.VisualPolish.computeSelectionOutlineColor === 'function') {
-        var selLight = (world && typeof world.getLight === 'function') ? world.getLight(bx, by, bz) : 240;
+        var selLight = (state.world && typeof state.world.getLight === 'function') ? state.world.getLight(bx, by, bz) : 240;
         var selSky = (selLight >> 4) & 15;
         var selBlk = selLight & 15;
-        selCol = MC.VisualPolish.computeSelectionOutlineColor(selSky, selBlk, atmo.dayFactor, targetBlockId);
+        var selEffLight = Math.max(selBlk, Math.round(selSky * (atmo.dayFactor !== undefined ? atmo.dayFactor : 1.0)));
+        selCol = MC.VisualPolish.computeSelectionOutlineColor({ lightLevel: selEffLight, underwater: atmo.underwater || 0 });
       }
       gl.useProgram(this.lineProg.program);
       gl.bindVertexArray(this.wireCube.vao);
