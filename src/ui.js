@@ -2176,7 +2176,7 @@
     }
 
     if (this.el.invOffhandSlot) {
-      this._bindSlotInteractions(this.el.invOffhandSlot, 'offhand', 0);
+      this._attachSlotEvents(this.el.invOffhandSlot, 'offhand', 0);
     }
 
     this.craft2Els = [];

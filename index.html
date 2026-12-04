@@ -65599,7 +65599,7 @@ return{ok:true};
 function getProfile(){
 return apiRequest('/api/profile',{method:'GET'}).then(function(res){
 if(!res.networkError&&res.data&&res.data.ok){
-setCurrentUser(res.data.user);
+if(res.data.user)setCurrentUser(res.data.user);
 state.friends=Array.isArray(res.data.friends)?res.data.friends:[];
 return{ok:true,online:true,user:state.user,friends:state.friends};
 }
@@ -65641,8 +65641,8 @@ var body=Object.assign({action:'sync'},patch||{});
 return apiRequest('/api/profile',{method:'POST',body:body}).then(function(res){
 if(!res.networkError){
 if(res.data&&res.data.ok){
-setCurrentUser(res.data.user);
-return{ok:true,online:true,user:res.data.user};
+if(res.data.user)setCurrentUser(res.data.user);
+return{ok:true,online:true,user:res.data.user||state.user};
 }
 return{ok:false,online:true,error:(res.data&&res.data.error)||'Sync failed',status:res.status};
 }
@@ -77232,7 +77232,7 @@ this.armorSlotEls.push(sa);
 }
 }
 if(this.el.invOffhandSlot){
-this._bindSlotInteractions(this.el.invOffhandSlot,'offhand',0);
+this._attachSlotEvents(this.el.invOffhandSlot,'offhand',0);
 }
 this.craft2Els=[];
 if(this.el.craft2Grid){
@@ -85650,9 +85650,6 @@ worldName:this.currentWorldMeta?this.currentWorldMeta.name:'World'
 };
 Game.prototype._initV4Systems=function(){
 var self=this;
-if(MC.Platform&&typeof MC.Platform.init==='function'){
-try{MC.Platform.init();}catch(_){}
-}
 if(MC.Platform&&typeof MC.Platform.onAuthChange==='function'){
 MC.Platform.onAuthChange(function(user){
 self._hydrateCosmeticsFromUser(user);
@@ -85670,6 +85667,9 @@ if(self.ui&&typeof self.ui.refreshWorldList==='function')self.ui.refreshWorldLis
 self.ui.refreshWorldList();
 }
 });
+}
+if(MC.Platform&&typeof MC.Platform.init==='function'){
+try{MC.Platform.init();}catch(_){}
 }
 if(MC.Voice&&typeof MC.Voice.init==='function'){
 try{MC.Voice.init();}catch(_){}

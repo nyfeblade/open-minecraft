@@ -3619,9 +3619,6 @@
     var self = this;
 
     // 1. Platform (Accounts, Friends, Gallery, Leaderboards, Mini-Games)
-    if (MC.Platform && typeof MC.Platform.init === 'function') {
-      try { MC.Platform.init(); } catch (_) {}
-    }
     if (MC.Platform && typeof MC.Platform.onAuthChange === 'function') {
       MC.Platform.onAuthChange(function (user) {
         self._hydrateCosmeticsFromUser(user);
@@ -3639,6 +3636,9 @@
           self.ui.refreshWorldList();
         }
       });
+    }
+    if (MC.Platform && typeof MC.Platform.init === 'function') {
+      try { MC.Platform.init(); } catch (_) {}
     }
 
     // 2. 3D Proximity Voice Chat

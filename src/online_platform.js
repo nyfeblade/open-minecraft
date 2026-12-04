@@ -679,7 +679,7 @@
   function getProfile() {
     return apiRequest('/api/profile', { method: 'GET' }).then(function (res) {
       if (!res.networkError && res.data && res.data.ok) {
-        setCurrentUser(res.data.user);
+        if (res.data.user) setCurrentUser(res.data.user);
         state.friends = Array.isArray(res.data.friends) ? res.data.friends : [];
         return { ok: true, online: true, user: state.user, friends: state.friends };
       }
@@ -723,8 +723,8 @@
     return apiRequest('/api/profile', { method: 'POST', body: body }).then(function (res) {
       if (!res.networkError) {
         if (res.data && res.data.ok) {
-          setCurrentUser(res.data.user);
-          return { ok: true, online: true, user: res.data.user };
+          if (res.data.user) setCurrentUser(res.data.user);
+          return { ok: true, online: true, user: res.data.user || state.user };
         }
         return { ok: false, online: true, error: (res.data && res.data.error) || 'Sync failed', status: res.status };
       }
