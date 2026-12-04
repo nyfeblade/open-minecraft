@@ -147,6 +147,16 @@ function createMockMySqlDB() {
         return (row) => fns.every((fn) => fn(row));
       }
 
+      const inM = s.match(/^([A-Za-z0-9_.]+)\s+IN\s*\((.+)\)$/i);
+      if (inM) {
+        const col = inM[1].trim();
+        const vals = splitTopLevel(inM[2], ',').map((tok) => parseLiteral(tok, params, cursor));
+        return (row) => {
+          const lhs = resolveCol(row, col);
+          return vals.some((v) => lhs === v || (typeof lhs === 'number' && typeof v === 'number' && lhs === v));
+        };
+      }
+
       const m = s.match(/^([A-Za-z0-9_.]+)\s*(=|!=|<>|>=|<=|>|<)\s*(.+)$/);
       if (!m) throw new Error(`Unsupported WHERE clause: ${s}`);
       const col = m[1].trim();

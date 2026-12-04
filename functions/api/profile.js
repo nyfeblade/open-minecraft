@@ -284,9 +284,11 @@ function extractShopCounterFloor(shopRaw) {
 
 function normalizeFriendCode(raw) {
   if (!raw || typeof raw !== 'string') return '';
-  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  let cleaned = raw.trim().toUpperCase().replace(/[\s_]+/g, '-').replace(/[^A-Z0-9-]/g, '');
+  cleaned = cleaned.replace(/-+/g, '-').replace(/^-+|-+$/g, '');
   if (!cleaned) return '';
   if (cleaned.startsWith('OV-')) return cleaned.slice(0, 16);
+  if (/^OV[A-Z0-9]{4,8}$/.test(cleaned)) return `OV-${cleaned.slice(2)}`.slice(0, 16);
   if (/^[A-Z0-9]{4,8}$/.test(cleaned)) return `OV-${cleaned}`;
   return cleaned.slice(0, 16);
 }
@@ -512,7 +514,7 @@ async function resolveAuthenticatedUser(request, db, now) {
   ).bind(sess.user_id).first();
 }
 
-async function loadFriendsList(db, userId, now) {
+async function loadFriendsData(db, userId, now) {
   const res = await db.prepare(
     `SELECT f.friend_id, f.status, f.created_at,
             u.id, u.username, u.friend_code, u.bio, u.avatar_skin,
@@ -524,7 +526,25 @@ async function loadFriendsList(db, userId, now) {
   ).bind(userId).all();
 
   const rows = Array.isArray(res && res.results) ? res.results : (Array.isArray(res) ? res : []);
-  return rows.map((r) => sanitizePublicPlayer(r, now, r.status || 'accepted', true));
+  const friends = [];
+  const pendingRequests = [];
+  const outgoingRequests = [];
+  for (const r of rows) {
+    const st = r.status || 'accepted';
+    if (st === 'pending_in') {
+      pendingRequests.push(sanitizePublicPlayer(r, now, 'pending_in', true));
+    } else if (st === 'pending_out') {
+      outgoingRequests.push(sanitizePublicPlayer(r, now, 'pending_out', false));
+    } else {
+      friends.push(sanitizePublicPlayer(r, now, 'accepted', true));
+    }
+  }
+  return { friends, pendingRequests, outgoingRequests };
+}
+
+async function loadFriendsList(db, userId, now) {
+  const data = await loadFriendsData(db, userId, now);
+  return data.friends;
 }
 
 async function syncUserLeaderboardRow(db, userRow, now) {
@@ -699,11 +719,14 @@ export async function GET(request, context) {
       .run();
     me.last_seen_at = now;
 
-    const friends = await loadFriendsList(db, me.id, now);
+    const friendsData = await loadFriendsData(db, me.id, now);
+    const friends = friendsData.friends;
     return jsonResponse(request, {
       ok: true,
       user: sanitizeSelfUser(me),
       friends,
+      pendingRequests: friendsData.pendingRequests,
+      outgoingRequests: friendsData.outgoingRequests,
       friendCount: friends.length,
       onlineFriendCount: friends.filter((f) => f.online).length,
       serverTime: now
@@ -759,32 +782,41 @@ async function handleProfileWrite(request, context) {
 
     const action = cleanText(body.action, 24, 'sync').toLowerCase();
 
-    if (action === 'add_friend') {
-      const code = normalizeFriendCode(body.friendCode || body.code || '');
-      const targetUsername = cleanText(body.username, 32, '');
-      const targetIdRaw = cleanText(body.friendId, 64, '');
+    if (action === 'add_friend' || action === 'request_friend') {
+      const rawQuery = cleanText(body.query || '', 32, '');
+      const rawCode = cleanText(body.friendCode || body.code || '', 32, '');
+      const code = normalizeFriendCode(rawCode || rawQuery);
+      const targetUsername = cleanText(body.username || '', 32, '');
+      const targetIdRaw = cleanText(body.friendId || '', 64, '');
+
+      if (!rawCode && !rawQuery && !targetUsername && !targetIdRaw) {
+        return jsonResponse(request, { ok: false, error: 'Provide friendCode, username, or friendId' }, 400);
+      }
 
       let target = null;
-      if (code) {
-        target = await db.prepare(
-          `SELECT id, username, friend_code, bio, avatar_skin, cosmetics_json,
-                  stats_json, xp, last_seen_at, current_room
-           FROM ov_users WHERE friend_code = ?`
-        ).bind(code).first();
-      } else if (targetUsername) {
-        target = await db.prepare(
-          `SELECT id, username, friend_code, bio, avatar_skin, cosmetics_json,
-                  stats_json, xp, last_seen_at, current_room
-           FROM ov_users WHERE username_lower = ?`
-        ).bind(targetUsername.toLowerCase()).first();
-      } else if (targetIdRaw) {
+      if (targetIdRaw) {
         target = await db.prepare(
           `SELECT id, username, friend_code, bio, avatar_skin, cosmetics_json,
                   stats_json, xp, last_seen_at, current_room
            FROM ov_users WHERE id = ?`
         ).bind(targetIdRaw).first();
-      } else {
-        return jsonResponse(request, { ok: false, error: 'Provide friendCode, username, or friendId' }, 400);
+      }
+      if (!target && code && (rawCode || rawQuery)) {
+        target = await db.prepare(
+          `SELECT id, username, friend_code, bio, avatar_skin, cosmetics_json,
+                  stats_json, xp, last_seen_at, current_room
+           FROM ov_users WHERE friend_code = ?`
+        ).bind(code).first();
+      }
+      if (!target && (targetUsername || rawQuery || rawCode)) {
+        const unameCandidate = (targetUsername || rawQuery || rawCode).replace(/^@/, '').trim().toLowerCase();
+        if (unameCandidate) {
+          target = await db.prepare(
+            `SELECT id, username, friend_code, bio, avatar_skin, cosmetics_json,
+                    stats_json, xp, last_seen_at, current_room
+             FROM ov_users WHERE username_lower = ?`
+          ).bind(unameCandidate).first();
+        }
       }
 
       if (!target) {
@@ -808,24 +840,91 @@ async function handleProfileWrite(request, context) {
         }, 403);
       }
 
-      await db.prepare(
-        `INSERT INTO ov_friends (user_id, friend_id, status, created_at)
-         VALUES (?, ?, 'accepted', ?)
-         ON DUPLICATE KEY UPDATE status = VALUES(status)`
-      ).bind(me.id, target.id, now).run();
+      // Check if an incoming pending request from target already exists (auto-accept on mutual request)
+      const existingMine = await db.prepare(
+        'SELECT status FROM ov_friends WHERE user_id = ? AND friend_id = ?'
+      ).bind(me.id, target.id).first();
+      const wantsPending = (action === 'request_friend' || body.requireApproval === true) &&
+        !(existingMine && (existingMine.status === 'pending_in' || existingMine.status === 'accepted'));
+
+      const myStatus = wantsPending ? 'pending_out' : 'accepted';
+      const theirStatus = wantsPending ? 'pending_in' : 'accepted';
 
       await db.prepare(
         `INSERT INTO ov_friends (user_id, friend_id, status, created_at)
-         VALUES (?, ?, 'accepted', ?)
+         VALUES (?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE status = VALUES(status)`
-      ).bind(target.id, me.id, now).run();
+      ).bind(me.id, target.id, myStatus, now).run();
 
-      const friends = await loadFriendsList(db, me.id, now);
+      await db.prepare(
+        `INSERT INTO ov_friends (user_id, friend_id, status, created_at)
+         VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE status = VALUES(status)`
+      ).bind(target.id, me.id, theirStatus, now).run();
+
+      const friendsData = await loadFriendsData(db, me.id, now);
       return jsonResponse(request, {
         ok: true,
-        action: 'add_friend',
-        friend: sanitizePublicPlayer(target, now, 'accepted', true),
-        friends,
+        action,
+        status: myStatus,
+        pending: myStatus === 'pending_out',
+        friend: sanitizePublicPlayer(target, now, myStatus, myStatus === 'accepted'),
+        friends: friendsData.friends,
+        pendingRequests: friendsData.pendingRequests,
+        outgoingRequests: friendsData.outgoingRequests,
+        serverTime: now
+      }, 200);
+    }
+
+    if (action === 'accept_friend' || action === 'decline_friend') {
+      let targetId = cleanText(body.friendId || '', 64, '');
+      if (!targetId && (body.friendCode || body.code)) {
+        const code = normalizeFriendCode(body.friendCode || body.code);
+        const found = await db.prepare('SELECT id FROM ov_users WHERE friend_code = ?').bind(code).first();
+        if (found) targetId = found.id;
+      } else if (!targetId && body.username) {
+        const found = await db.prepare('SELECT id FROM ov_users WHERE username_lower = ?')
+          .bind(cleanText(body.username, 32).replace(/^@/, '').toLowerCase())
+          .first();
+        if (found) targetId = found.id;
+      }
+      if (!targetId) {
+        return jsonResponse(request, { ok: false, error: 'Friend request target not found' }, 400);
+      }
+
+      const pendingRow = await db.prepare(
+        'SELECT status FROM ov_friends WHERE user_id = ? AND friend_id = ?'
+      ).bind(me.id, targetId).first();
+
+      if (action === 'accept_friend') {
+        if (!pendingRow) {
+          return jsonResponse(request, { ok: false, error: 'No pending friend request from this player' }, 404);
+        }
+        await db.prepare(
+          `INSERT INTO ov_friends (user_id, friend_id, status, created_at)
+           VALUES (?, ?, 'accepted', ?)
+           ON DUPLICATE KEY UPDATE status = VALUES(status)`
+        ).bind(me.id, targetId, now).run();
+        await db.prepare(
+          `INSERT INTO ov_friends (user_id, friend_id, status, created_at)
+           VALUES (?, ?, 'accepted', ?)
+           ON DUPLICATE KEY UPDATE status = VALUES(status)`
+        ).bind(targetId, me.id, now).run();
+      } else {
+        await db.prepare('DELETE FROM ov_friends WHERE user_id = ? AND friend_id = ?')
+          .bind(me.id, targetId).run();
+        await db.prepare('DELETE FROM ov_friends WHERE user_id = ? AND friend_id = ?')
+          .bind(targetId, me.id).run();
+      }
+
+      const friendsData = await loadFriendsData(db, me.id, now);
+      return jsonResponse(request, {
+        ok: true,
+        action,
+        friendId: targetId,
+        friends: friendsData.friends,
+        pendingRequests: friendsData.pendingRequests,
+        outgoingRequests: friendsData.outgoingRequests,
         serverTime: now
       }, 200);
     }

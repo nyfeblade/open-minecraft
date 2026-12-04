@@ -840,7 +840,14 @@
       if (!res.networkError && res.data && res.data.ok) {
         if (res.data.user) setCurrentUser(res.data.user);
         state.friends = Array.isArray(res.data.friends) ? res.data.friends : [];
-        return { ok: true, online: true, user: state.user, friends: state.friends };
+        state.pendingRequests = Array.isArray(res.data.pendingRequests) ? res.data.pendingRequests : [];
+        return {
+          ok: true,
+          online: true,
+          user: state.user,
+          friends: state.friends,
+          pendingRequests: state.pendingRequests
+        };
       }
       if (!res.networkError) {
         return { ok: false, online: true, error: (res.data && res.data.error) || 'Not signed in', status: res.status };
@@ -852,7 +859,8 @@
       var rec = users[state.user.username.toLowerCase()];
       var friends = rec && Array.isArray(rec.friends) ? rec.friends : [];
       state.friends = friends;
-      return { ok: true, online: false, user: state.user, friends: friends };
+      state.pendingRequests = [];
+      return { ok: true, online: false, user: state.user, friends: friends, pendingRequests: [] };
     });
   }
 
@@ -923,31 +931,70 @@
     return syncProfile({ action: 'heartbeat', currentRoom: currentRoom || '' });
   }
 
-  function addFriendByCode(code) {
+  function normalizeClientFriendCode(raw) {
+    var s = String(raw || '').trim().toUpperCase().replace(/[\s_]+/g, '-').replace(/[^A-Z0-9-]/g, '');
+    s = s.replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+    if (!s) return '';
+    if (s.indexOf('OV-') === 0) return s.slice(0, 16);
+    if (/^OV[A-Z0-9]{4,8}$/.test(s)) return ('OV-' + s.slice(2)).slice(0, 16);
+    if (/^[A-Z0-9]{4,8}$/.test(s)) return 'OV-' + s;
+    return s.slice(0, 16);
+  }
+
+  function triggerLivePresenceRefresh() {
+    if (MC.Presence && typeof MC.Presence.fetchDelta === 'function') {
+      try { MC.Presence.fetchDelta(); } catch (_) {}
+    }
+  }
+
+  function addFriendByCode(codeOrUsername, opts) {
+    var raw = String(codeOrUsername || '').trim();
+    if (!raw) return Promise.resolve({ ok: false, error: 'Enter a Friend Code or Username' });
+    var o = opts && typeof opts === 'object' ? opts : {};
+    var action = o.requireApproval ? 'request_friend' : 'add_friend';
+    var looksLikeCode = /^OV[\s_-]?[A-Z0-9]{4,8}$/i.test(raw) || /^[A-Z0-9]{4,8}$/i.test(raw);
+    var body = {
+      action: action,
+      query: raw,
+      friendCode: looksLikeCode ? raw : '',
+      username: raw.replace(/^@/, '')
+    };
     return apiRequest('/api/profile', {
       method: 'POST',
-      body: { action: 'add_friend', friendCode: code }
+      body: body
     }).then(function (res) {
       if (!res.networkError) {
         if (res.data && res.data.ok) {
           state.friends = Array.isArray(res.data.friends) ? res.data.friends : state.friends;
-          return { ok: true, online: true, friend: res.data.friend, friends: state.friends };
+          state.pendingRequests = Array.isArray(res.data.pendingRequests) ? res.data.pendingRequests : (state.pendingRequests || []);
+          triggerLivePresenceRefresh();
+          return {
+            ok: true,
+            online: true,
+            pending: Boolean(res.data.pending),
+            status: res.data.status || 'accepted',
+            friend: res.data.friend,
+            friends: state.friends,
+            pendingRequests: state.pendingRequests
+          };
         }
         return { ok: false, online: true, error: (res.data && res.data.error) || 'Could not add friend', status: res.status };
       }
       if (!state.user) return { ok: false, online: false, error: 'Sign in to add friends' };
-      var normalized = String(code || '').trim().toUpperCase();
-      if (normalized && normalized.indexOf('OV-') !== 0) normalized = 'OV-' + normalized;
+      var normalized = normalizeClientFriendCode(raw);
+      var unameLower = raw.replace(/^@/, '').toLowerCase();
       var users = loadOfflineUsers();
       var target = null;
       var keys = Object.keys(users);
       for (var i = 0; i < keys.length; i++) {
-        if (users[keys[i]].profile && users[keys[i]].profile.friendCode === normalized) {
-          target = users[keys[i]].profile;
+        var prof = users[keys[i]] && users[keys[i]].profile;
+        if (!prof) continue;
+        if ((normalized && prof.friendCode === normalized) || (prof.username && prof.username.toLowerCase() === unameLower)) {
+          target = prof;
           break;
         }
       }
-      if (!target) return { ok: false, online: false, error: 'Friend code not found (offline)' };
+      if (!target) return { ok: false, online: false, error: 'Player not found (offline)' };
       if (target.id === state.user.id) return { ok: false, online: false, error: 'Cannot add yourself' };
       var meRec = users[state.user.username.toLowerCase()];
       meRec.friends = meRec.friends || [];
@@ -965,8 +1012,38 @@
       }
       saveOfflineUsers(users);
       state.friends = meRec.friends;
-      return { ok: true, online: false, friend: target, friends: meRec.friends };
+      return { ok: true, online: false, friend: target, friends: meRec.friends, pendingRequests: [] };
     });
+  }
+
+  function requestFriend(codeOrUsername) {
+    return addFriendByCode(codeOrUsername, { requireApproval: true });
+  }
+
+  function respondFriendRequest(action, friendIdOrUsername) {
+    var val = String(friendIdOrUsername || '').trim();
+    if (!val) return Promise.resolve({ ok: false, error: 'Friend target is required' });
+    var payload = { action: action };
+    if (/^OV[\s_-]?[A-Z0-9]{4,8}$/i.test(val)) payload.friendCode = val;
+    else if (val.indexOf('u_') === 0 || val.length > 20) payload.friendId = val;
+    else { payload.friendId = val; payload.username = val; }
+    return apiRequest('/api/profile', { method: 'POST', body: payload }).then(function (res) {
+      if (!res.networkError && res.data && res.data.ok) {
+        state.friends = Array.isArray(res.data.friends) ? res.data.friends : state.friends;
+        state.pendingRequests = Array.isArray(res.data.pendingRequests) ? res.data.pendingRequests : [];
+        triggerLivePresenceRefresh();
+        return { ok: true, online: true, friends: state.friends, pendingRequests: state.pendingRequests };
+      }
+      return { ok: false, online: !res.networkError, error: (res.data && res.data.error) || 'Could not update friend request' };
+    });
+  }
+
+  function acceptFriendRequest(friendIdOrUsername) {
+    return respondFriendRequest('accept_friend', friendIdOrUsername);
+  }
+
+  function declineFriendRequest(friendIdOrUsername) {
+    return respondFriendRequest('decline_friend', friendIdOrUsername);
   }
 
   function removeFriend(friendIdOrCode) {
@@ -2193,6 +2270,7 @@
     var cache = {
       rooms: [],
       friends: [],
+      pendingRequests: [],
       gallery: [],
       leaderboard: [],
       currentUserRank: null,
@@ -2302,11 +2380,14 @@
           var msgHostBtn = (!isSelfUsername(hostName) && hostName !== 'Host')
             ? '<button type="button" class="ov-hub-btn ghost" data-message-player="' + escapeHtml(hostName) + '">Message</button>'
             : '';
+          var visBadge = (r.visibility === 'friends' || r.isFriendRoom)
+            ? ' <span class="ov-hub-badge" style="border-color:#55ff55;color:#55ff55">FRIENDS</span>'
+            : (r.visibility === 'private' ? ' <span class="ov-hub-badge">PRIVATE</span>' : '');
           return '<div class="ov-hub-item">' +
             '<div>' +
             '<span style="color:#ffffff;text-shadow:2px 2px 0 #000000">' + escapeHtml(r.worldName || 'OpenVoxel World') + '</span> ' +
             '<span class="ov-hub-badge">' + escapeHtml(r.worldMode || 'survival') + '</span> ' +
-            '<span class="ov-hub-badge">' + escapeHtml(r.code) + '</span>' +
+            '<span class="ov-hub-badge">' + escapeHtml(r.code) + '</span>' + visBadge +
             '<div class="ov-hub-muted">Host: ' + escapeHtml(hostName) + '</div>' +
             '</div>' +
             '<div class="ov-hub-row">' +
@@ -2361,7 +2442,11 @@
           '<h3 style="margin-top:8px">Host Room & Mini-Game Picker</h3>' +
           '<div class="ov-hub-row">' +
             '<input class="ov-hub-input" id="ov-hub-room-name" placeholder="Room name (e.g. Sky Arena)" style="flex:1;min-width:160px" />' +
-            '<label class="ov-hub-muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="ov-hub-room-public" checked /> Public</label>' +
+            '<select class="ov-hub-input" id="ov-hub-room-visibility" aria-label="Room Privacy" style="width:auto;min-width:140px">' +
+              '<option value="public" selected>Public (Listed)</option>' +
+              '<option value="friends">Friends Only</option>' +
+              '<option value="private">Private (Code)</option>' +
+            '</select>' +
           '</div>' +
           '<div class="ov-hub-mode-grid">' + modesHtml + '</div>' +
           '<div class="ov-hub-row">' +
@@ -2440,15 +2525,30 @@
             '</div>';
           }).join(''));
 
+      var pendingHtml = (u && Array.isArray(cache.pendingRequests) && cache.pendingRequests.length > 0)
+        ? ('<div class="ov-hub-list" style="margin-bottom:6px">' +
+            '<div class="ov-hub-muted" style="color:#ffffa0">Pending Friend Requests (' + cache.pendingRequests.length + ')</div>' +
+            cache.pendingRequests.map(function (req) {
+              return '<div class="ov-hub-item">' +
+                '<div><strong>' + escapeHtml(req.username || 'Player') + '</strong> <span class="ov-hub-badge">' + escapeHtml(req.friendCode || '') + '</span></div>' +
+                '<div class="ov-hub-row">' +
+                  '<button type="button" class="ov-hub-btn green" data-accept-friend="' + escapeHtml(req.id || req.username || '') + '">Accept</button>' +
+                  '<button type="button" class="ov-hub-btn ghost" data-decline-friend="' + escapeHtml(req.id || req.username || '') + '">Decline</button>' +
+                '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>')
+        : '';
+
       var friendsCard = '<div class="ov-hub-card">' +
         '<div class="ov-hub-row" style="justify-content:space-between">' +
           '<h3>Friends (' + cache.friends.length + ')</h3>' +
           (u ? '<button type="button" class="ov-hub-btn green" data-action="invite-friends">Invite Friends</button>' : '') +
         '</div>' +
         (u ? ('<div class="ov-hub-row">' +
-          '<input class="ov-hub-input" id="ov-hub-add-friend" placeholder="Friend Code (OV-XXXX)" style="flex:1;text-transform:uppercase" />' +
+          '<input class="ov-hub-input" id="ov-hub-add-friend" placeholder="Friend Code (OV-XXXX) or Username" style="flex:1" />' +
           '<button type="button" class="ov-hub-btn" data-action="add-friend">Add Friend</button>' +
-        '</div><div id="ov-hub-presence-friends"></div>') : '') +
+        '</div>' + pendingHtml + '<div id="ov-hub-presence-friends"></div>') : '') +
         '<div class="ov-hub-list">' + friendsHtml + '</div>' +
       '</div>';
 
@@ -2638,11 +2738,13 @@
       if (activeTab === 'account') {
         if (!state.user) {
           cache.friends = [];
+          cache.pendingRequests = [];
           render();
           return Promise.resolve();
         }
         return getProfile().then(function (r) {
           cache.friends = (r && r.friends) || [];
+          cache.pendingRequests = (r && r.pendingRequests) || [];
           render();
         });
       }
@@ -2717,7 +2819,34 @@
       if (target.dataset.removeFriend) {
         removeFriend(target.dataset.removeFriend).then(function (r) {
           cache.friends = r.friends || [];
+          triggerLivePresenceRefresh();
           notify(r.ok ? 'Friend removed.' : r.error, r.ok ? 'ok' : 'err');
+        });
+        return;
+      }
+
+      if (target.dataset.acceptFriend) {
+        acceptFriendRequest(target.dataset.acceptFriend).then(function (r) {
+          if (r.ok) {
+            cache.friends = r.friends || [];
+            cache.pendingRequests = r.pendingRequests || [];
+            notify('Friend request accepted!', 'ok');
+          } else {
+            notify(r.error || 'Could not accept friend request', 'err');
+          }
+        });
+        return;
+      }
+
+      if (target.dataset.declineFriend) {
+        declineFriendRequest(target.dataset.declineFriend).then(function (r) {
+          if (r.ok) {
+            cache.friends = r.friends || [];
+            cache.pendingRequests = r.pendingRequests || [];
+            notify('Friend request declined.', 'info');
+          } else {
+            notify(r.error || 'Could not decline friend request', 'err');
+          }
         });
         return;
       }
@@ -2819,11 +2948,15 @@
         if (typeof cb.onJoinRoom === 'function') cb.onJoinRoom(code);
       } else if (action === 'host-room') {
         var nameEl = root.querySelector('#ov-hub-room-name');
+        var visEl = root.querySelector('#ov-hub-room-visibility');
         var pubEl = root.querySelector('#ov-hub-room-public');
+        var rawVis = visEl ? String(visEl.value || '').trim().toLowerCase() : (pubEl ? (pubEl.checked ? 'public' : 'private') : 'public');
+        var visibility = (rawVis === 'public' || rawVis === 'friends' || rawVis === 'private') ? rawVis : 'public';
         var opts = {
           worldName: (nameEl && nameEl.value.trim()) || (MiniGames.getMode(selectedMode).name + ' Room'),
           worldMode: selectedMode,
-          isPublic: pubEl ? Boolean(pubEl.checked) : true
+          visibility: visibility,
+          isPublic: visibility === 'public'
         };
         controller.close(true);
         if (typeof cb.onHostRoom === 'function') cb.onHostRoom(opts);
@@ -2870,7 +3003,10 @@
         addFriendByCode(fc).then(function (r) {
           if (r.ok) {
             cache.friends = r.friends || [];
-            notify('Added ' + (r.friend ? r.friend.username : fc) + ' as a friend!', 'ok');
+            if (Array.isArray(r.pendingRequests)) cache.pendingRequests = r.pendingRequests;
+            if (addEl) addEl.value = '';
+            var addedName = (r.friend && r.friend.username) || fc;
+            notify(r.pending ? ('Friend request sent to ' + addedName + '!') : ('Added ' + addedName + ' as a friend!'), 'ok');
           } else {
             notify(r.error || 'Could not add friend', 'err');
           }
@@ -2887,9 +3023,38 @@
     host.appendChild(root);
     render();
 
+    var unsubPresenceFriends = null;
+    if (MC.Presence && typeof MC.Presence.onFriendsChange === 'function') {
+      try {
+        unsubPresenceFriends = MC.Presence.onFriendsChange(function (liveFriends) {
+          if (!root.classList.contains('open') || activeTab !== 'account') return;
+          var byId = {};
+          if (Array.isArray(liveFriends)) {
+            for (var li = 0; li < liveFriends.length; li++) {
+              if (liveFriends[li] && liveFriends[li].userId) byId[liveFriends[li].userId] = liveFriends[li];
+            }
+          }
+          var changed = false;
+          for (var fi = 0; fi < cache.friends.length; fi++) {
+            var fr = cache.friends[fi];
+            var live = fr && byId[fr.id];
+            if (live) {
+              var nextRoom = (live.joinType === 'room' && live.joinTarget) ? live.joinTarget : '';
+              if (!fr.online || fr.currentRoom !== nextRoom) {
+                cache.friends[fi] = Object.assign({}, fr, { online: true, currentRoom: nextRoom });
+                changed = true;
+              }
+            }
+          }
+          if (changed) render();
+        });
+      } catch (_) {}
+    }
+
     var controller = {
-      open: function (tab) {
-        if (tab) activeTab = tab;
+      open: function (tab, opts) {
+        if (tab) activeTab = tab === 'profile' ? 'account' : tab;
+        if (opts && opts.messageTarget) pendingMessageTarget = String(opts.messageTarget);
         statusBanner = null;
         root.classList.add('open');
         render();
@@ -2902,7 +3067,7 @@
         }
       },
       setTab: function (tab) {
-        activeTab = tab || 'play';
+        activeTab = (tab === 'profile' ? 'account' : tab) || 'play';
         render();
         return refreshActiveTab();
       },
@@ -2919,6 +3084,10 @@
         if (unsubUnread) {
           try { unsubUnread(); } catch (_) {}
           unsubUnread = null;
+        }
+        if (unsubPresenceFriends) {
+          try { unsubPresenceFriends(); } catch (_) {}
+          unsubPresenceFriends = null;
         }
         if (root.parentNode) root.parentNode.removeChild(root);
       },
@@ -2956,6 +3125,10 @@
     syncProfile: syncProfile,
     heartbeat: heartbeat,
     addFriendByCode: addFriendByCode,
+    addFriend: addFriendByCode,
+    requestFriend: requestFriend,
+    acceptFriendRequest: acceptFriendRequest,
+    declineFriendRequest: declineFriendRequest,
     removeFriend: removeFriend,
     getFriends: getFriends,
     listGallery: listGallery,

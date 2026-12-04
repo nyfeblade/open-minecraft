@@ -832,22 +832,23 @@ async function buildPresenceSnapshot(db, me, sinceMs, now) {
   const mutualFriendIds = await loadAcceptedMutualFriendIds(db, me.id, blockedSet);
 
   // 1. Online/active accepted mutual friends (hiding invisible, offline, stale, blocked)
+  // Batched SQL IN (...) lookup — eliminates N+1 per-friend DB queries during SSE/polling.
   const friends = [];
-  for (let i = 0; i < mutualFriendIds.length; i++) {
-    const fid = mutualFriendIds[i];
-    const pRow = await db.prepare(
+  if (mutualFriendIds.length > 0) {
+    const placeholders = mutualFriendIds.map(() => '?').join(', ');
+    const presRes = await db.prepare(
       `SELECT user_id, username, status, activity_text, world_mode, day_num,
               join_type, join_target, visibility, updated_at
        FROM ov_presence
-       WHERE user_id = ?`
-    ).bind(fid).first();
+       WHERE user_id IN (${placeholders}) AND visibility <> 'invisible'`
+    ).bind(...mutualFriendIds).all();
 
-    if (!pRow) continue;
-    // Privacy: invisible users are completely hidden from everyone
-    if (pRow.visibility === 'invisible') continue;
-    const formatted = formatPresenceRow(pRow, now, false);
-    if (!formatted || !formatted.online) continue;
-    friends.push(formatted);
+    for (const pRow of rowsOf(presRes)) {
+      if (!pRow || pRow.visibility === 'invisible') continue;
+      const formatted = formatPresenceRow(pRow, now, false);
+      if (!formatted || !formatted.online) continue;
+      friends.push(formatted);
+    }
   }
   friends.sort((a, b) => b.updatedAt - a.updatedAt);
 

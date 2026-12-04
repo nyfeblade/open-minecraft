@@ -7038,7 +7038,7 @@
       btnAcctHub.addEventListener('click', function () {
         self._playClick();
         self.closeAccountModal();
-        self.openOnlineHub('profile');
+        self.openOnlineHub('account');
       });
     }
     var btnSignOut = document.getElementById('mc-acct-signout-btn');
@@ -7675,7 +7675,7 @@
     }
   };
 
-  UI.prototype.openOnlineHub = function (tab) {
+  UI.prototype.openOnlineHub = function (tab, opts) {
     if (!MC.Platform || typeof MC.Platform.mountHub !== 'function') {
       this.showToast('Online Platform module unavailable.');
       return;
@@ -7778,7 +7778,7 @@
         }
       });
     }
-    this._hubController.open(tab || 'play');
+    this._hubController.open(tab || 'play', opts);
   };
 
   UI.prototype.updateReplayRecordButton = function (isRecording) {

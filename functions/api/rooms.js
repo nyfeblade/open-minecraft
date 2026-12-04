@@ -10,6 +10,8 @@ const MAX_ALLOWED_PLAYERS = 32;
 const MAX_BODY_BYTES = 131072; // 128 KB (allows initial room world diffs on create)
 const MAX_INITIAL_BLOCK_DIFFS = 500;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excludes 0, 1, I, O
+const SESSION_COOKIE_NAME = 'ov_session';
+const VALID_VISIBILITIES = new Set(['public', 'friends', 'private']);
 const VALID_DIMENSIONS = new Set(['overworld', 'nether', 'end']);
 const VALID_MODES = new Set([
   'survival',
@@ -262,6 +264,83 @@ function sanitizePublicPlayerEntry(p) {
   };
 }
 
+function normalizeVisibility(rawVis, isPublicFallback) {
+  const s = String(rawVis == null ? '' : rawVis).trim().toLowerCase();
+  if (VALID_VISIBILITIES.has(s)) return s;
+  if (isPublicFallback !== undefined) return Boolean(isPublicFallback) ? 'public' : 'private';
+  return 'public';
+}
+
+function parseCookies(request) {
+  const out = {};
+  const raw = request && request.headers ? (request.headers.get('Cookie') || request.headers.get('cookie') || '') : '';
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) {
+      try { out[k] = decodeURIComponent(v); } catch (_) { out[k] = v; }
+    }
+  }
+  return out;
+}
+
+function extractSessionToken(request) {
+  if (!request || !request.headers) return '';
+  const auth = request.headers.get('Authorization') || request.headers.get('authorization') || '';
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  const cookies = parseCookies(request);
+  return cookies[SESSION_COOKIE_NAME] || '';
+}
+
+async function resolveAuthenticatedUser(request, db, now) {
+  try {
+    const rawToken = extractSessionToken(request);
+    if (!rawToken) return null;
+    const tokenHash = await sha256Hex(rawToken);
+    const sess = await db.prepare(
+      'SELECT token_hash, user_id, expires_at FROM ov_sessions WHERE token_hash = ?'
+    ).bind(tokenHash).first();
+    if (!sess || Number(sess.expires_at) <= now) return null;
+    return await db.prepare(
+      'SELECT id, username, friend_code FROM ov_users WHERE id = ?'
+    ).bind(sess.user_id).first();
+  } catch (_) {
+    return null;
+  }
+}
+
+async function loadAcceptedMutualFriendIds(db, userId) {
+  try {
+    const outRes = await db.prepare(
+      'SELECT friend_id, status FROM ov_friends WHERE user_id = ?'
+    ).bind(userId).all();
+    const outRows = Array.isArray(outRes && outRes.results) ? outRes.results : (Array.isArray(outRes) ? outRes : []);
+    const outSet = new Set();
+    for (const r of outRows) {
+      if (r && r.friend_id && (!r.status || r.status === 'accepted')) outSet.add(r.friend_id);
+    }
+    if (outSet.size === 0) return [];
+    const inRes = await db.prepare(
+      'SELECT user_id, status FROM ov_friends WHERE friend_id = ?'
+    ).bind(userId).all();
+    const inRows = Array.isArray(inRes && inRes.results) ? inRes.results : (Array.isArray(inRes) ? inRes : []);
+    const mutual = [];
+    for (const r of inRows) {
+      if (r && r.user_id && (!r.status || r.status === 'accepted') && outSet.has(r.user_id)) {
+        mutual.push(r.user_id);
+      }
+    }
+    return mutual;
+  } catch (_) {
+    return [];
+  }
+}
+
 async function ensureSchema(db) {
   if (initializedDbs.has(db)) return;
   await db.prepare(
@@ -280,11 +359,22 @@ async function ensureSchema(db) {
       players_json LONGTEXT NOT NULL,
       created_at BIGINT NOT NULL,
       updated_at BIGINT NOT NULL,
+      visibility VARCHAR(16) NOT NULL DEFAULT 'public',
+      host_user_id VARCHAR(64) NOT NULL DEFAULT '',
       PRIMARY KEY (code),
       INDEX idx_ov_rooms_updated (updated_at),
-      INDEX idx_ov_rooms_public (is_public, updated_at)
+      INDEX idx_ov_rooms_public (is_public, updated_at),
+      INDEX idx_ov_rooms_visibility (visibility, updated_at)
     )`
   ).run();
+
+  // Safe idempotent migration for pre-existing production DBs
+  try {
+    await db.prepare("ALTER TABLE ov_rooms ADD COLUMN visibility VARCHAR(16) NOT NULL DEFAULT 'public'").run();
+  } catch (_) {}
+  try {
+    await db.prepare("ALTER TABLE ov_rooms ADD COLUMN host_user_id VARCHAR(64) NOT NULL DEFAULT ''").run();
+  } catch (_) {}
 
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS ov_signals (
@@ -379,20 +469,66 @@ export async function GET(request, context) {
 
     const roomCutoff = now - ROOM_TTL_MS;
     const res = await db.prepare(
-      `SELECT code, host_id, host_name, seed, world_mode, game_mode, dimension, world_name, is_public, player_count, max_players, players_json, created_at, updated_at
+      `SELECT code, host_id, host_name, seed, world_mode, game_mode, dimension, world_name, is_public, player_count, max_players, players_json, created_at, updated_at, visibility, host_user_id
        FROM ov_rooms
        WHERE is_public = 1 AND updated_at >= ?
        ORDER BY created_at DESC
        LIMIT 50`
     ).bind(roomCutoff).all();
 
-    const rows = Array.isArray(res && res.results) ? res.results : (Array.isArray(res) ? res : []);
+    const publicRows = Array.isArray(res && res.results) ? res.results : (Array.isArray(res) ? res : []);
+    const mergedByCode = new Map();
+    for (const r of publicRows) {
+      if (r && r.code) mergedByCode.set(r.code, r);
+    }
+
+    const me = await resolveAuthenticatedUser(request, db, now);
+    const friendIdSet = new Set();
+    if (me) {
+      const friendIds = await loadAcceptedMutualFriendIds(db, me.id);
+      for (const fid of friendIds) friendIdSet.add(fid);
+
+      try {
+        const friendsRes = await db.prepare(
+          `SELECT code, host_id, host_name, seed, world_mode, game_mode, dimension, world_name, is_public, player_count, max_players, players_json, created_at, updated_at, visibility, host_user_id
+           FROM ov_rooms
+           WHERE visibility = 'friends' AND updated_at >= ?
+           ORDER BY created_at DESC
+           LIMIT 50`
+        ).bind(roomCutoff).all();
+        const fRows = Array.isArray(friendsRes && friendsRes.results) ? friendsRes.results : (Array.isArray(friendsRes) ? friendsRes : []);
+        for (const r of fRows) {
+          if (!r || !r.code || !r.host_user_id) continue;
+          if (r.host_user_id === me.id || friendIdSet.has(r.host_user_id)) {
+            mergedByCode.set(r.code, r);
+          }
+        }
+      } catch (_) {}
+
+      try {
+        const mineRes = await db.prepare(
+          `SELECT code, host_id, host_name, seed, world_mode, game_mode, dimension, world_name, is_public, player_count, max_players, players_json, created_at, updated_at, visibility, host_user_id
+           FROM ov_rooms
+           WHERE host_user_id = ? AND updated_at >= ?
+           ORDER BY created_at DESC
+           LIMIT 10`
+        ).bind(me.id, roomCutoff).all();
+        const mRows = Array.isArray(mineRes && mineRes.results) ? mineRes.results : (Array.isArray(mineRes) ? mineRes : []);
+        for (const r of mRows) {
+          if (r && r.code) mergedByCode.set(r.code, r);
+        }
+      } catch (_) {}
+    }
+
+    const rows = Array.from(mergedByCode.values()).sort((a, b) => Number(b.created_at) - Number(a.created_at));
     let rooms = rows.map((row) => {
       const { players, stalePruned } = parsePlayersWithStats(row.players_json, now);
       const maxPlayers = normalizeMaxPlayers(row.max_players);
       const playerCount = computePlayerCount(row, players, stalePruned);
       const gameMode = row.game_mode || normalizeGameMode(row.world_mode);
       const worldMode = row.world_mode || gameMode;
+      const visibility = normalizeVisibility(row.visibility, Number(row.is_public) === 1);
+      const isFriendRoom = Boolean(me && row.host_user_id && friendIdSet.has(row.host_user_id));
       return {
         code: row.code,
         hostName: row.host_name,
@@ -401,7 +537,9 @@ export async function GET(request, context) {
         gameMode,
         dimension: row.dimension,
         worldName: row.world_name,
-        isPublic: Boolean(Number(row.is_public)),
+        visibility,
+        isPublic: visibility === 'public',
+        isFriendRoom,
         playerCount,
         maxPlayers,
         players: players.map((p) => ({
@@ -484,12 +622,18 @@ export async function POST(request, context) {
   const dimension = normalizeDimension(body.dimension);
   const worldName = cleanString(body.worldName, `${hostName}'s World`, 96);
   const skin = normalizeSkinId(body.skin);
-  const isPublic = Boolean(body.isPublic || body.public) ? 1 : 0;
+  const explicitPub = body.isPublic !== undefined ? body.isPublic : (body.public !== undefined ? body.public : undefined);
+  const visibility = normalizeVisibility(body.visibility, explicitPub);
+  const isPublic = visibility === 'public' ? 1 : 0;
   const maxPlayers = normalizeMaxPlayers(body.maxPlayers);
 
   try {
     await ensureSchema(db);
     await cleanupExpired(db, now);
+
+    const me = await resolveAuthenticatedUser(request, db, now);
+    const hostUserId = me ? String(me.id) : '';
+    const resolvedHostName = (hostName === 'Host' && me && me.username) ? me.username : hostName;
 
     const hostToken = generateRoomToken();
     const hostTokenHash = await sha256Hex(hostToken);
@@ -497,7 +641,7 @@ export async function POST(request, context) {
 
     const initialPlayers = [{
       peerId: hostId,
-      name: hostName,
+      name: resolvedHostName,
       skin,
       role: 'host',
       dimension,
@@ -515,12 +659,12 @@ export async function POST(request, context) {
       if (!existing) {
         await db.prepare(
           `INSERT INTO ov_rooms
-            (code, host_id, host_name, seed, world_mode, game_mode, dimension, world_name, is_public, player_count, max_players, players_json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            (code, host_id, host_name, seed, world_mode, game_mode, dimension, world_name, is_public, player_count, max_players, players_json, created_at, updated_at, visibility, host_user_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           candidate,
           hostId,
-          hostName,
+          resolvedHostName,
           seed,
           worldMode,
           gameMode,
@@ -531,7 +675,9 @@ export async function POST(request, context) {
           maxPlayers,
           playersJson,
           now,
-          now
+          now,
+          visibility,
+          hostUserId
         ).run();
         code = candidate;
         break;
@@ -542,6 +688,13 @@ export async function POST(request, context) {
       return jsonResponse(request, { ok: false, error: 'Could not allocate a unique room code' }, 503);
     }
 
+    if (me) {
+      try {
+        await db.prepare('UPDATE ov_users SET last_seen_at = ?, current_room = ? WHERE id = ?')
+          .bind(now, code, me.id).run();
+      } catch (_) {}
+    }
+
     const roomUrl = buildRoomUrl(request, code);
     return jsonResponse(request, {
       ok: true,
@@ -550,13 +703,14 @@ export async function POST(request, context) {
       hostId,
       hostToken,
       peerToken: hostToken,
-      hostName,
+      hostName: resolvedHostName,
       seed,
       worldMode,
       gameMode,
       dimension,
       worldName,
-      isPublic: Boolean(isPublic),
+      visibility,
+      isPublic: visibility === 'public',
       playerCount: initialPlayers.length,
       maxPlayers,
       players: initialPlayers.map(sanitizePublicPlayerEntry),

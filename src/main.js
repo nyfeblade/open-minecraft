@@ -1075,8 +1075,14 @@
     if (MC.Advancements && typeof MC.Advancements.isOpen === 'function' && MC.Advancements.isOpen()) {
       try { MC.Advancements.close(); } catch (_) {}
     }
-    if (MC.Multiplayer && typeof MC.Multiplayer.isConnected === 'function' && MC.Multiplayer.isConnected() && typeof MC.Multiplayer.disconnect === 'function') {
-      try { MC.Multiplayer.disconnect(); } catch (_) {}
+    if (MC.Multiplayer && typeof MC.Multiplayer.isConnected === 'function' && MC.Multiplayer.isConnected()) {
+      try {
+        if (typeof this.leaveOnlineRoom === 'function') this.leaveOnlineRoom({ silent: true });
+        else if (typeof MC.Multiplayer.leaveRoom === 'function') MC.Multiplayer.leaveRoom();
+        else if (typeof MC.Multiplayer.disconnect === 'function') MC.Multiplayer.disconnect();
+      } catch (_) {}
+    } else if (this.ui && typeof this.ui.updateRoomHud === 'function') {
+      try { this.ui.updateRoomHud(null); } catch (_) {}
     }
     if (MC.WorldMap && typeof MC.WorldMap.stopAutoSync === 'function') {
       try { MC.WorldMap.stopAutoSync(); } catch (_) {}
@@ -1104,7 +1110,10 @@
       self.ui.setScreen('title');
       self.refreshWorldList();
       if (MC.Presence && typeof MC.Presence.sendHeartbeat === 'function') {
-        try { MC.Presence.sendHeartbeat({ status: 'online', activityText: 'In Title Menu', joinType: null, joinTarget: null }); } catch (_) {}
+        try { MC.Presence.sendHeartbeat({ status: 'online', activity_text: 'Online', join_type: null, join_target: null }); } catch (_) {}
+      }
+      if (MC.Platform && typeof MC.Platform.heartbeat === 'function') {
+        try { MC.Platform.heartbeat(''); } catch (_) {}
       }
     });
   };
@@ -1328,8 +1337,9 @@
     if (typeof MC.Multiplayer.onPeerChange === 'function') {
       MC.Multiplayer.onPeerChange(function (evt) {
         if (!evt) return;
-        if (self.ui && typeof self.ui.updateMultiplayerStatus === 'function') {
-          self.ui.updateMultiplayerStatus(evt.status || (MC.Multiplayer.getStatus ? MC.Multiplayer.getStatus() : null));
+        if (self.ui && typeof self.ui.updateRoomHud === 'function') {
+          var vSt = (MC.Voice && typeof MC.Voice.getState === 'function') ? MC.Voice.getState() : null;
+          self.ui.updateRoomHud(evt.status || (MC.Multiplayer.getStatus ? MC.Multiplayer.getStatus() : null), vSt);
         }
       });
     }
@@ -1347,14 +1357,31 @@
         var targetDim = (welcome.dimension === 'nether' || welcome.dimension === 'end') ? welcome.dimension : 'overworld';
         var mods = welcome.worldMods || welcome.modifications || null;
 
-        if (self.isPreview || !self.world || (welcome.seed != null && String(self.world.seed) !== String(welcome.seed))) {
+        var welcomeSeedNum = (welcome.seed != null && MC.Noise && typeof MC.Noise.stringToSeed === 'function')
+          ? MC.Noise.stringToSeed(welcome.seed)
+          : (welcome.seed != null ? Number(welcome.seed) : null);
+        var welcomeWorldMode = (MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function')
+          ? MC.WorldModes.normalizeMode(welcome.worldMode || 'default')
+          : (welcome.worldMode || 'default');
+        var welcomeGameMode = welcome.gameMode === 'creative' ? 'creative' : 'survival';
+        var inActiveRealm = Boolean(
+          self.activeRealm ||
+          (MC.Realms && typeof MC.Realms.getActiveSession === 'function' && MC.Realms.getActiveSession().active)
+        );
+
+        var seedMismatch = welcomeSeedNum != null && (!self.world || (self.world.seed !== welcomeSeedNum && String(self.world.seed) !== String(welcome.seed)));
+        var modeMismatch = !inActiveRealm && self.world && welcome.worldMode &&
+          ['default', 'superflat', 'skyblock', 'amplified'].indexOf(welcomeWorldMode) !== -1 &&
+          (self.world.worldMode || 'default') !== welcomeWorldMode;
+
+        if (!inActiveRealm && (self.isPreview || !self.world || seedMismatch || modeMismatch)) {
           var guestRec = {
             id: 'mp_' + String(welcome.room || 'session').replace(/[^a-z0-9_-]+/gi, '_'),
             name: 'Multiplayer (' + (welcome.room || hostName) + ')',
-            seed: welcome.seed != null ? welcome.seed : 424242,
-            worldMode: welcome.worldMode || 'default',
+            seed: welcomeSeedNum != null ? welcomeSeedNum : 424242,
+            worldMode: welcomeWorldMode,
             dimension: targetDim,
-            gameMode: welcome.gameMode || (self.player ? self.player.gameMode : 'survival'),
+            gameMode: welcome.gameMode ? welcomeGameMode : (self.player ? self.player.gameMode : 'survival'),
             dayTime: typeof welcome.dayTime === 'number' ? welcome.dayTime : 0.14,
             dayCount: typeof welcome.dayCount === 'number' ? welcome.dayCount : 1,
             weather: welcome.weather || 'clear',
@@ -1362,8 +1389,12 @@
           };
           self._startWorldInternal(guestRec, false);
         } else {
-          if (mods && typeof self.world.importModifications === 'function') {
+          if (!inActiveRealm && mods && typeof self.world.importModifications === 'function') {
             self.world.importModifications(mods);
+          }
+          if (self.player && welcome.gameMode && self.player.gameMode !== welcomeGameMode) {
+            if (typeof self.player.setGameMode === 'function') self.player.setGameMode(welcomeGameMode);
+            else self.player.gameMode = welcomeGameMode;
           }
           if (typeof welcome.dayTime === 'number' && isFinite(welcome.dayTime)) {
             self.dayTime = ((welcome.dayTime % 1) + 1) % 1;
@@ -1376,6 +1407,9 @@
           }
           if (targetDim !== (self.world.dimension || 'overworld')) {
             self.setDimension(targetDim);
+          }
+          if (self.ui && self.ui.screen !== 'playing' && typeof self.ui.setScreen === 'function') {
+            self.ui.setScreen('playing');
           }
         }
 
@@ -3971,7 +4005,13 @@
       });
     }
     if (MC.Platform && typeof MC.Platform.init === 'function') {
-      try { MC.Platform.init(); } catch (_) {}
+      try {
+        this._platformInitPromise = Promise.resolve(MC.Platform.init()).catch(function () { return null; });
+      } catch (_) {
+        this._platformInitPromise = Promise.resolve(null);
+      }
+    } else {
+      this._platformInitPromise = Promise.resolve(null);
     }
 
     // 2. 3D Proximity Voice Chat
@@ -4018,7 +4058,10 @@
           baseRec.name = (realm && realm.name) || baseRec.name || 'Shared Realm';
           if (realm && realm.seed != null && baseRec.seed == null) baseRec.seed = realm.seed;
           if (realm && realm.worldMode && !baseRec.worldMode) baseRec.worldMode = realm.worldMode;
-          if (realm && realm.gameMode && !baseRec.gameMode) baseRec.gameMode = realm.gameMode;
+          var realmGameMode = (realm && (realm.gameMode || realm.mode)) || '';
+          if (realmGameMode && !baseRec.gameMode) {
+            baseRec.gameMode = (realmGameMode === 'creative') ? 'creative' : 'survival';
+          }
           self.activeRealm = realm || null;
           self._startWorldInternal(baseRec, !decodedSnapshot);
           if (MC.Presence && typeof MC.Presence.sendHeartbeat === 'function') {
@@ -4042,7 +4085,8 @@
         getWorldSnapshot: function () {
           return self._buildSavePayload();
         },
-        onPlayRealm: function (realm) {
+        onPlayRealm: function (realmOrRes) {
+          var realm = (realmOrRes && realmOrRes.realm) ? realmOrRes.realm : realmOrRes;
           self.activeRealm = realm || null;
           if (self.ui && realm && realm.name) {
             self.ui.showToast('Entered Realm "' + realm.name + '"');
@@ -4084,29 +4128,60 @@
           game: self,
           onJoinInvite: function (invite) {
             if (!invite) return;
-            var targetType = invite.joinType || invite.targetType || (invite.realmId ? 'realm' : 'room');
-            var targetId = invite.joinTarget || invite.targetId || invite.roomCode || invite.realmId || '';
-            if (targetType === 'realm' && targetId && MC.Realms && typeof MC.Realms.enterRealm === 'function') {
+            var targetType = String(
+              invite.joinType || invite.join_type || invite.targetType || (invite.realmId ? 'realm' : 'room')
+            ).trim().toLowerCase();
+            var targetId = String(
+              invite.joinTarget || invite.join_target || invite.targetId || invite.roomCode || invite.realmId || ''
+            ).trim();
+            if (!targetId) {
+              if (self.ui) self.ui.showToast('Invite target is missing or expired.');
+              return;
+            }
+            self._closeAllMenusForJoin();
+            if (targetType === 'realm' && MC.Realms && typeof MC.Realms.enterRealm === 'function') {
               MC.Realms.enterRealm(targetId).then(function (res) {
-                if (res && res.ok && typeof self._enterRealmSession === 'function') {
-                  self._enterRealmSession(res.realm || res);
-                } else if (res && res.ok && MC.Realms && typeof MC.Realms.openModal === 'function') {
-                  MC.Realms.openModal({ highlightRealmId: targetId });
+                if (res && res.ok) {
+                  var rObj = res.realm || res;
+                  self.activeRealm = rObj;
+                  if (typeof self._enterRealmSession === 'function') {
+                    self._enterRealmSession(rObj);
+                  }
+                  if (self.ui && rObj && rObj.name) {
+                    self.ui.showToast('Entered Realm "' + rObj.name + '"');
+                  }
                 } else if (self.ui) {
                   self.ui.showToast((res && res.error) || 'Could not enter Realm.');
                 }
               }).catch(function () {
                 if (self.ui) self.ui.showToast('Could not enter Realm.');
               });
-            } else if (targetId) {
+            } else if (targetType === 'visit' && MC.Snapshots && typeof MC.Snapshots.openVisitToken === 'function') {
+              MC.Snapshots.openVisitToken(targetId, self);
+            } else {
               self.joinOnlineRoom(targetId);
             }
           },
-          onQuickReply: function (invite, text) {
-            if (MC.Messaging && typeof MC.Messaging.sendMessage === 'function' && invite && (invite.fromUserId || invite.fromUsername)) {
-              MC.Messaging.sendMessage(invite.fromUserId || invite.fromUsername, text);
-            } else if (self.ui) {
-              self.ui.showToast('Reply sent.');
+          onQuickReply: function (senderUsername, dmOrText) {
+            var target = (typeof senderUsername === 'string' && senderUsername.trim())
+              ? senderUsername.trim()
+              : (senderUsername && (senderUsername.fromUsername || senderUsername.senderUsername)) ||
+                (dmOrText && typeof dmOrText === 'object' && (dmOrText.senderUsername || dmOrText.fromUsername)) || '';
+            var explicitText = (typeof dmOrText === 'string' && dmOrText.trim()) ? dmOrText.trim() : '';
+            if (explicitText && target && MC.Messaging && typeof MC.Messaging.sendDirect === 'function') {
+              Promise.resolve(MC.Messaging.sendDirect(target, explicitText)).then(function (res) {
+                if (self.ui) {
+                  self.ui.showToast(res && res.ok ? ('Reply sent to ' + target + '.') : ((res && res.error) || 'Could not send reply.'));
+                }
+              }).catch(function () {
+                if (self.ui) self.ui.showToast('Could not send reply.');
+              });
+              return;
+            }
+            if (typeof self.openOnlineHub === 'function') {
+              self.openOnlineHub('messages', target ? { messageTarget: target } : undefined);
+            } else if (self.ui && typeof self.ui.openOnlineHub === 'function') {
+              self.ui.openOnlineHub('messages', target ? { messageTarget: target } : undefined);
             }
           }
         });
@@ -4157,9 +4232,13 @@
     if (params.room) {
       var self = this;
       if (this.ui) this.ui.showToast('Joining online room ' + params.room + '...');
-      setTimeout(function () {
+      var authReady = this._platformInitPromise || Promise.resolve(null);
+      Promise.race([
+        authReady,
+        new Promise(function (resolve) { setTimeout(resolve, 2000); })
+      ]).then(function () {
         self.joinOnlineRoom(params.room);
-      }, 250);
+      });
     }
   };
 
@@ -4637,22 +4716,28 @@
       }
     }
 
-    // 9. Periodic Platform Stats & Heartbeat sync (every 25s when signed in — send incremental deltas!)
+    // 9. Periodic Platform Stats & Heartbeat sync (every 45s when signed in — send incremental deltas only on change,
+    // and skip duplicate Platform heartbeat when MC.Presence is already running!)
     this._platformSyncTimer += dt;
-    if (this._platformSyncTimer >= 25) {
+    if (this._platformSyncTimer >= 45) {
       this._platformSyncTimer = 0;
       if (MC.Platform && typeof MC.Platform.getUser === 'function' && MC.Platform.getUser()) {
         if (typeof MC.Platform.submitStats === 'function') {
-          var fl = this._statsFlushed || (this._statsFlushed = { blocksMined: 0, mobsKilled: 0, bossesKilled: 0 });
+          var fl = this._statsFlushed || (this._statsFlushed = { blocksMined: 0, mobsKilled: 0, bossesKilled: 0, advancements: -1, coins: -1 });
           var dBlocks = Math.max(0, (this._statsCounters.blocksMined || 0) - (fl.blocksMined || 0));
           var dMobs = Math.max(0, (this._statsCounters.mobsKilled || 0) - (fl.mobsKilled || 0));
           var dBosses = Math.max(0, (this._statsCounters.bossesKilled || 0) - (fl.bossesKilled || 0));
           var advCount = (MC.Advancements && typeof MC.Advancements.getUnlockedCount === 'function') ? MC.Advancements.getUnlockedCount() : 0;
           var coinsBal = (MC.Shop && typeof MC.Shop.getCoins === 'function') ? MC.Shop.getCoins() : 0;
-          if (dBlocks > 0 || dMobs > 0 || dBosses > 0 || advCount > 0 || coinsBal > 0) {
+          var metaChanged = (advCount !== fl.advancements && advCount > 0) || (coinsBal !== fl.coins && coinsBal > 0);
+          if (dBlocks > 0 || dMobs > 0 || dBosses > 0 || metaChanged) {
+            var prevAdv = fl.advancements;
+            var prevCoins = fl.coins;
             fl.blocksMined = (fl.blocksMined || 0) + dBlocks;
             fl.mobsKilled = (fl.mobsKilled || 0) + dMobs;
             fl.bossesKilled = (fl.bossesKilled || 0) + dBosses;
+            fl.advancements = advCount;
+            fl.coins = coinsBal;
             var statsSelf = this;
             try {
               Promise.resolve(MC.Platform.submitStats({
@@ -4667,16 +4752,23 @@
                   statsSelf._statsFlushed.blocksMined -= dBlocks;
                   statsSelf._statsFlushed.mobsKilled -= dMobs;
                   statsSelf._statsFlushed.bossesKilled -= dBosses;
+                  statsSelf._statsFlushed.advancements = prevAdv;
+                  statsSelf._statsFlushed.coins = prevCoins;
                 }
               }).catch(function () {
                 statsSelf._statsFlushed.blocksMined -= dBlocks;
                 statsSelf._statsFlushed.mobsKilled -= dMobs;
                 statsSelf._statsFlushed.bossesKilled -= dBosses;
+                statsSelf._statsFlushed.advancements = prevAdv;
+                statsSelf._statsFlushed.coins = prevCoins;
               });
             } catch (_) {}
           }
         }
-        if (typeof MC.Platform.heartbeat === 'function') {
+        var presenceRunning = Boolean(
+          MC.Presence && typeof MC.Presence.getState === 'function' && MC.Presence.getState().running
+        );
+        if (!presenceRunning && typeof MC.Platform.heartbeat === 'function') {
           var mpNow = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
           var rCode = (mpNow && mpNow.connected) ? (mpNow.roomCode || mpNow.room || '') : '';
           try { MC.Platform.heartbeat(rCode); } catch (_) {}
@@ -4740,11 +4832,11 @@
     return norm;
   };
 
-  Game.prototype.openOnlineHub = function (tab) {
+  Game.prototype.openOnlineHub = function (tab, opts) {
     this._clearInputs();
     this._releasePointerLock();
     if (this.ui && typeof this.ui.openOnlineHub === 'function') {
-      this.ui.openOnlineHub(tab || 'play');
+      this.ui.openOnlineHub(tab || 'play', opts);
     }
   };
 
@@ -4807,11 +4899,31 @@
     }
   };
 
+  Game.prototype._closeAllMenusForJoin = function () {
+    if (this.ui) {
+      if (typeof this.ui.closeV4Modal === 'function' && this.ui.isV4ModalOpen && this.ui.isV4ModalOpen()) {
+        this.ui.closeV4Modal({ suppressResume: true });
+      }
+      if (typeof this.ui.closeAccountModal === 'function') this.ui.closeAccountModal();
+      if (typeof this.ui.closeSingleplayer === 'function') this.ui.closeSingleplayer();
+      if (this.ui.screen === 'modal' && typeof this.ui.closeModal === 'function') {
+        this.ui.closeModal({ suppressResume: true });
+      }
+    }
+    if (MC.Realms && typeof MC.Realms.isModalOpen === 'function' && MC.Realms.isModalOpen()) {
+      try { MC.Realms.closeModal(); } catch (_) {}
+    }
+    if (MC.Presence && typeof MC.Presence.closeInviteModal === 'function') {
+      try { MC.Presence.closeInviteModal(); } catch (_) {}
+    }
+  };
+
   Game.prototype.hostOnlineRoom = function (opts) {
     var self = this;
     var o = opts && typeof opts === 'object' ? opts : {};
+    var targetGameMode = o.gameMode || (o.worldMode === 'build_battle' ? 'creative' : 'survival');
     var ensureWorld = this.isPreview
-      ? this.startQuickWorld(o.worldMode === 'build_battle' ? 'creative' : 'survival')
+      ? this.startQuickWorld(targetGameMode)
       : Promise.resolve();
 
     return ensureWorld.then(function () {
@@ -4820,15 +4932,20 @@
         return null;
       }
       var hostPlayerName = self._getLocalPlayerName();
+      var rawVis = String(o.visibility || '').trim().toLowerCase();
+      var visibility = (rawVis === 'public' || rawVis === 'friends' || rawVis === 'private')
+        ? rawVis
+        : (o.isPublic === false ? 'private' : 'public');
       var hostOpts = {
         name: hostPlayerName,
         hostName: hostPlayerName,
         playerName: hostPlayerName,
-        worldName: o.worldName || (self.currentWorldMeta ? self.currentWorldMeta.name : 'OpenVoxel Room'),
+        worldName: o.worldName || (self.currentWorldMeta ? self.currentWorldMeta.name : (hostPlayerName + "'s World")),
         worldMode: o.worldMode || (self.world && self.world.worldMode) || 'default',
-        gameMode: (self.player && self.player.gameMode) || 'survival',
+        gameMode: o.gameMode || (self.player && self.player.gameMode) || 'survival',
         seed: self.world ? self.world.seed : undefined,
-        isPublic: o.isPublic !== false,
+        visibility: visibility,
+        isPublic: visibility === 'public',
         skin: (self.settings && self.settings.playerSkin) || 'steve'
       };
       return Promise.resolve(MC.Multiplayer.hostOnlineRoom(hostOpts, function () {
@@ -4836,25 +4953,31 @@
       })).then(function (res) {
         if (res && (res.ok || res.code || res.roomCode)) {
           var code = res.code || res.roomCode || (MC.Multiplayer.getStatus && MC.Multiplayer.getStatus().roomCode) || 'ROOM';
+          self._closeAllMenusForJoin();
           self._recordShopEvent('online_room', 1);
           self._syncLocalCosmetics(true);
           if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
             MC.Advancements.emit('multiplayer_joined', { code: code, role: 'host' });
           }
           if (self.ui) {
-            if (self.ui.screen === 'pause' && typeof self.ui.setScreen === 'function') {
+            if (self.ui.screen !== 'playing' && typeof self.ui.setScreen === 'function') {
               self.ui.setScreen('playing');
             }
-            self.ui.showToast('Hosting Online Room ' + code + '!');
+            var visLabel = visibility === 'friends' ? ' (Friends Only)' : (visibility === 'private' ? ' (Private)' : '');
+            self.ui.showToast('Hosting Online Room ' + code + visLabel + '!');
             if (typeof self.ui.updateRoomHud === 'function' && typeof MC.Multiplayer.getStatus === 'function') {
               self.ui.updateRoomHud(MC.Multiplayer.getStatus());
             }
           }
+          self._requestPointerLockSafe();
           if (o.worldMode === 'spleef' || o.worldMode === 'build_battle' || o.worldMode === 'skywars') {
             self.startMiniGame(o.worldMode);
           }
           if (MC.Presence && typeof MC.Presence.sendHeartbeat === 'function') {
             try { MC.Presence.sendHeartbeat(); } catch (_) {}
+          }
+          if (MC.Platform && typeof MC.Platform.heartbeat === 'function') {
+            try { MC.Platform.heartbeat(code); } catch (_) {}
           }
         } else if (self.ui) {
           self.ui.showToast((res && res.error) || 'Could not host online room.');
@@ -4869,15 +4992,19 @@
 
   Game.prototype.joinOnlineRoom = function (code, roomInfo) {
     var self = this;
-    var cleanCode = String(code || '').trim().toUpperCase();
+    var cleanCode = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!cleanCode) return Promise.resolve(null);
     if (!MC.Multiplayer || typeof MC.Multiplayer.joinOnlineRoom !== 'function') {
       if (this.ui) this.ui.showToast('Online multiplayer module unavailable.');
       return Promise.resolve(null);
     }
     var joinName = self._getLocalPlayerName();
-    var saveBeforeJoin = (!this.isPreview && this.world && this.player && this.currentWorldMeta)
-      ? this.saveCurrentWorld(false, false)
+    var isSingleplayerWorld = Boolean(
+      !this.isPreview && this.world && this.player && this.currentWorldMeta &&
+      String(this.currentWorldMeta.id || '').indexOf('mp_') !== 0
+    );
+    var saveBeforeJoin = isSingleplayerWorld
+      ? this.saveCurrentWorld(false, false).catch(function () {})
       : Promise.resolve();
     return saveBeforeJoin.then(function () {
       return Promise.resolve(MC.Multiplayer.joinOnlineRoom(cleanCode, {
@@ -4886,24 +5013,38 @@
         skin: (self.settings && self.settings.playerSkin) || 'steve'
       })).then(function (res) {
         if (res && (res.ok || res.connected || res.code)) {
-          var roomSeed = res.seed != null ? res.seed : (res.worldState && res.worldState.seed != null ? res.worldState.seed : (roomInfo && roomInfo.seed != null ? roomInfo.seed : null));
+          self._closeAllMenusForJoin();
+          var roomSeedRaw = res.seed != null ? res.seed : (res.worldState && res.worldState.seed != null ? res.worldState.seed : (roomInfo && roomInfo.seed != null ? roomInfo.seed : null));
+          var normRoomSeed = (roomSeedRaw != null && MC.Noise && typeof MC.Noise.stringToSeed === 'function')
+            ? MC.Noise.stringToSeed(roomSeedRaw)
+            : (roomSeedRaw != null ? Number(roomSeedRaw) : null);
           var roomWorldMode = res.worldMode || (res.worldState && res.worldState.worldMode) || (roomInfo && roomInfo.worldMode) || 'default';
-          var roomGameMode = res.gameMode || (res.worldState && res.worldState.gameMode) || (roomInfo && roomInfo.gameMode) || 'survival';
-          if (self.isPreview || !self.world || (roomSeed != null && String(self.world.seed) !== String(roomSeed))) {
+          var roomGameMode = (res.gameMode === 'creative' || (res.worldState && res.worldState.gameMode === 'creative') || (roomInfo && roomInfo.gameMode === 'creative'))
+            ? 'creative'
+            : 'survival';
+          var seedDiffers = normRoomSeed != null && (!self.world || (self.world.seed !== normRoomSeed && String(self.world.seed) !== String(roomSeedRaw)));
+          if (self.isPreview || !self.world || seedDiffers) {
             self._startWorldInternal({
               id: 'mp_' + cleanCode.replace(/[^a-z0-9_-]+/gi, '_'),
               name: (res.worldName || (roomInfo && roomInfo.worldName) || ('Multiplayer (' + cleanCode + ')')),
-              seed: roomSeed != null ? roomSeed : 424242,
+              seed: normRoomSeed != null ? normRoomSeed : 424242,
               worldMode: roomWorldMode,
               gameMode: roomGameMode,
-              dimension: (res.worldState && res.worldState.dimension) || 'overworld',
+              dimension: (res.worldState && res.worldState.dimension) || res.dimension || 'overworld',
               dayTime: (res.worldState && typeof res.worldState.dayTime === 'number') ? res.worldState.dayTime : 0.14,
               dayCount: (res.worldState && typeof res.worldState.dayCount === 'number') ? res.worldState.dayCount : 1,
               weather: (res.worldState && res.worldState.weather) || 'clear',
               modifications: (res.worldState && (res.worldState.worldMods || res.worldState.modifications)) || null
             }, false);
-          } else if (self.ui && self.ui.screen === 'pause' && typeof self.ui.setScreen === 'function') {
-            self.ui.setScreen('playing');
+          } else {
+            if (self.player && self.player.gameMode !== roomGameMode) {
+              if (typeof self.player.setGameMode === 'function') self.player.setGameMode(roomGameMode);
+              else self.player.gameMode = roomGameMode;
+            }
+            if (self.ui && self.ui.screen !== 'playing' && typeof self.ui.setScreen === 'function') {
+              self.ui.setScreen('playing');
+            }
+            self._requestPointerLockSafe();
           }
           self._recordShopEvent('online_room', 1);
           self._syncLocalCosmetics(true);
@@ -4919,6 +5060,9 @@
           if (MC.Presence && typeof MC.Presence.sendHeartbeat === 'function') {
             try { MC.Presence.sendHeartbeat(); } catch (_) {}
           }
+          if (MC.Platform && typeof MC.Platform.heartbeat === 'function') {
+            try { MC.Platform.heartbeat(cleanCode); } catch (_) {}
+          }
         } else if (self.ui) {
           self.ui.showToast((res && res.error) || ('Could not join room ' + cleanCode));
         }
@@ -4930,7 +5074,8 @@
     });
   };
 
-  Game.prototype.leaveOnlineRoom = function () {
+  Game.prototype.leaveOnlineRoom = function (opts) {
+    var silent = Boolean(opts && opts.silent);
     if (MC.Voice && typeof MC.Voice.disable === 'function') {
       try { MC.Voice.disable(); } catch (_) {}
     }
@@ -4943,10 +5088,13 @@
     }
     if (this.ui) {
       if (typeof this.ui.updateRoomHud === 'function') this.ui.updateRoomHud(null);
-      this.ui.showToast('Left multiplayer room.');
+      if (!silent) this.ui.showToast('Left multiplayer room.');
     }
     if (MC.Presence && typeof MC.Presence.sendHeartbeat === 'function') {
       try { MC.Presence.sendHeartbeat(); } catch (_) {}
+    }
+    if (MC.Platform && typeof MC.Platform.heartbeat === 'function') {
+      try { MC.Platform.heartbeat(''); } catch (_) {}
     }
   };
 

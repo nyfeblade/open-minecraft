@@ -1098,6 +1098,7 @@
       worldName: roomMeta ? roomMeta.worldName : null,
       worldMode: roomMeta ? roomMeta.worldMode : null,
       gameMode: roomMeta ? roomMeta.gameMode : null,
+      visibility: roomMeta ? (roomMeta.visibility || (roomMeta.isPublic ? 'public' : 'private')) : null,
       isPublic: roomMeta ? !!roomMeta.isPublic : false,
       maxPlayers: roomMeta ? roomMeta.maxPlayers : 8,
       relayActive: this._relayActive,
@@ -2127,6 +2128,15 @@
     if (this._roomToken && !headers['X-Room-Token']) {
       headers['X-Room-Token'] = this._roomToken;
     }
+    if (!headers['Authorization'] && !headers['authorization'] && MC.Platform && typeof MC.Platform.getToken === 'function') {
+      try {
+        var authTok = MC.Platform.getToken();
+        if (authTok) headers['Authorization'] = 'Bearer ' + authTok;
+      } catch (_) {}
+    }
+    if (opts.credentials === undefined) {
+      opts.credentials = 'same-origin';
+    }
     opts.headers = headers;
     return Promise.resolve()
       .then(function () { return fetchFn(url, opts); })
@@ -3029,13 +3039,17 @@
     };
 
     var ws = resolveWorldState(provider, this._lastWorld);
-    var hostName = normalizePlayerName(opts.name || opts.hostName || this._playerName || 'Host');
+    var hostName = normalizePlayerName(opts.name || opts.hostName || opts.playerName || this._playerName || 'Host');
     var seed = opts.seed !== undefined && opts.seed !== null ? String(opts.seed) : String(ws.seed !== undefined ? ws.seed : '1337');
     var gameMode = normalizeGameMode(opts.gameMode || ws.gameMode || opts.worldMode || 'survival');
     var worldMode = normalizeWorldMode(opts.worldMode || ws.worldMode, gameMode);
     var dimension = normalizeDimension(opts.dimension || ws.dimension || 'overworld');
     var worldName = String(opts.worldName || (hostName + "'s World")).trim().slice(0, 96) || (hostName + "'s World");
-    var isPublic = Boolean(opts.isPublic || opts.public);
+    var rawVis = String(opts.visibility || '').trim().toLowerCase();
+    var visibility = (rawVis === 'public' || rawVis === 'friends' || rawVis === 'private')
+      ? rawVis
+      : ((opts.isPublic !== undefined || opts.public !== undefined) ? (Boolean(opts.isPublic || opts.public) ? 'public' : 'private') : 'public');
+    var isPublic = visibility === 'public';
     var maxPlayers = (typeof opts.maxPlayers === 'number' && isFinite(opts.maxPlayers) && opts.maxPlayers >= 2)
       ? Math.min(32, Math.floor(opts.maxPlayers))
       : 8;
@@ -3075,6 +3089,7 @@
         dimension: dimension,
         worldName: worldName,
         skin: normalizeWireSkinId(this._localSkin),
+        visibility: visibility,
         isPublic: isPublic,
         maxPlayers: maxPlayers,
         worldState: {
@@ -3098,6 +3113,7 @@
       self._room = data.code;
       self._roomToken = data.hostToken || data.peerToken || null;
       self._connState = 'hosting';
+      var resolvedVis = data.visibility || visibility;
       self._onlineRoom = {
         code: data.code,
         roomUrl: data.roomUrl || ('/?room=' + encodeURIComponent(data.code)),
@@ -3108,7 +3124,8 @@
         gameMode: data.gameMode || gameMode,
         dimension: data.dimension || dimension,
         worldName: data.worldName || worldName,
-        isPublic: Boolean(data.isPublic),
+        visibility: resolvedVis,
+        isPublic: resolvedVis === 'public',
         playerCount: data.playerCount || 1,
         maxPlayers: data.maxPlayers || maxPlayers,
         worldState: data.worldState || null
@@ -3134,6 +3151,7 @@
         gameMode: self._onlineRoom.gameMode,
         dimension: self._onlineRoom.dimension,
         worldName: self._onlineRoom.worldName,
+        visibility: self._onlineRoom.visibility,
         isPublic: self._onlineRoom.isPublic,
         playerCount: self._onlineRoom.playerCount,
         maxPlayers: self._onlineRoom.maxPlayers

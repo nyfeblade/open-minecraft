@@ -8,6 +8,8 @@ const PEER_STALE_MS = 5 * 60 * 1000; // 5 minutes (safe across background-tab ti
 const DEFAULT_MAX_PLAYERS = 8;
 const MAX_ALLOWED_PLAYERS = 32;
 const MAX_ROOM_BLOCK_DIFFS = 500;
+const SESSION_COOKIE_NAME = 'ov_session';
+const VALID_VISIBILITIES = new Set(['public', 'friends', 'private']);
 const VALID_DIMENSIONS = new Set(['overworld', 'nether', 'end']);
 const VALID_MODES = new Set([
   'survival',
@@ -511,6 +513,119 @@ function sanitizePlayersList(players) {
   }));
 }
 
+function normalizeVisibility(rawVis, isPublicFallback) {
+  const s = String(rawVis == null ? '' : rawVis).trim().toLowerCase();
+  if (VALID_VISIBILITIES.has(s)) return s;
+  if (isPublicFallback !== undefined) return Boolean(isPublicFallback) ? 'public' : 'private';
+  return 'public';
+}
+
+function parseCookies(request) {
+  const out = {};
+  const raw = request && request.headers ? (request.headers.get('Cookie') || request.headers.get('cookie') || '') : '';
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) {
+      try { out[k] = decodeURIComponent(v); } catch (_) { out[k] = v; }
+    }
+  }
+  return out;
+}
+
+function extractSessionToken(request) {
+  if (!request || !request.headers) return '';
+  const auth = request.headers.get('Authorization') || request.headers.get('authorization') || '';
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  const cookies = parseCookies(request);
+  return cookies[SESSION_COOKIE_NAME] || '';
+}
+
+async function resolveAuthenticatedUser(request, db, now) {
+  try {
+    const rawToken = extractSessionToken(request);
+    if (!rawToken) return null;
+    const tokenHash = await sha256Hex(rawToken);
+    const sess = await db.prepare(
+      'SELECT token_hash, user_id, expires_at FROM ov_sessions WHERE token_hash = ?'
+    ).bind(tokenHash).first();
+    if (!sess || Number(sess.expires_at) <= now) return null;
+    return await db.prepare(
+      'SELECT id, username, friend_code FROM ov_users WHERE id = ?'
+    ).bind(sess.user_id).first();
+  } catch (_) {
+    return null;
+  }
+}
+
+async function isAcceptedMutualFriend(db, userA, userB) {
+  try {
+    const ab = await db.prepare(
+      'SELECT status FROM ov_friends WHERE user_id = ? AND friend_id = ?'
+    ).bind(userA, userB).first();
+    if (!ab || (ab.status && ab.status !== 'accepted')) return false;
+    const ba = await db.prepare(
+      'SELECT status FROM ov_friends WHERE user_id = ? AND friend_id = ?'
+    ).bind(userB, userA).first();
+    return Boolean(ba && (!ba.status || ba.status === 'accepted'));
+  } catch (_) {
+    return false;
+  }
+}
+
+async function hasValidRoomInvite(db, userId, code, now) {
+  try {
+    const inv = await db.prepare(
+      `SELECT id, status, expires_at
+       FROM ov_world_invites
+       WHERE to_user_id = ? AND join_type = 'room' AND join_target = ? AND expires_at > ?`
+    ).bind(userId, code, now).first();
+    return Boolean(inv && (inv.status === 'pending' || inv.status === 'accepted'));
+  } catch (_) {
+    return false;
+  }
+}
+
+async function checkRoomVisibilityAccess(db, row, request, now, peerId, players, rawToken) {
+  const vis = normalizeVisibility(row.visibility, Number(row.is_public) === 1);
+  if (vis !== 'friends' || !row.host_user_id) {
+    return { allowed: true, me: null };
+  }
+  if (peerId && rawToken) {
+    const authedPeer = await verifyPeerToken(players, peerId, rawToken);
+    if (authedPeer) return { allowed: true, me: null };
+  }
+  const me = await resolveAuthenticatedUser(request, db, now);
+  if (!me) {
+    return {
+      allowed: false,
+      me: null,
+      status: 403,
+      error: 'This room is Friends Only. Sign in as a friend of the host or accept an invite to join.'
+    };
+  }
+  if (me.id === row.host_user_id) {
+    return { allowed: true, me };
+  }
+  if (await isAcceptedMutualFriend(db, me.id, row.host_user_id)) {
+    return { allowed: true, me };
+  }
+  if (await hasValidRoomInvite(db, me.id, row.code, now)) {
+    return { allowed: true, me };
+  }
+  return {
+    allowed: false,
+    me,
+    status: 403,
+    error: 'This room is Friends Only. Add the host as a friend or accept an invite to join.'
+  };
+}
+
 async function ensureSchema(db) {
   if (initializedDbs.has(db)) return;
   await db.prepare(
@@ -529,11 +644,21 @@ async function ensureSchema(db) {
       players_json LONGTEXT NOT NULL,
       created_at BIGINT NOT NULL,
       updated_at BIGINT NOT NULL,
+      visibility VARCHAR(16) NOT NULL DEFAULT 'public',
+      host_user_id VARCHAR(64) NOT NULL DEFAULT '',
       PRIMARY KEY (code),
       INDEX idx_ov_rooms_updated (updated_at),
-      INDEX idx_ov_rooms_public (is_public, updated_at)
+      INDEX idx_ov_rooms_public (is_public, updated_at),
+      INDEX idx_ov_rooms_visibility (visibility, updated_at)
     )`
   ).run();
+
+  try {
+    await db.prepare("ALTER TABLE ov_rooms ADD COLUMN visibility VARCHAR(16) NOT NULL DEFAULT 'public'").run();
+  } catch (_) {}
+  try {
+    await db.prepare("ALTER TABLE ov_rooms ADD COLUMN host_user_id VARCHAR(64) NOT NULL DEFAULT ''").run();
+  } catch (_) {}
 
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS ov_signals (
@@ -580,7 +705,7 @@ async function cleanupExpired(db, now) {
 
 async function loadActiveRoom(db, code, now) {
   const row = await db.prepare(
-    `SELECT code, host_id, host_name, seed, world_mode, game_mode, dimension, world_name, is_public, player_count, max_players, players_json, created_at, updated_at
+    `SELECT code, host_id, host_name, seed, world_mode, game_mode, dimension, world_name, is_public, player_count, max_players, players_json, created_at, updated_at, visibility, host_user_id
      FROM ov_rooms
      WHERE code = ?`
   ).bind(code).first();
@@ -599,6 +724,7 @@ function serializeRoom(row, players, explicitCount) {
   const maxPlayers = normalizeMaxPlayers(row.max_players);
   const gameMode = row.game_mode || normalizeGameMode(row.world_mode);
   const worldMode = row.world_mode || gameMode;
+  const visibility = normalizeVisibility(row.visibility, Number(row.is_public) === 1);
   const playerCount = explicitCount !== undefined ? explicitCount : players.length;
   return {
     code: row.code,
@@ -609,7 +735,8 @@ function serializeRoom(row, players, explicitCount) {
     worldName: row.world_name,
     hostId: row.host_id,
     hostName: row.host_name,
-    isPublic: Boolean(Number(row.is_public)),
+    visibility,
+    isPublic: visibility === 'public',
     playerCount,
     maxPlayers,
     players: sanitizePlayersList(players),
@@ -707,6 +834,16 @@ export async function GET(request, context) {
 
     const { players, stalePruned } = parsePlayersWithStats(row.players_json, now);
     const effectiveCount = computePlayerCount(row, players, stalePruned);
+
+    const access = await checkRoomVisibilityAccess(db, row, request, now, peerId, players, rawToken);
+    if (!access.allowed) {
+      return jsonResponse(request, {
+        ok: false,
+        code,
+        visibility: 'friends',
+        error: access.error
+      }, access.status || 403);
+    }
 
     // If peerId is provided, verify its room token before reading/consuming signals or relay events
     const signals = [];
@@ -896,6 +1033,17 @@ export async function POST(request, context) {
       const currentPlayers = parsePlayers(row.players_json, now);
       const existingEntry = currentPlayers.find((p) => p.peerId === peerId) || null;
 
+      // Enforce Friends Only visibility on join (host, accepted mutual friends, or invited players)
+      const access = await checkRoomVisibilityAccess(db, row, request, now, peerId, currentPlayers, rawToken);
+      if (!access.allowed) {
+        return jsonResponse(request, {
+          ok: false,
+          code,
+          visibility: 'friends',
+          error: access.error
+        }, access.status || 403);
+      }
+
       // Prevent hijacking the host or an already-connected peerId
       if (peerId === row.host_id) {
         const isValidHost = await verifyPeerToken(currentPlayers, row.host_id, rawToken);
@@ -941,6 +1089,14 @@ export async function POST(request, context) {
       await db.prepare(
         'UPDATE ov_rooms SET player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
       ).bind(updatedPlayers.length, JSON.stringify(updatedPlayers), now, code).run();
+
+      const authedJoiner = access.me || await resolveAuthenticatedUser(request, db, now);
+      if (authedJoiner) {
+        try {
+          await db.prepare('UPDATE ov_users SET last_seen_at = ?, current_room = ? WHERE id = ?')
+            .bind(now, code, authedJoiner.id).run();
+        } catch (_) {}
+      }
 
       // Notify host via signaling table so host automatically opens an RTCPeerConnection offer
       let joinSignalId = null;
@@ -1452,6 +1608,13 @@ export async function DELETE(request, context) {
         }, 403);
       }
       await closeRoomAndCleanup(db, code);
+      const authedClose = await resolveAuthenticatedUser(request, db, now);
+      if (authedClose) {
+        try {
+          await db.prepare("UPDATE ov_users SET current_room = '' WHERE id = ? AND current_room = ?")
+            .bind(authedClose.id, code).run();
+        } catch (_) {}
+      }
       return jsonResponse(request, {
         ok: true,
         closed: true,
@@ -1474,6 +1637,13 @@ export async function DELETE(request, context) {
     }
 
     const { departing, remaining } = await performGuestLeave(db, row, code, peerId, now);
+    const authedLeave = await resolveAuthenticatedUser(request, db, now);
+    if (authedLeave) {
+      try {
+        await db.prepare("UPDATE ov_users SET current_room = '' WHERE id = ? AND current_room = ?")
+          .bind(authedLeave.id, code).run();
+      } catch (_) {}
+    }
     return jsonResponse(request, {
       ok: true,
       closed: false,

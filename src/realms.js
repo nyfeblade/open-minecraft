@@ -1326,7 +1326,7 @@
 
     var inviteMemberForm = isOwner
       ? '<div style="display:flex;gap:6px;margin-top:8px;">' +
-          '<input type="text" class="ov-realms-input" id="ov-realms-invite-user" placeholder="Invite username..." style="flex:1;" />' +
+          '<input type="text" class="ov-realms-input" id="ov-realms-invite-user" placeholder="Username or Friend Code (OV-XXXX)..." style="flex:1;" />' +
           '<select class="ov-realms-select" id="ov-realms-invite-role">' +
             '<option value="member">Member</option>' +
             '<option value="visitor">Visitor</option>' +
@@ -1674,15 +1674,20 @@
         var roleSel = doc ? doc.getElementById('ov-realms-invite-role') : null;
         var uname = userInput ? userInput.value.trim() : '';
         if (!uname) {
-          setBanner('err', 'Enter a username to invite.');
+          setBanner('err', 'Enter a username or Friend Code to invite.');
           return;
         }
-        manageMember(invRealmId, 'invite_member', {
+        var invitePayload = {
           username: uname,
           role: roleSel ? roleSel.value : 'member'
-        }).then(function (res) {
+        };
+        if (/^OV[\s_-]?[A-Z0-9]{4,8}$/i.test(uname)) {
+          invitePayload.friendCode = uname;
+        }
+        manageMember(invRealmId, 'invite_member', invitePayload).then(function (res) {
           if (res && res.ok) {
-            setBanner('ok', 'Added ' + uname + ' to Realm.');
+            var addedName = (res.member && res.member.username) || uname;
+            setBanner('ok', res.inviteSent ? ('Invited ' + addedName + ' to Realm (live invite sent!).') : ('Added ' + addedName + ' to Realm.'));
             selectRealmInModal(invRealmId);
           } else {
             setBanner('err', (res && res.error) || 'Could not invite player');
@@ -1760,10 +1765,13 @@
     return !!uiState.open;
   }
 
-  function openModal() {
+  function openModal(opts) {
+    var o = opts && typeof opts === 'object' ? opts : {};
+    var highlightId = o.highlightRealmId || (typeof opts === 'string' ? opts : null);
     uiState.open = true;
     uiState.banner = null;
     uiState.confirmDeleteId = null;
+    if (highlightId) uiState.selectedRealmId = String(highlightId);
     if (!_realmsEscHandler && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       _realmsEscHandler = function (ev) {
         if (ev && ev.key === 'Escape' && uiState.open) {
@@ -1775,7 +1783,12 @@
       window.addEventListener('keydown', _realmsEscHandler, true);
     }
     renderModal();
-    return refreshModalList();
+    return refreshModalList().then(function (res) {
+      if (highlightId) {
+        selectRealmInModal(String(highlightId));
+      }
+      return res;
+    });
   }
 
   function closeModal() {

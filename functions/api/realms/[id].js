@@ -747,6 +747,7 @@ function formatRealmPublic(realm, now, role) {
     name: realm.name,
     seed: Number(realm.seed) || 0,
     mode: realm.mode || 'survival',
+    gameMode: realm.mode || 'survival',
     ownerId: realm.owner_id,
     ownerName: realm.owner_name,
     visibility: realm.visibility || 'private',
@@ -851,9 +852,9 @@ export async function GET(request, context) {
       }
       if (!role) {
         const friendRow = await db.prepare(
-          'SELECT user_id FROM ov_friends WHERE user_id = ? AND friend_id = ?'
+          'SELECT user_id, status FROM ov_friends WHERE user_id = ? AND friend_id = ?'
         ).bind(realm.owner_id, me.id).first();
-        if (!friendRow) {
+        if (!friendRow || (friendRow.status && friendRow.status !== 'accepted')) {
           return jsonResponse(request, { ok: false, error: 'This Realm is visible to friends only' }, 403);
         }
       }
@@ -1344,18 +1345,39 @@ export async function POST(request, context) {
         }, 200);
       }
 
-      // Resolve target user by userId or username
+      // Resolve target user by userId, friendCode, or username
       const targetUsername = cleanText(body.username, 32, '');
+      const targetFriendCodeRaw = cleanText(body.friendCode || body.code || '', 32, '');
       const targetUserId = cleanText(body.userId, 64, '');
+      const normalizeFc = (raw) => {
+        if (!raw || typeof raw !== 'string') return '';
+        let c = raw.trim().toUpperCase().replace(/[\s_]+/g, '-').replace(/[^A-Z0-9-]/g, '');
+        c = c.replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+        if (!c) return '';
+        if (c.startsWith('OV-')) return c.slice(0, 16);
+        if (/^OV[A-Z0-9]{4,8}$/.test(c)) return `OV-${c.slice(2)}`.slice(0, 16);
+        if (/^[A-Z0-9]{4,8}$/.test(c)) return `OV-${c}`;
+        return c.slice(0, 16);
+      };
+
       let target = null;
       if (targetUserId) {
         target = await db.prepare('SELECT id, username FROM ov_users WHERE id = ?').bind(targetUserId).first();
-      } else if (targetUsername) {
+      }
+      if (!target && (targetFriendCodeRaw || /^OV[\s_-]?[A-Z0-9]{4,8}$/i.test(targetUsername))) {
+        const fc = normalizeFc(targetFriendCodeRaw || targetUsername);
+        if (fc) {
+          target = await db.prepare('SELECT id, username FROM ov_users WHERE friend_code = ?').bind(fc).first();
+        }
+      }
+      if (!target && (targetUsername || targetFriendCodeRaw)) {
+        const lookupName = (targetUsername || targetFriendCodeRaw).replace(/^@/, '').toLowerCase();
         target = await db.prepare('SELECT id, username FROM ov_users WHERE username_lower = ?')
-          .bind(targetUsername.toLowerCase())
+          .bind(lookupName)
           .first();
-      } else {
-        return jsonResponse(request, { ok: false, error: 'username or userId is required' }, 400);
+      }
+      if (!target && !targetUserId && !targetUsername && !targetFriendCodeRaw) {
+        return jsonResponse(request, { ok: false, error: 'username, friendCode, or userId is required' }, 400);
       }
 
       if (!target) {
@@ -1408,10 +1430,56 @@ export async function POST(request, context) {
           ).bind(nextRole, target.username, realmId, target.id).run();
         }
 
+        // Deliver a live Realm invite toast via ov_world_invites so online friends get a 1-click Join Now banner
+        let inviteSent = false;
+        try {
+          await db.prepare(
+            `CREATE TABLE IF NOT EXISTS ov_world_invites (
+              id VARCHAR(64) NOT NULL,
+              from_user_id VARCHAR(64) NOT NULL,
+              from_username VARCHAR(32) NOT NULL DEFAULT '',
+              to_user_id VARCHAR(64) NOT NULL,
+              join_type VARCHAR(16) NOT NULL,
+              join_target VARCHAR(64) NOT NULL,
+              world_name VARCHAR(80) NOT NULL DEFAULT '',
+              message VARCHAR(160) NOT NULL DEFAULT '',
+              status VARCHAR(16) NOT NULL DEFAULT 'pending',
+              expires_at BIGINT NOT NULL,
+              created_at BIGINT NOT NULL,
+              PRIMARY KEY (id),
+              INDEX idx_ov_winv_to (to_user_id, status, expires_at),
+              INDEX idx_ov_winv_from (from_user_id, created_at)
+            )`
+          ).run();
+          const invId = `rinv_${bytesToHex(randomBytes(10))}`;
+          const invMsg = cleanText(body.message || '', 160, `Invited you to join Realm "${realm.name}"`);
+          await db.prepare(
+            `INSERT INTO ov_world_invites (
+              id, from_user_id, from_username, to_user_id, join_type, join_target,
+              world_name, message, status, expires_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+          ).bind(
+            invId,
+            me.id,
+            me.username,
+            target.id,
+            'realm',
+            realmId,
+            cleanText(realm.name || 'Realm', 80, 'Realm'),
+            invMsg,
+            now + 15 * 60 * 1000,
+            now
+          ).run();
+          inviteSent = true;
+        } catch (_) {
+          // Best-effort if table/driver restricts invite creation
+        }
+
         const members = await loadMembers(db, realmId);
         return jsonResponse(request, {
           ok: true,
           action: 'invite_member',
+          inviteSent,
           member: { userId: target.id, username: target.username, role: nextRole },
           members,
           serverTime: now

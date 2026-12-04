@@ -455,14 +455,25 @@
 
   function parseUrlParams(searchStr) {
     var raw = searchStr;
+    var hashRaw = '';
     if (raw === undefined || raw === null) {
-      if (typeof window !== 'undefined' && window.location && typeof window.location.search === 'string') {
-        raw = window.location.search;
+      if (typeof window !== 'undefined' && window.location) {
+        raw = typeof window.location.search === 'string' ? window.location.search : '';
+        hashRaw = typeof window.location.hash === 'string' ? window.location.hash.replace(/^#/, '') : '';
       } else {
         raw = '';
       }
+    } else {
+      var rawStr = String(raw);
+      var hIdx = rawStr.indexOf('#');
+      if (hIdx !== -1) {
+        hashRaw = rawStr.slice(hIdx + 1);
+        raw = rawStr.slice(0, hIdx);
+      }
     }
-    var pairs = parseQueryPairs(String(raw));
+    var hashPairs = hashRaw ? parseQueryPairs(hashRaw) : {};
+    var searchPairs = parseQueryPairs(String(raw));
+    var pairs = Object.assign({}, hashPairs, searchPairs);
 
     var seed = null;
     if (pairs.seed !== undefined) {
@@ -476,9 +487,12 @@
       if (mTrim.length > 0) mode = normalizeMode(mTrim);
     }
 
+    var rawRoom = searchPairs.room !== undefined ? searchPairs.room
+      : (searchPairs.join !== undefined ? searchPairs.join
+      : (hashPairs.room !== undefined ? hashPairs.room : hashPairs.join));
     var room = null;
-    if (pairs.room !== undefined) {
-      var rClean = String(pairs.room).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
+    if (rawRoom !== undefined) {
+      var rClean = String(rawRoom).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
       if (rClean.length > 0) room = rClean;
     }
 

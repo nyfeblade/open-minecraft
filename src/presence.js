@@ -8,6 +8,8 @@
   var SSE_RECONNECT_DELAY_MS = 350;
   var SSE_FAILURE_THRESHOLD = 2;
   var SSE_RETRY_AFTER_POLLS = 4;
+  var RATE_LIMIT_MIN_BACKOFF_MS = 10 * 1000;
+  var RATE_LIMIT_MAX_BACKOFF_MS = 60 * 1000;
   var TOAST_LIFETIME_MS = 10 * 1000;
   var TOAST_DEDUP_WINDOW_MS = 15 * 1000;
   var MAX_TOASTS = 3;
@@ -31,6 +33,8 @@
     selfPresence: null,
     sseFailures: 0,
     pollCyclesSinceSse: 0,
+    rateLimitUntilMs: 0,
+    rateLimitBackoffMs: 0,
     sseAbortController: null,
     eventSource: null,
     pollTimer: null,
@@ -157,6 +161,43 @@
     return headers;
   }
 
+  function parseRetryAfterMs(headers) {
+    if (!headers || typeof headers.get !== 'function') return 0;
+    var raw = headers.get('Retry-After') || headers.get('retry-after');
+    if (!raw) return 0;
+    var secs = Number(raw);
+    if (isFinite(secs) && secs > 0) {
+      return Math.min(RATE_LIMIT_MAX_BACKOFF_MS, Math.max(1000, Math.ceil(secs * 1000)));
+    }
+    var dt = Date.parse(raw);
+    if (isFinite(dt)) {
+      return Math.min(RATE_LIMIT_MAX_BACKOFF_MS, Math.max(1000, dt - Date.now()));
+    }
+    return 0;
+  }
+
+  function recordRateLimit(retryAfterMs) {
+    var nextBackoff = state.rateLimitBackoffMs > 0
+      ? Math.min(RATE_LIMIT_MAX_BACKOFF_MS, state.rateLimitBackoffMs * 2)
+      : Math.min(RATE_LIMIT_MAX_BACKOFF_MS, Math.max(RATE_LIMIT_MIN_BACKOFF_MS, state.pollIntervalMs || RATE_LIMIT_MIN_BACKOFF_MS));
+    if (retryAfterMs && retryAfterMs > nextBackoff) {
+      nextBackoff = Math.min(RATE_LIMIT_MAX_BACKOFF_MS, retryAfterMs);
+    }
+    state.rateLimitBackoffMs = nextBackoff;
+    state.rateLimitUntilMs = Date.now() + nextBackoff;
+    return nextBackoff;
+  }
+
+  function clearRateLimit() {
+    state.rateLimitBackoffMs = 0;
+    state.rateLimitUntilMs = 0;
+  }
+
+  function getRateLimitRemainingMs() {
+    if (!state.rateLimitUntilMs) return 0;
+    return Math.max(0, state.rateLimitUntilMs - Date.now());
+  }
+
   function apiRequest(path, opts) {
     var fetchFn = getFetchFn();
     if (!fetchFn) {
@@ -177,12 +218,19 @@
     return Promise.resolve()
       .then(function () { return fetchFn(path, reqInit); })
       .then(function (res) {
+        var retryAfterMs = (res && res.status === 429) ? parseRetryAfterMs(res.headers) : 0;
+        if (res && res.status === 429) {
+          recordRateLimit(retryAfterMs);
+        } else if (res && res.ok) {
+          clearRateLimit();
+        }
         return res.text().then(function (txt) {
           var parsed = null;
           try { parsed = txt ? JSON.parse(txt) : null; } catch (_) {}
           return {
             ok: Boolean(res.ok && (!parsed || parsed.ok !== false)),
             status: res.status,
+            retryAfterMs: retryAfterMs,
             data: parsed,
             error: (parsed && parsed.error) || (!res.ok ? ('HTTP ' + res.status) : null)
           };
@@ -254,15 +302,23 @@
     }
 
     // 2. Active Realm?
-    var activeRealm = (game && game.activeRealm) || null;
-    if (!activeRealm && MC.Realms && typeof MC.Realms.getActiveRealm === 'function') {
-      try { activeRealm = MC.Realms.getActiveRealm(); } catch (_) {}
+    var activeRealm = null;
+    if (game && game.activeRealm) {
+      activeRealm = (game.activeRealm.id || game.activeRealm.code || game.activeRealm.name)
+        ? game.activeRealm
+        : (game.activeRealm.realm || null);
+    }
+    if (!activeRealm && MC.Realms && typeof MC.Realms.getActiveSession === 'function') {
+      try {
+        var rSess = MC.Realms.getActiveSession();
+        if (rSess && rSess.active && rSess.realm) activeRealm = rSess.realm;
+      } catch (_) {}
     }
     if (activeRealm && (activeRealm.id || activeRealm.code || activeRealm.name)) {
       var realmName = String(activeRealm.name || 'Realm').trim().slice(0, 60);
       var realmTarget = String(activeRealm.id || activeRealm.code || '').trim().slice(0, 64);
-      var realmMode = String(activeRealm.worldMode || activeRealm.gameMode || 'survival');
-      var realmDay = Math.max(1, Math.floor(Number(activeRealm.dayNum || (game && game.dayNum) || 1) || 1));
+      var realmMode = String(activeRealm.worldMode || activeRealm.gameMode || activeRealm.mode || 'survival');
+      var realmDay = Math.max(1, Math.floor(Number(activeRealm.dayNum || (game && (game.dayNum || game.dayCount)) || 1) || 1));
       return {
         status: 'in_realm',
         activity_text: 'In Realm: ' + realmName,
@@ -283,11 +339,18 @@
       ? String(mpStatus.roomCode).trim().toUpperCase()
       : '';
 
+    var isTitleOrPreview = Boolean(
+      !game ||
+      game.isPreview === true ||
+      (game.ui && game.ui.screen === 'title') ||
+      game.state === 'title' ||
+      game.state === 'menu' ||
+      game.onTitleScreen === true
+    );
     var inWorld = Boolean(
       game &&
-      (game.inWorld === true ||
-        (game.world && game.state !== 'title' && game.state !== 'menu') ||
-        (game.currentWorldMeta && !game.onTitleScreen))
+      !isTitleOrPreview &&
+      (game.inWorld === true || game.world || game.currentWorldMeta)
     );
 
     if (inWorld || roomCode) {
@@ -539,6 +602,7 @@
     stopHeartbeatTimer();
     state.heartbeatTimer = setInterval(function () {
       if (!state.running || isTabHidden()) return;
+      if (getRateLimitRemainingMs() > 0) return;
       sendHeartbeat();
     }, state.heartbeatIntervalMs);
   }
@@ -595,7 +659,7 @@
     return normalized;
   }
 
-  function schedulePollCycle(immediate) {
+  function schedulePollCycle(immediate, initialDelayMs) {
     stopTransportOnly();
     if (!state.running || isTabHidden()) {
       setMode('paused');
@@ -608,9 +672,19 @@
         setMode('paused');
         return;
       }
-      fetchDelta().then(function () {
+      var rlWait = getRateLimitRemainingMs();
+      if (rlWait > 0) {
+        state.pollTimer = setTimeout(runOnce, rlWait);
+        return;
+      }
+      fetchDelta().then(function (r) {
         if (!state.running || isTabHidden()) {
           setMode('paused');
+          return;
+        }
+        if (r && r.status === 429) {
+          var delay = Math.max(state.pollIntervalMs, getRateLimitRemainingMs() || RATE_LIMIT_MIN_BACKOFF_MS);
+          state.pollTimer = setTimeout(runOnce, delay);
           return;
         }
         state.pollCyclesSinceSse++;
@@ -624,15 +698,23 @@
       });
     }
 
-    if (immediate) {
+    var startWait = Math.max(initialDelayMs || 0, getRateLimitRemainingMs());
+    if (immediate && startWait === 0) {
       runOnce();
     } else {
-      state.pollTimer = setTimeout(runOnce, state.pollIntervalMs);
+      state.pollTimer = setTimeout(runOnce, startWait > 0 ? startWait : state.pollIntervalMs);
     }
   }
 
-  function handleSseFailure() {
+  function handleSseFailure(opts) {
     if (!state.running || isTabHidden()) return;
+    if (opts && opts.rateLimited) {
+      var backoff = recordRateLimit(opts.retryAfterMs || 0);
+      state.sseFailures = SSE_FAILURE_THRESHOLD;
+      state.pollCyclesSinceSse = 0;
+      schedulePollCycle(false, backoff);
+      return;
+    }
     state.sseFailures++;
     if (state.sseFailures >= SSE_FAILURE_THRESHOLD) {
       state.pollCyclesSinceSse = 0;
@@ -647,6 +729,11 @@
   function connectSseViaFetch(url) {
     var fetchFn = getFetchFn();
     if (!fetchFn) return false;
+    var rlRem = getRateLimitRemainingMs();
+    if (rlRem > 0) {
+      schedulePollCycle(false, rlRem);
+      return true;
+    }
     var ac = typeof AbortController === 'function' ? new AbortController() : null;
     state.sseAbortController = ac;
     setMode('sse');
@@ -665,6 +752,10 @@
       })
       .then(function (res) {
         if (!state.running || isTabHidden() || (ac && ac.signal.aborted)) return;
+        if (res && res.status === 429) {
+          handleSseFailure({ rateLimited: true, retryAfterMs: parseRetryAfterMs(res.headers) });
+          return;
+        }
         var ct = (res && res.headers && typeof res.headers.get === 'function')
           ? String(res.headers.get('Content-Type') || '').toLowerCase()
           : '';
@@ -673,6 +764,7 @@
           return;
         }
 
+        clearRateLimit();
         state.sseFailures = 0;
         var reader = res.body.getReader();
         var decoder = typeof TextDecoder === 'function' ? new TextDecoder() : null;
@@ -910,13 +1002,15 @@
         MC.Multiplayer.joinOnlineRoom(invite.joinTarget);
       }
     } else if (invite.joinType === 'realm') {
-      if (MC.Realms && typeof MC.Realms.joinRealm === 'function') {
-        MC.Realms.joinRealm(invite.joinTarget);
-      } else if (g && typeof g.joinRealm === 'function') {
-        g.joinRealm(invite.joinTarget);
+      if (MC.Realms && typeof MC.Realms.enterRealm === 'function') {
+        MC.Realms.enterRealm(invite.joinTarget);
+      } else if (g && typeof g.openRealms === 'function') {
+        g.openRealms(invite.joinTarget);
       }
     } else if (invite.joinType === 'visit') {
-      if (MC.CloudWorlds && typeof MC.CloudWorlds.visitWorld === 'function') {
+      if (MC.Snapshots && typeof MC.Snapshots.openVisitToken === 'function') {
+        MC.Snapshots.openVisitToken(invite.joinTarget, g);
+      } else if (MC.CloudWorlds && typeof MC.CloudWorlds.visitWorld === 'function') {
         MC.CloudWorlds.visitWorld(invite.joinTarget);
       } else if (g && typeof g.joinOnlineRoom === 'function') {
         g.joinOnlineRoom(invite.joinTarget);
@@ -928,6 +1022,12 @@
     if (typeof state.callbacks.onQuickReply === 'function') {
       try {
         state.callbacks.onQuickReply(senderUsername, dm);
+        return;
+      } catch (_) {}
+    }
+    if (state.game && typeof state.game.openOnlineHub === 'function') {
+      try {
+        state.game.openOnlineHub('messages', senderUsername ? { messageTarget: senderUsername } : undefined);
         return;
       } catch (_) {}
     }
@@ -1120,6 +1220,8 @@
         respondInvite(invite.id, 'accepted').then(function (r) {
           if (r.ok || r.offline) {
             dispatchJoinInvite(invite);
+          } else if (state.game && state.game.ui && typeof state.game.ui.showToast === 'function') {
+            state.game.ui.showToast(r.error || 'Invite expired or unavailable.');
           }
         });
       } else if (act === 'dismiss') {
@@ -1265,8 +1367,15 @@
             o.onInviteClick({ userId: inviteUserId, username: inviteName });
           } else {
             sendInvite({ toUserId: inviteUserId, to: inviteName, game: o.game || state.game }).then(function (r) {
-              if (!r.ok && r.code === 'NO_JOIN_TARGET') {
+              var uiRef = (o.game && o.game.ui) || (state.game && state.game.ui) || null;
+              if (r && r.ok) {
+                if (uiRef && typeof uiRef.showToast === 'function') {
+                  uiRef.showToast('World invite sent to ' + (inviteName || 'friend') + '!');
+                }
+              } else if (r && r.code === 'NO_JOIN_TARGET') {
                 openInviteModal(o.game || state.game);
+              } else if (uiRef && typeof uiRef.showToast === 'function') {
+                uiRef.showToast((r && r.error) || 'Could not send world invite.');
               }
             });
           }
@@ -1582,7 +1691,9 @@
       inviteCount: state.invites.length,
       unreadDmCount: state.unreadDmCount,
       cursor: state.cursor,
-      sseFailures: state.sseFailures
+      sseFailures: state.sseFailures,
+      rateLimitUntilMs: state.rateLimitUntilMs,
+      rateLimitBackoffMs: state.rateLimitBackoffMs
     };
   }
 
@@ -1597,6 +1708,8 @@
     state.selfPresence = null;
     state.sseFailures = 0;
     state.pollCyclesSinceSse = 0;
+    state.rateLimitUntilMs = 0;
+    state.rateLimitBackoffMs = 0;
     state.seenInviteIds = Object.create(null);
     state.seenDmIds = Object.create(null);
     state.recentToastKeys = Object.create(null);

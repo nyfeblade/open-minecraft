@@ -4,7 +4,7 @@
 
 const SESSION_COOKIE_NAME = 'ov_session';
 const MAX_REALMS_PER_USER = 5;
-const HOST_LEASE_TTL_MS = 25 * 1000; // 25s stale host lease expiration
+const HOST_LEASE_TTL_MS = 45 * 1000; // 45s stale host lease expiration (aligned with /api/realms/:id & client 15s heartbeat)
 const MAX_SNAPSHOT_BYTES = Math.floor(4.5 * 1024 * 1024); // 4.5 MiB snapshot cap
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MiB outer JSON envelope cap
 const MAX_JOIN_BODY_BYTES = 16384; // 16 KB cap for join_code action
@@ -471,6 +471,7 @@ function formatRealmSummary(row, now, opts = {}) {
     name: row.name,
     seed: Number(row.seed) || 0,
     mode: row.mode || 'survival',
+    gameMode: row.mode || 'survival',
     ownerId: row.owner_id,
     ownerName: row.owner_name,
     visibility: row.visibility || 'private',
@@ -572,6 +573,47 @@ export async function GET(request, context) {
         if (row && !blockedOwnerSet.has(row.owner_id)) {
           seenMyIds.add(row.id);
           myRealmRows.push(row);
+        }
+      }
+
+      // Friends-visibility realms owned by accepted mutual friends
+      const outFrRes = await db.prepare(
+        'SELECT friend_id, status FROM ov_friends WHERE user_id = ?'
+      ).bind(me.id).all();
+      const outFrSet = new Set();
+      for (const fr of rowsOf(outFrRes)) {
+        if (fr && fr.friend_id && (!fr.status || fr.status === 'accepted') && !blockedOwnerSet.has(fr.friend_id)) {
+          outFrSet.add(fr.friend_id);
+        }
+      }
+      const mutualFriendIds = new Set();
+      if (outFrSet.size > 0) {
+        const inFrRes = await db.prepare(
+          'SELECT user_id, status FROM ov_friends WHERE friend_id = ?'
+        ).bind(me.id).all();
+        for (const fr of rowsOf(inFrRes)) {
+          if (fr && fr.user_id && (!fr.status || fr.status === 'accepted') && outFrSet.has(fr.user_id)) {
+            mutualFriendIds.add(fr.user_id);
+          }
+        }
+      }
+      if (mutualFriendIds.size > 0) {
+        const frRealmsRes = await db.prepare(
+          `SELECT id, name, seed, mode, owner_id, owner_name, visibility, invite_code,
+                  base_storage_id, base_version, current_host_id, current_host_name,
+                  host_room_code, host_heartbeat_at, player_count, max_players,
+                  created_at, updated_at
+           FROM ov_realms
+           WHERE visibility = ?
+           ORDER BY updated_at DESC
+           LIMIT 100`
+        ).bind('friends').all();
+        for (const r of rowsOf(frRealmsRes)) {
+          if (!r || !r.id || seenMyIds.has(r.id)) continue;
+          if (!mutualFriendIds.has(r.owner_id) || blockedOwnerSet.has(r.owner_id)) continue;
+          seenMyIds.add(r.id);
+          if (!myRoleByRealm.has(r.id)) myRoleByRealm.set(r.id, 'visitor');
+          myRealmRows.push(r);
         }
       }
     }
