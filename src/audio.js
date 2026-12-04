@@ -9,15 +9,23 @@
   // Normalize block/surface material names into granular foley families
   var MAT_ALIAS = {
     grass: 'grass', dirt: 'grass', clay: 'grass', farmland: 'grass', moss: 'grass', podzol: 'grass',
-    stone: 'stone', rock: 'stone', ore: 'stone', brick: 'stone', bedrock: 'stone', obsidian: 'stone', end_stone: 'stone', cobble: 'stone',
-    metal: 'metal', iron: 'metal', gold: 'metal', anvil: 'metal', chain: 'metal',
+    mud: 'grass', rooted_dirt: 'grass', mycelium: 'grass', soul_soil: 'grass',
+    stone: 'stone', rock: 'stone', ore: 'stone', brick: 'stone', bedrock: 'stone', obsidian: 'stone',
+    end_stone: 'stone', cobble: 'stone', cobblestone: 'stone', deepslate: 'stone', tuff: 'stone',
+    stone_bricks: 'stone', andesite: 'stone', diorite: 'stone', granite: 'stone', calcite: 'stone',
+    metal: 'metal', iron: 'metal', gold: 'metal', anvil: 'metal', chain: 'metal', copper: 'metal',
     sand: 'sand', sandstone: 'sand', soul_sand: 'sand',
-    wood: 'wood', planks: 'wood', log: 'wood', chest: 'wood', ladder: 'wood', door: 'wood', bookshelf: 'wood', stairs: 'wood',
-    snow: 'snow', wool: 'snow', cloth: 'snow', bed: 'snow',
+    wood: 'wood', planks: 'wood', log: 'wood', chest: 'wood', ladder: 'wood', door: 'wood',
+    bookshelf: 'wood', stairs: 'wood', oak: 'wood', spruce: 'wood', birch: 'wood', jungle: 'wood',
+    acacia: 'wood', dark_oak: 'wood', mangrove: 'wood', cherry: 'wood', bamboo: 'wood',
+    crimson: 'wood', warped: 'wood',
+    snow: 'snow', wool: 'snow', cloth: 'snow', bed: 'snow', powder_snow: 'snow', carpet: 'snow',
     gravel: 'gravel',
     water: 'water', fluid: 'water', lava: 'water',
     leaves: 'leaves', plant: 'leaves', foliage: 'leaves', cactus: 'leaves', wheat: 'leaves', crop: 'leaves',
     glass: 'glass', ice: 'glass', crystal: 'glass',
+    amethyst: 'amethyst', amethyst_block: 'amethyst', amethyst_cluster: 'amethyst', budding_amethyst: 'amethyst',
+    sculk: 'sculk', sculk_vein: 'sculk', sculk_catalyst: 'sculk', sculk_sensor: 'sculk', sculk_shrieker: 'sculk',
     netherrack: 'netherrack', basalt: 'netherrack',
     slime: 'slime'
   };
@@ -26,6 +34,172 @@
     if (!m || typeof m !== 'string') return 'stone';
     return MAT_ALIAS[m.toLowerCase()] || 'stone';
   }
+
+  // Real encoded SFX library catalog (assets/sfx/*.mp3)
+  var SFX_GROUPS = {
+    grass: ['grass_1', 'grass_2', 'grass_3'],
+    stone: ['stone_1', 'stone_2', 'stone_3'],
+    wood: ['wood_1', 'wood_2', 'wood_3'],
+    sand: ['sand_1', 'sand_2'],
+    gravel: ['gravel_1', 'gravel_2'],
+    snow: ['snow_1', 'snow_2'],
+    glass_break: ['glass_break'],
+    amethyst_chime: ['amethyst_chime'],
+    sculk_step: ['sculk_step'],
+    sculk_sensor: ['sculk_sensor'],
+    sculk_shriek: ['sculk_shriek'],
+    water_splash: ['water_splash'],
+    swim: ['swim'],
+    swing: ['swing'],
+    hit_flesh: ['hit_flesh'],
+    hit_crit: ['hit_crit'],
+    shield_block: ['shield_block'],
+    bow_shoot: ['bow_shoot'],
+    arrow_hit: ['arrow_hit'],
+    hurt: ['hurt'],
+    explode: ['explode'],
+    creeper_fuse: ['creeper_fuse'],
+    firework_launch: ['firework_launch'],
+    firework_blast: ['firework_blast'],
+    eat: ['eat'],
+    drink: ['drink'],
+    burp: ['burp'],
+    pickup: ['pickup'],
+    xp_orb: ['xp_orb'],
+    level_up: ['level_up'],
+    ui_click: ['ui_click'],
+    chest_open: ['chest_open'],
+    chest_close: ['chest_close'],
+    door_open: ['door_open'],
+    anvil_use: ['anvil_use'],
+    brew_bubble: ['brew_bubble'],
+    bell_ring: ['bell_ring'],
+    elytra_whoosh: ['elytra_whoosh'],
+    portal_travel: ['portal_travel'],
+    totem_or_advancement: ['totem_or_advancement'],
+    pig_idle: ['pig_idle'],
+    cow_idle: ['cow_idle'],
+    sheep_idle: ['sheep_idle'],
+    chicken_idle: ['chicken_idle'],
+    wolf_bark: ['wolf_bark'],
+    villager_hmm: ['villager_hmm'],
+    villager_trade: ['villager_trade'],
+    zombie_groan: ['zombie_groan'],
+    skeleton_rattle: ['skeleton_rattle'],
+    enderman_warp: ['enderman_warp'],
+    wither_spawn: ['wither_spawn'],
+    warden_heartbeat: ['warden_heartbeat'],
+    warden_roar: ['warden_roar'],
+    warden_sonic_boom: ['warden_sonic_boom'],
+    iron_golem_hit: ['iron_golem_hit'],
+    thunder: ['thunder'],
+    rain_loop: ['rain_loop']
+  };
+
+  var SFX_FILES = {};
+  (function initSfxFiles() {
+    var groups = Object.keys(SFX_GROUPS);
+    for (var i = 0; i < groups.length; i++) {
+      var list = SFX_GROUPS[groups[i]];
+      for (var j = 0; j < list.length; j++) {
+        SFX_FILES[list[j]] = list[j] + '.mp3';
+      }
+    }
+  })();
+
+  // Priority order for lazy background preloading (most common gameplay clips first)
+  var SFX_PRELOAD_ORDER = [
+    'ui_click', 'grass_1', 'grass_2', 'grass_3', 'stone_1', 'stone_2', 'stone_3',
+    'wood_1', 'wood_2', 'wood_3', 'sand_1', 'sand_2', 'gravel_1', 'gravel_2',
+    'snow_1', 'snow_2', 'swing', 'hit_flesh', 'hit_crit', 'hurt', 'pickup', 'xp_orb',
+    'eat', 'drink', 'burp', 'water_splash', 'swim', 'chest_open', 'chest_close',
+    'door_open', 'glass_break', 'bow_shoot', 'arrow_hit', 'shield_block',
+    'explode', 'creeper_fuse', 'level_up', 'anvil_use', 'brew_bubble',
+    'amethyst_chime', 'sculk_step', 'sculk_sensor', 'sculk_shriek', 'bell_ring',
+    'elytra_whoosh', 'portal_travel', 'totem_or_advancement',
+    'firework_launch', 'firework_blast', 'rain_loop', 'thunder',
+    'pig_idle', 'cow_idle', 'sheep_idle', 'chicken_idle', 'wolf_bark',
+    'villager_hmm', 'villager_trade', 'zombie_groan', 'skeleton_rattle',
+    'enderman_warp', 'wither_spawn', 'warden_heartbeat', 'warden_roar',
+    'warden_sonic_boom', 'iron_golem_hit'
+  ];
+
+  // Alias map so playEffect / playSpatial / play accept both v4 snake_case and v3 camelCase names
+  var EFFECT_ALIASES = {
+    click: 'ui_click',
+    pop: 'pickup',
+    hit: 'hit_flesh',
+    mobHurt: 'hit_flesh',
+    crit: 'hit_crit',
+    shieldBlock: 'shield_block',
+    bow: 'bow_shoot',
+    bowRelease: 'bow_shoot',
+    bowShoot: 'bow_shoot',
+    arrowHit: 'arrow_hit',
+    explosion: 'explode',
+    fuse: 'creeper_fuse',
+    firework: 'firework_launch',
+    fireworkLaunch: 'firework_launch',
+    fireworkBlast: 'firework_blast',
+    xp: 'xp_orb',
+    xpOrb: 'xp_orb',
+    levelUp: 'level_up',
+    chest: 'chest_open',
+    chestOpen: 'chest_open',
+    chestClose: 'chest_close',
+    door: 'door_open',
+    anvil: 'anvil_use',
+    anvilUse: 'anvil_use',
+    brew: 'brew_bubble',
+    brewFinish: 'brew_bubble',
+    bell: 'bell_ring',
+    bellRing: 'bell_ring',
+    elytra: 'elytra_whoosh',
+    elytraWind: 'elytra_whoosh',
+    portal: 'portal_travel',
+    advancement: 'totem_or_advancement',
+    toastAdvancement: 'totem_or_advancement',
+    totem: 'totem_or_advancement',
+    splash: 'water_splash',
+    glass: 'glass_break',
+    amethyst: 'amethyst_chime',
+    sculkStep: 'sculk_step',
+    sculkSensor: 'sculk_sensor',
+    sculkShriek: 'sculk_shriek',
+    trade: 'villager_trade',
+    villagerTrade: 'villager_trade',
+    witherSpawn: 'wither_spawn',
+    wardenHeartbeat: 'warden_heartbeat',
+    wardenRoar: 'warden_roar',
+    wardenSonicBoom: 'warden_sonic_boom',
+    ironGolemHit: 'iron_golem_hit',
+    rain: 'rain_loop'
+  };
+
+  // Mob type -> default real SFX clip mapping
+  var MOB_SFX_MAP = {
+    pig: 'pig_idle',
+    cow: 'cow_idle',
+    mooshroom: 'cow_idle',
+    sheep: 'sheep_idle',
+    chicken: 'chicken_idle',
+    wolf: 'wolf_bark',
+    dog: 'wolf_bark',
+    villager: 'villager_hmm',
+    wandering_trader: 'villager_hmm',
+    zombie: 'zombie_groan',
+    baby_zombie: 'zombie_groan',
+    husk: 'zombie_groan',
+    drowned: 'zombie_groan',
+    zombified_piglin: 'zombie_groan',
+    skeleton: 'skeleton_rattle',
+    stray: 'skeleton_rattle',
+    wither_skeleton: 'skeleton_rattle',
+    enderman: 'enderman_warp',
+    wither: 'wither_spawn',
+    warden: 'warden_roar',
+    iron_golem: 'iron_golem_hit'
+  };
 
   // Granular foley recipes: [noiseType, filterType, fStart, fEnd, q, nGain, toneType, tStart, tEnd, tGain, grains]
   var MAT_FOLEY = {
@@ -39,6 +213,8 @@
     water:      ['pink',  'bandpass',  440, 1180, 2.0, 0.22, 'sine',     330, 690, 0.11, 2],
     leaves:     ['white', 'bandpass', 2950, 1850, 1.4, 0.18, 'sine',     420, 260, 0.03, 3],
     glass:      ['white', 'highpass', 3000, 2100, 1.1, 0.18, 'triangle', 2250, 1450, 0.14, 3],
+    amethyst:   ['white', 'highpass', 3200, 2400, 1.6, 0.12, 'sine',     1480, 1460, 0.22, 2],
+    sculk:      ['pink',  'bandpass',  480, 1280, 2.8, 0.22, 'sine',      98,   48, 0.20, 2],
     netherrack: ['pink',  'bandpass',  980,  420, 1.6, 0.24, 'sawtooth', 165,  72, 0.14, 3],
     slime:      ['pink',  'bandpass',  540, 1320, 2.8, 0.20, 'sine',     190, 460, 0.18, 2]
   };
@@ -71,7 +247,8 @@
     magma_cube:       { style: 'squish',  f0: 120, f1: 380,  f2: 920,  dur: 0.24, wave: 'sawtooth', vibRate: 10, vibDepth: 12, stepMat: 'netherrack' },
     ender_dragon:     { style: 'dragon',  f0: 66,  f1: 210,  f2: 590,  dur: 1.25, wave: 'sawtooth', vibRate: 8,  vibDepth: 12, stepMat: 'stone', maxDist: 64 },
     wither_skeleton:  { style: 'bone',    f0: 780, f1: 1450, f2: 2400, dur: 0.18, wave: 'triangle', vibRate: 0,  vibDepth: 0,  stepMat: 'stone' },
-    wither:           { style: 'wither',  f0: 58,  f1: 185,  f2: 540,  dur: 0.85, wave: 'sawtooth', vibRate: 14, vibDepth: 14, stepMat: 'stone', maxDist: 64 }
+    wither:           { style: 'wither',  f0: 58,  f1: 185,  f2: 540,  dur: 0.85, wave: 'sawtooth', vibRate: 14, vibDepth: 14, stepMat: 'stone', maxDist: 64 },
+    warden:           { style: 'warden',  f0: 54,  f1: 190,  f2: 580,  dur: 1.35, wave: 'sawtooth', vibRate: 12, vibDepth: 14, stepMat: 'sculk', maxDist: 64 }
   };
 
   // Multi-track procedural music definitions (MIDI note arrays)
@@ -247,6 +424,333 @@
     var lastMinecartRollMs = 0;
     var lastElytraWindMs = 0;
 
+    // --- v4 Real Encoded SFX Sample Bank ---
+    var sfxBuffers = Object.create(null);
+    var sfxPending = Object.create(null);
+    var sfxFailed = Object.create(null);
+    var sfxLoadedCount = 0;
+    var sfxFailedCount = 0;
+    var sfxTotalCount = Object.keys(SFX_FILES).length;
+    var sfxBasePath = (typeof window !== 'undefined' && typeof window.MC_SFX_BASE_PATH === 'string' && window.MC_SFX_BASE_PATH)
+      ? window.MC_SFX_BASE_PATH
+      : 'assets/sfx/';
+    var sfxBaseExplicit = !!(typeof window !== 'undefined' && typeof window.MC_SFX_BASE_PATH === 'string' && window.MC_SFX_BASE_PATH);
+    var sfxResolvedBase = null;
+    var sfxProbePromise = null;
+    var sfxPreloadStarted = false;
+    var sfxPreloadPromise = null;
+    var sfxSampleMode = 'idle'; // 'idle' | 'probing' | 'samples' | 'procedural'
+    var sfxManifestData = null;
+    var variationDecks = Object.create(null);
+    var lastVariation = Object.create(null);
+
+    function normalizeBasePath(p) {
+      if (!p || typeof p !== 'string') return 'assets/sfx/';
+      return p.charAt(p.length - 1) === '/' ? p : p + '/';
+    }
+
+    function setSfxBasePath(p) {
+      sfxBasePath = normalizeBasePath(p);
+      sfxBaseExplicit = true;
+      sfxResolvedBase = null;
+      sfxProbePromise = null;
+      sfxPreloadStarted = false;
+      sfxPreloadPromise = null;
+      sfxSampleMode = 'idle';
+    }
+
+    function canFetchSamples() {
+      if (typeof fetch !== 'function') return false;
+      if (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:' && !sfxBaseExplicit) {
+        return false;
+      }
+      return true;
+    }
+
+    function decodeAudioBufferCompat(audioCtx, arrayBuf) {
+      if (!audioCtx || typeof audioCtx.decodeAudioData !== 'function') {
+        return Promise.reject(new Error('decodeAudioData unavailable'));
+      }
+      return new Promise(function (resolve, reject) {
+        try {
+          var copy = arrayBuf.slice ? arrayBuf.slice(0) : arrayBuf;
+          var settled = false;
+          var done = function (buf) { if (!settled) { settled = true; resolve(buf); } };
+          var fail = function (err) { if (!settled) { settled = true; reject(err); } };
+          var maybePromise = audioCtx.decodeAudioData(copy, done, fail);
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            maybePromise.then(done, fail);
+          }
+        } catch (err) {
+          reject(err);
+        }
+      });
+    }
+
+    function resolveSfxBasePath() {
+      if (sfxResolvedBase) return Promise.resolve(sfxResolvedBase);
+      if (sfxSampleMode === 'procedural') return Promise.resolve(null);
+      if (!canFetchSamples()) {
+        sfxSampleMode = 'procedural';
+        return Promise.resolve(null);
+      }
+      if (sfxProbePromise) return sfxProbePromise;
+      sfxSampleMode = 'probing';
+      var base = normalizeBasePath(sfxBasePath);
+      var candidates = sfxBaseExplicit ? [base] : [base, '../assets/sfx/', 'open-minecraft/assets/sfx/'];
+
+      sfxProbePromise = (function tryNext(idx) {
+        if (idx >= candidates.length) {
+          sfxSampleMode = 'procedural';
+          return Promise.resolve(null);
+        }
+        var cand = candidates[idx];
+        return fetch(cand + 'manifest.json')
+          .then(function (res) {
+            if (!res || !res.ok) return tryNext(idx + 1);
+            return res.json().then(function (data) {
+              sfxManifestData = data;
+              sfxResolvedBase = cand;
+              sfxSampleMode = 'samples';
+              return cand;
+            }, function () {
+              sfxResolvedBase = cand;
+              sfxSampleMode = 'samples';
+              return cand;
+            });
+          })
+          .catch(function () {
+            return tryNext(idx + 1);
+          });
+      })(0);
+
+      return sfxProbePromise;
+    }
+
+    function loadClip(clipName) {
+      if (!clipName || !SFX_FILES[clipName]) return Promise.resolve(null);
+      if (sfxBuffers[clipName]) return Promise.resolve(sfxBuffers[clipName]);
+      if (sfxFailed[clipName] || sfxSampleMode === 'procedural') return Promise.resolve(null);
+      if (sfxPending[clipName]) return sfxPending[clipName];
+      var audioCtx = ctx;
+      if (!audioCtx || !canFetchSamples()) return Promise.resolve(null);
+
+      var p = resolveSfxBasePath().then(function (base) {
+        if (!base || !ctx) return null;
+        return fetch(base + SFX_FILES[clipName])
+          .then(function (res) {
+            if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 0));
+            return res.arrayBuffer();
+          })
+          .then(function (ab) {
+            return decodeAudioBufferCompat(ctx, ab);
+          })
+          .then(function (buf) {
+            if (buf) {
+              sfxBuffers[clipName] = buf;
+              sfxLoadedCount++;
+              if (clipName === 'rain_loop' && (ambMode === 'rain' || ambMode === 'thunder')) {
+                ambMode = 'upgrade';
+                syncAmbientBed();
+              }
+            }
+            delete sfxPending[clipName];
+            return buf || null;
+          })
+          .catch(function () {
+            sfxFailed[clipName] = true;
+            sfxFailedCount++;
+            delete sfxPending[clipName];
+            return null;
+          });
+      });
+
+      sfxPending[clipName] = p;
+      return p;
+    }
+
+    function preloadSfx(clipList) {
+      var audioCtx = ensureContext();
+      if (!audioCtx || !canFetchSamples()) {
+        if (!canFetchSamples()) sfxSampleMode = 'procedural';
+        return Promise.resolve(getSfxStatus());
+      }
+      var list = Array.isArray(clipList) && clipList.length ? clipList.slice() : SFX_PRELOAD_ORDER.slice();
+      if (!clipList) {
+        if (sfxPreloadPromise) return sfxPreloadPromise;
+        sfxPreloadStarted = true;
+      }
+
+      var job = resolveSfxBasePath().then(function (base) {
+        if (!base) return getSfxStatus();
+        var cursor = 0;
+        var concurrency = 6;
+        function worker() {
+          if (cursor >= list.length) return Promise.resolve();
+          var clip = list[cursor++];
+          return loadClip(clip).then(worker);
+        }
+        var workers = [];
+        for (var i = 0; i < Math.min(concurrency, list.length); i++) {
+          workers.push(worker());
+        }
+        return Promise.all(workers).then(function () { return getSfxStatus(); });
+      });
+
+      if (!clipList) sfxPreloadPromise = job;
+      return job;
+    }
+
+    function getSfxStatus() {
+      return {
+        loaded: sfxLoadedCount,
+        failed: sfxFailedCount,
+        total: sfxTotalCount,
+        ready: sfxLoadedCount > 0,
+        basePath: sfxResolvedBase || normalizeBasePath(sfxBasePath),
+        sampleMode: sfxSampleMode
+      };
+    }
+
+    function getSfxManifest() {
+      if (sfxManifestData) return sfxManifestData;
+      var clips = {};
+      var keys = Object.keys(SFX_FILES);
+      for (var i = 0; i < keys.length; i++) {
+        clips[keys[i]] = { file: SFX_FILES[keys[i]] };
+      }
+      return {
+        version: 4,
+        format: 'mp3',
+        basePath: sfxResolvedBase || normalizeBasePath(sfxBasePath),
+        totalFiles: keys.length,
+        groups: SFX_GROUPS,
+        clips: clips
+      };
+    }
+
+    function hasLoadedSfx(name) {
+      if (!name) return false;
+      var key = EFFECT_ALIASES[name] || name;
+      if (sfxBuffers[key]) return true;
+      var grp = SFX_GROUPS[key];
+      if (grp) {
+        for (var i = 0; i < grp.length; i++) {
+          if (sfxBuffers[grp[i]]) return true;
+        }
+      }
+      return false;
+    }
+
+    // Round-robin shuffled variation picker (never repeats consecutive variations)
+    function selectClipVariation(groupOrClip) {
+      if (!groupOrClip || typeof groupOrClip !== 'string') return null;
+      var key = EFFECT_ALIASES[groupOrClip] || groupOrClip;
+      var list = SFX_GROUPS[key];
+      if (!list) return SFX_FILES[key] ? key : null;
+      if (list.length === 1) return list[0];
+
+      var deck = variationDecks[key];
+      if (!deck || deck.length === 0) {
+        deck = list.slice();
+        for (var i = deck.length - 1; i > 0; i--) {
+          var j = (Math.random() * (i + 1)) | 0;
+          var tmp = deck[i];
+          deck[i] = deck[j];
+          deck[j] = tmp;
+        }
+        if (lastVariation[key] && deck[deck.length - 1] === lastVariation[key] && deck.length > 1) {
+          var swapIdx = (Math.random() * (deck.length - 1)) | 0;
+          var t2 = deck[deck.length - 1];
+          deck[deck.length - 1] = deck[swapIdx];
+          deck[swapIdx] = t2;
+        }
+        variationDecks[key] = deck;
+      }
+      var chosen = deck.pop();
+      lastVariation[key] = chosen;
+      return chosen;
+    }
+
+    // Play a decoded real SFX clip if ready; returns true if played, false to fall back to synth
+    function playSampleBuffer(audioCtx, groupOrClip, opts) {
+      var o = opts || {};
+      var clipName = selectClipVariation(groupOrClip);
+      if (!clipName) return false;
+
+      var buf = sfxBuffers[clipName];
+      if (!buf) {
+        // Fallback to any already-decoded sibling variation in the same group
+        var key = EFFECT_ALIASES[groupOrClip] || groupOrClip;
+        var grp = SFX_GROUPS[key];
+        if (grp && grp.length > 1) {
+          for (var i = 0; i < grp.length; i++) {
+            if (sfxBuffers[grp[i]]) {
+              buf = sfxBuffers[grp[i]];
+              clipName = grp[i];
+              break;
+            }
+          }
+        }
+      }
+
+      if (!buf) {
+        // Kick off lazy fetch for next time, and signal caller to use procedural fallback now
+        if (sfxSampleMode !== 'procedural' && !sfxFailed[clipName]) {
+          loadClip(clipName);
+        }
+        return false;
+      }
+
+      try {
+        var now = audioCtx.currentTime + (o.delay || 0);
+        var src = audioCtx.createBufferSource();
+        src.buffer = buf;
+
+        var basePitch = (typeof o.pitch === 'number' && isFinite(o.pitch)) ? o.pitch : 1.0;
+        var jitter = 1.0;
+        if (o.pitchJitter !== false) {
+          var jMin = typeof o.jitterMin === 'number' ? o.jitterMin : 0.92;
+          var jMax = typeof o.jitterMax === 'number' ? o.jitterMax : 1.08;
+          jitter = rand(jMin, jMax);
+        }
+        var rate = clamp(basePitch * jitter, 0.25, 4.0);
+        if (src.playbackRate) {
+          if (typeof src.playbackRate.setValueAtTime === 'function') {
+            src.playbackRate.setValueAtTime(rate, now);
+          } else {
+            src.playbackRate.value = rate;
+          }
+        }
+
+        if (o.loop) {
+          src.loop = true;
+          if (buf.duration > 0.2) {
+            src.loopStart = 0.04;
+            src.loopEnd = Math.max(0.15, buf.duration - 0.04);
+          }
+        }
+
+        var g = audioCtx.createGain();
+        var peak = (typeof o.gain === 'number' && isFinite(o.gain)) ? clamp(o.gain, 0, 2.0) : 0.85;
+        if (g.gain && typeof g.gain.setValueAtTime === 'function') {
+          g.gain.setValueAtTime(peak, now);
+        } else if (g.gain) {
+          g.gain.value = peak;
+        }
+
+        src.connect(g);
+        connectSfxOut(g, o.dest);
+        src.start(now);
+        if (typeof o.maxDuration === 'number' && o.maxDuration > 0 && typeof src.stop === 'function') {
+          src.stop(now + o.maxDuration);
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
     function getAudioCtor() {
       if (typeof window === 'undefined') return null;
       return window.AudioContext || window.webkitAudioContext || null;
@@ -393,6 +897,7 @@
         syncAmbientBed();
         if (musicRunning && musicEnabled && !musicTimer) scheduleMusic(700);
         if (activeDisc && !activeDisc.gainNode) attachDiscNodes();
+        if (!sfxPreloadStarted) preloadSfx();
         return ctx;
       } catch (_) {
         ctx = null;
@@ -445,10 +950,10 @@
       updateDiscSpatial();
     }
 
-    function calcSpatial(wx, wy, wz, maxDist) {
-      var dx = wx - listener.x;
-      var dy = wy - listener.y;
-      var dz = wz - listener.z;
+    function calcSpatialFrom(wx, wy, wz, lx, ly, lz, lYaw, maxDist) {
+      var dx = wx - lx;
+      var dy = wy - ly;
+      var dz = wz - lz;
       var dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       var md = maxDist || 28;
       if (dist >= md) return { att: 0, pan: 0, dist: dist };
@@ -457,15 +962,21 @@
       var horiz = Math.sqrt(dx * dx + dz * dz);
       var pan = 0;
       if (horiz > 0.05) {
-        var dot = (dx * listener.rightX + dz * listener.rightZ) / horiz;
+        var rx = Math.cos(lYaw);
+        var rz = -Math.sin(lYaw);
+        var dot = (dx * rx + dz * rz) / horiz;
         pan = clamp(dot, -1, 1) * clamp(dist / 2.2, 0, 1);
       }
       return { att: clamp(att, 0, 1), pan: pan, dist: dist };
     }
 
-    function makeSpatialDest(audioCtx, wx, wy, wz, maxDist, gainMul) {
+    function calcSpatial(wx, wy, wz, maxDist) {
+      return calcSpatialFrom(wx, wy, wz, listener.x, listener.y, listener.z, listener.yaw, maxDist);
+    }
+
+    function makeSpatialDestFrom(audioCtx, wx, wy, wz, lx, ly, lz, lYaw, maxDist, gainMul) {
       if (typeof wx !== 'number' || !isFinite(wx)) return sfxGain;
-      var sp = calcSpatial(wx, wy || 0, wz || 0, maxDist || 28);
+      var sp = calcSpatialFrom(wx, wy || 0, wz || 0, lx, ly, lz, lYaw, maxDist || 28);
       if (sp.att <= 0.004) return null;
       var g = audioCtx.createGain();
       g.gain.value = sp.att * (gainMul !== undefined ? gainMul : 1);
@@ -480,6 +991,10 @@
         if (sfxReverbSend) g.connect(sfxReverbSend);
       }
       return g;
+    }
+
+    function makeSpatialDest(audioCtx, wx, wy, wz, maxDist, gainMul) {
+      return makeSpatialDestFrom(audioCtx, wx, wy, wz, listener.x, listener.y, listener.z, listener.yaw, maxDist, gainMul);
     }
 
     function connectSfxOut(node, dest) {
@@ -616,11 +1131,47 @@
       osc.stop(now + dur + 0.04);
     }
 
-    // --- Granular Material Foley ---
+    // --- Granular Material Foley (Real MP3 samples with procedural fallback) ---
+    function resolveMaterialClip(mat, mode) {
+      if (mat === 'grass') return { group: 'grass', pitch: 1.0, gain: 0.90 };
+      if (mat === 'leaves') return { group: 'grass', pitch: 1.24, gain: 0.72 };
+      if (mat === 'stone' || mat === 'netherrack') return { group: 'stone', pitch: mat === 'netherrack' ? 0.86 : 1.0, gain: 0.92 };
+      if (mat === 'metal') return { group: 'stone', pitch: 1.18, gain: 0.88 };
+      if (mat === 'wood') return { group: 'wood', pitch: 1.0, gain: 0.92 };
+      if (mat === 'sand') return { group: 'sand', pitch: 1.0, gain: 0.88 };
+      if (mat === 'gravel') return { group: 'gravel', pitch: 1.0, gain: 0.92 };
+      if (mat === 'snow') return { group: 'snow', pitch: 1.0, gain: 0.86 };
+      if (mat === 'glass') {
+        return mode === 'break'
+          ? { group: 'glass_break', pitch: 1.0, gain: 0.96 }
+          : { group: 'stone', pitch: 1.38, gain: 0.62 };
+      }
+      if (mat === 'amethyst') return { group: 'amethyst_chime', pitch: mode === 'step' ? 1.08 : 1.0, gain: mode === 'step' ? 0.65 : 0.92 };
+      if (mat === 'sculk') return { group: 'sculk_step', pitch: 1.0, gain: 0.90 };
+      if (mat === 'water') {
+        return (mode === 'step' || mode === 'dig')
+          ? { group: 'swim', pitch: 1.0, gain: 0.82 }
+          : { group: 'water_splash', pitch: 1.0, gain: 0.88 };
+      }
+      return null;
+    }
+
     function triggerMaterial(material, mode, dest) {
       var audioCtx = readySfx();
       if (!audioCtx) return;
       var mat = normMat(material);
+      var modeGain = mode === 'step' ? 0.58 : mode === 'dig' ? 0.78 : mode === 'place' ? 0.92 : 1.05;
+      var modePitch = mode === 'step' ? 1.02 : mode === 'dig' ? 1.06 : mode === 'place' ? 0.86 : 0.96;
+
+      var resolved = resolveMaterialClip(mat, mode);
+      if (resolved && playSampleBuffer(audioCtx, resolved.group, {
+        gain: resolved.gain * modeGain,
+        pitch: resolved.pitch * modePitch,
+        dest: dest
+      })) {
+        return;
+      }
+
       var sp = MAT_FOLEY[mat] || MAT_FOLEY.stone;
       var pitch = rand(0.88, 1.14);
       var scale = mode === 'step' ? 0.60 : mode === 'dig' ? 0.84 : mode === 'place' ? 0.96 : 1.18;
@@ -651,6 +1202,15 @@
               duration: rand(0.06, 0.12), delay: s * 0.022, gain: 0.14 * scale, dest: dest
             });
           }
+        } else if (mat === 'amethyst') {
+          playTone(audioCtx, {
+            type: 'sine', freqStart: 1174.66 * pitch, freqEnd: 1178 * pitch,
+            duration: 0.42, gain: 0.16 * scale, dest: dest
+          });
+          playTone(audioCtx, {
+            type: 'sine', freqStart: 1760 * pitch, freqEnd: 1764 * pitch,
+            duration: 0.34, delay: 0.03, gain: 0.11 * scale, dest: dest
+          });
         } else if (mat === 'metal' && (mode === 'break' || mode === 'place')) {
           playTone(audioCtx, {
             type: 'sine', freqStart: 1240 * pitch, freqEnd: 1180 * pitch,
@@ -665,9 +1225,10 @@
     function playBreak(mat, dest) { triggerMaterial(mat, 'break', dest); }
     function playPlace(mat, dest) { triggerMaterial(mat, 'place', dest); }
 
-    // --- Core & v3 Gameplay SFX ---
+    // --- Core, v3 & v4 Gameplay SFX (Sample-first with procedural fallback) ---
     function playPickup(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'pickup', { gain: 0.82, jitterMin: 0.90, jitterMax: 1.12, dest: dest })) return;
       try {
         var b = rand(510, 670);
         playTone(c, { type: 'sine', freqStart: b, freqEnd: b * 2.1, duration: 0.075, attack: 0.003, gain: 0.21, dest: dest });
@@ -677,6 +1238,7 @@
 
     function playHurt(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'hurt', { gain: 0.92, dest: dest })) return;
       try {
         var p = rand(0.9, 1.1);
         playTone(c, { type: 'sawtooth', freqStart: 158 * p, freqEnd: 52 * p, duration: 0.14, filterFreq: 520, gain: 0.28, dest: dest });
@@ -686,10 +1248,30 @@
 
     function playHit(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'hit_flesh', { gain: 0.90, dest: dest })) return;
       try {
         var p = rand(0.92, 1.12);
         playTone(c, { type: 'triangle', freqStart: 198 * p, freqEnd: 68 * p, duration: 0.095, gain: 0.30, dest: dest });
         playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 1380 * p, freqEnd: 540 * p, q: 1.3, duration: 0.065, gain: 0.22, dest: dest });
+      } catch (_) {}
+    }
+
+    function playSwing(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'swing', { gain: 0.72, dest: dest })) return;
+      try {
+        var p = rand(0.92, 1.08);
+        playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 420 * p, freqEnd: 1850 * p, q: 1.5, duration: 0.14, attack: 0.015, gain: 0.18, dest: dest });
+      } catch (_) {}
+    }
+
+    function playArrowHit(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'arrow_hit', { gain: 0.88, dest: dest })) return;
+      try {
+        var p = rand(0.92, 1.08);
+        playTone(c, { type: 'triangle', freqStart: 240 * p, freqEnd: 110 * p, duration: 0.08, attack: 0.002, gain: 0.26, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1600 * p, freqEnd: 680 * p, q: 2.0, duration: 0.06, gain: 0.18, dest: dest });
       } catch (_) {}
     }
 
@@ -703,6 +1285,7 @@
 
     function playCrit(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'hit_crit', { gain: 0.96, dest: dest })) return;
       try {
         var p = rand(0.95, 1.08);
         playTone(c, { type: 'triangle', freqStart: 280 * p, freqEnd: 74 * p, duration: 0.12, attack: 0.002, gain: 0.34, dest: dest });
@@ -714,6 +1297,7 @@
 
     function playShieldBlock(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'shield_block', { gain: 0.95, dest: dest })) return;
       try {
         var p = rand(0.94, 1.08);
         playTone(c, { type: 'triangle', freqStart: 165 * p, freqEnd: 78 * p, duration: 0.15, attack: 0.002, gain: 0.36, dest: dest });
@@ -725,6 +1309,7 @@
 
     function playEatCrunch(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'eat', { gain: 0.72, pitch: 1.12, maxDuration: 0.14, dest: dest })) return;
       try {
         var p = rand(0.86, 1.18);
         playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 1180 * p, freqEnd: 1920 * p, q: 1.9, duration: 0.06, gain: 0.20, dest: dest });
@@ -734,6 +1319,7 @@
 
     function playEat(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'eat', { gain: 0.85, dest: dest })) return;
       try {
         for (var i = 0; i < 3; i++) {
           var p = rand(0.88, 1.15), d = i * 0.075;
@@ -745,6 +1331,7 @@
 
     function playBurp(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'burp', { gain: 0.86, dest: dest })) return;
       try {
         var p = rand(0.92, 1.08);
         playFormant(c, { f0: 94 * p, f0End: 68 * p, f1: 360 * p, f2: 780 * p, fShift: 0.72, duration: 0.34, wave: 'sawtooth', vibRate: 26, vibDepth: 12, gain: 0.24, dest: dest });
@@ -753,6 +1340,7 @@
 
     function playSplash(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'water_splash', { gain: 0.88, dest: dest })) return;
       try {
         var p = rand(0.9, 1.1);
         playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 320 * p, freqEnd: 1380 * p, q: 1.1, duration: 0.18, gain: 0.30, dest: dest });
@@ -764,8 +1352,15 @@
       } catch (_) {}
     }
 
+    function playSwim(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'swim', { gain: 0.78, dest: dest })) return;
+      playBoatPaddle(dest);
+    }
+
     function playClick(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'ui_click', { gain: 0.78, jitterMin: 0.97, jitterMax: 1.03, dest: dest })) return;
       try {
         playTone(c, { type: 'square', freqStart: 920, freqEnd: 540, duration: 0.025, attack: 0.002, filterFreq: 2400, gain: 0.14, dest: dest });
         playNoise(c, { noise: 'white', filterType: 'highpass', freqStart: 2200, duration: 0.018, attack: 0.001, gain: 0.10, dest: dest });
@@ -801,8 +1396,9 @@
 
     function playChestOpen(isOpen, dest) {
       var c = readySfx(); if (!c) return;
+      var open = isOpen !== false;
+      if (playSampleBuffer(c, open ? 'chest_open' : 'chest_close', { gain: 0.88, dest: dest })) return;
       try {
-        var open = isOpen !== false;
         playTone(c, { type: 'sawtooth', freqStart: open ? 155 : 290, freqEnd: open ? 320 : 120, duration: 0.22, attack: 0.015, filterFreq: 760, gain: 0.16, dest: dest });
         playTone(c, { type: 'triangle', freqStart: open ? 240 : 185, freqEnd: open ? 140 : 88, duration: 0.08, delay: open ? 0.01 : 0.15, gain: 0.22, dest: dest });
         playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 580, freqEnd: 340, q: 2.2, duration: 0.16, gain: 0.12, dest: dest });
@@ -823,8 +1419,11 @@
 
     function playVillagerTrade(accepted, dest) {
       var c = readySfx(); if (!c) return;
+      var ok = accepted !== false;
+      if (playSampleBuffer(c, ok ? 'villager_trade' : 'villager_hmm', {
+        gain: 0.88, pitch: ok ? 1.0 : 0.86, dest: dest
+      })) return;
       try {
-        var ok = accepted !== false;
         playFormant(c, {
           f0: ok ? 162 : 178, f0End: ok ? 218 : 124, f1: 490, f2: 1320,
           duration: ok ? 0.26 : 0.32, wave: 'sawtooth', gain: 0.22, dest: dest
@@ -844,7 +1443,9 @@
     }
 
     function playFuse(dest) {
-      var c = readySfx(); if (!c || !whiteBuf) return;
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'creeper_fuse', { gain: 0.90, dest: dest })) return;
+      if (!whiteBuf) return;
       try {
         var now = c.currentTime, dur = 0.75;
         var src = c.createBufferSource(); src.buffer = whiteBuf;
@@ -864,6 +1465,7 @@
 
     function playExplosion(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'explode', { gain: 1.0, dest: dest })) return;
       try {
         playTone(c, { type: 'sine', freqStart: 118, freqEnd: 24, duration: 0.85, attack: 0.004, gain: 0.56, dest: dest });
         playTone(c, { type: 'triangle', freqStart: 78, freqEnd: 20, duration: 0.65, attack: 0.006, gain: 0.34, dest: dest });
@@ -927,6 +1529,7 @@
 
     function playBow(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'bow_shoot', { gain: 0.88, dest: dest })) return;
       try {
         var p = rand(0.93, 1.08);
         playTone(c, { type: 'triangle', freqStart: 255 * p, freqEnd: 125 * p, duration: 0.13, attack: 0.003, gain: 0.24, dest: dest });
@@ -936,6 +1539,7 @@
 
     function playBowRelease(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'bow_shoot', { gain: 0.92, dest: dest })) return;
       try {
         var p = rand(0.92, 1.10);
         playTone(c, { type: 'triangle', freqStart: 320 * p, freqEnd: 128 * p, duration: 0.14, attack: 0.002, gain: 0.28, dest: dest });
@@ -946,6 +1550,7 @@
 
     function playXpOrb(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'xp_orb', { gain: 0.80, jitterMin: 0.85, jitterMax: 1.20, dest: dest })) return;
       try {
         var base = 1320 * rand(0.84, 1.24);
         playTone(c, { type: 'sine', freqStart: base, freqEnd: base * 1.18, duration: 0.14, attack: 0.003, gain: 0.20, dest: dest });
@@ -955,6 +1560,7 @@
 
     function playLevelUp(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'level_up', { gain: 0.88, pitchJitter: false, dest: dest })) return;
       try {
         var notes = [523.25, 659.25, 783.99, 1046.50];
         for (var i = 0; i < notes.length; i++) {
@@ -967,6 +1573,7 @@
 
     function playDoor(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'door_open', { gain: 0.88, dest: dest })) return;
       try {
         var p = rand(0.92, 1.08);
         playTone(c, { type: 'square', freqStart: 480 * p, freqEnd: 240 * p, duration: 0.03, attack: 0.002, filterFreq: 1400, gain: 0.14, dest: dest });
@@ -986,6 +1593,7 @@
 
     function playPortal(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'portal_travel', { gain: 0.90, jitterMin: 0.96, jitterMax: 1.04, dest: dest })) return;
       try {
         var now = c.currentTime, dur = 1.15;
         var lp = c.createBiquadFilter(); lp.type = 'lowpass';
@@ -1036,6 +1644,7 @@
 
     function playAnvilUse(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'anvil_use', { gain: 0.94, dest: dest })) return;
       try {
         var p = rand(0.95, 1.06);
         playTone(c, { type: 'triangle', freqStart: 150 * p, freqEnd: 78 * p, duration: 0.16, attack: 0.002, gain: 0.34, dest: dest });
@@ -1048,6 +1657,7 @@
 
     function playBrewFinish(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'brew_bubble', { gain: 0.88, dest: dest })) return;
       try {
         for (var i = 0; i < 5; i++) {
           var bf = 340 + i * 95 + rand(-25, 25);
@@ -1061,6 +1671,7 @@
 
     function playDrink(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'drink', { gain: 0.84, dest: dest })) return;
       try {
         for (var i = 0; i < 3; i++) {
           var p = rand(0.90, 1.12), d = i * 0.095;
@@ -1126,6 +1737,7 @@
 
     function playWitherSpawn(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'wither_spawn', { gain: 1.0, jitterMin: 0.96, jitterMax: 1.04, dest: dest })) return;
       try {
         // Subterranean shockwave + dissonant dark brass awakening chord
         playTone(c, { type: 'sine', freqStart: 82, freqEnd: 24, duration: 2.2, attack: 0.03, gain: 0.48, dest: dest });
@@ -1200,8 +1812,9 @@
       if (nowMs - lastElytraWindMs < 150) return;
       lastElytraWindMs = nowMs;
       var c = readySfx(); if (!c) return;
+      var spd = clamp((typeof speed === 'number' && isFinite(speed) ? Math.abs(speed) : 10) / 24, 0.15, 1.0);
+      if (playSampleBuffer(c, 'elytra_whoosh', { gain: 0.25 + spd * 0.55, pitch: 0.86 + spd * 0.34, maxDuration: 0.32 })) return;
       try {
-        var spd = clamp((typeof speed === 'number' && isFinite(speed) ? Math.abs(speed) : 10) / 24, 0.15, 1.0);
         playNoise(c, {
           noise: 'pink', filterType: 'bandpass',
           freqStart: 260 + spd * 460, freqEnd: 180 + spd * 320, q: 1.5,
@@ -1217,6 +1830,7 @@
 
     function playFireworkLaunch(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'firework_launch', { gain: 0.92, dest: dest })) return;
       try {
         var p = rand(0.92, 1.10);
         playTone(c, { type: 'sine', freqStart: 520 * p, freqEnd: 2180 * p, duration: 0.36, attack: 0.015, gain: 0.19, dest: dest });
@@ -1225,6 +1839,106 @@
         for (var i = 0; i < 3; i++) {
           playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: rand(2400, 4800), freqEnd: 1400, q: 2.2, duration: 0.05, delay: 0.34 + i * 0.035, attack: 0.002, gain: 0.14, dest: dest });
         }
+      } catch (_) {}
+    }
+
+    function playFireworkBlast(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'firework_blast', { gain: 0.96, dest: dest })) return;
+      try {
+        playTone(c, { type: 'sine', freqStart: 185, freqEnd: 36, duration: 0.28, attack: 0.002, gain: 0.44, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1800, freqEnd: 420, q: 0.9, duration: 0.32, attack: 0.002, gain: 0.36, dest: dest });
+        for (var i = 0; i < 5; i++) {
+          playNoise(c, { noise: 'white', filterType: 'highpass', freqStart: rand(2800, 5400), duration: 0.04, delay: 0.08 + i * 0.06, attack: 0.001, gain: 0.18, dest: dest });
+        }
+      } catch (_) {}
+    }
+
+    function playBellRing(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'bell_ring', { gain: 0.92, jitterMin: 0.98, jitterMax: 1.02, dest: dest })) return;
+      try {
+        var f = 587.33;
+        var ratios = [0.5, 1.0, 1.183, 1.506, 2.0, 2.514];
+        for (var i = 0; i < ratios.length; i++) {
+          playTone(c, { type: 'sine', freqStart: f * ratios[i], duration: 1.3 / (1 + i * 0.35), attack: 0.002, gain: 0.22 / (1 + i * 0.3), dest: dest });
+        }
+      } catch (_) {}
+    }
+
+    function playAmethystChime(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'amethyst_chime', { gain: 0.88, jitterMin: 0.90, jitterMax: 1.12, dest: dest })) return;
+      try {
+        var notes = [1174.66, 1479.98, 1760.0];
+        for (var i = 0; i < notes.length; i++) {
+          playTone(c, { type: 'sine', freqStart: notes[i], freqEnd: notes[i] * 1.004, duration: 0.65, delay: i * 0.045, attack: 0.003, gain: 0.16, dest: dest });
+        }
+      } catch (_) {}
+    }
+
+    function playSculkStep(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'sculk_step', { gain: 0.82, dest: dest })) return;
+      triggerMaterial('sculk', 'step', dest);
+    }
+
+    function playSculkSensor(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'sculk_sensor', { gain: 0.88, dest: dest })) return;
+      try {
+        for (var i = 0; i < 4; i++) {
+          playTone(c, { type: 'sine', freqStart: 760 + i * 240, freqEnd: 540 + i * 180, duration: 0.08, delay: i * 0.055, attack: 0.003, gain: 0.16, dest: dest });
+        }
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 420, freqEnd: 1950, q: 3.5, duration: 0.32, gain: 0.18, dest: dest });
+      } catch (_) {}
+    }
+
+    function playSculkShriek(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'sculk_shriek', { gain: 0.96, jitterMin: 0.95, jitterMax: 1.05, dest: dest })) return;
+      try {
+        playFormant(c, { f0: 460, f0End: 220, f1: 1120, f2: 2350, fShift: 0.65, duration: 1.25, wave: 'sawtooth', vibRate: 11, vibDepth: 22, attack: 0.06, gain: 0.34, dest: dest });
+        playTone(c, { type: 'sine', freqStart: 110, freqEnd: 42, duration: 1.1, attack: 0.04, gain: 0.28, dest: dest });
+      } catch (_) {}
+    }
+
+    function playWardenHeartbeat(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'warden_heartbeat', { gain: 0.94, jitterMin: 0.97, jitterMax: 1.03, dest: dest })) return;
+      try {
+        playTone(c, { type: 'sine', freqStart: 64, freqEnd: 30, duration: 0.18, attack: 0.008, gain: 0.44, dest: dest });
+        playTone(c, { type: 'sine', freqStart: 56, freqEnd: 26, duration: 0.22, delay: 0.19, attack: 0.010, gain: 0.36, dest: dest });
+      } catch (_) {}
+    }
+
+    function playWardenRoar(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'warden_roar', { gain: 1.0, jitterMin: 0.94, jitterMax: 1.06, dest: dest })) return;
+      try {
+        playFormant(c, { f0: 66, f0End: 38, f1: 220, f2: 620, fShift: 0.68, duration: 1.45, wave: 'sawtooth', vibRate: 12, vibDepth: 12, attack: 0.08, gain: 0.44, dest: dest });
+        playNoise(c, { noise: 'brown', filterType: 'lowpass', freqStart: 520, freqEnd: 110, q: 1.1, duration: 1.35, attack: 0.06, gain: 0.38, dest: dest });
+      } catch (_) {}
+    }
+
+    function playWardenSonicBoom(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'warden_sonic_boom', { gain: 1.0, jitterMin: 0.96, jitterMax: 1.04, dest: dest })) return;
+      try {
+        playTone(c, { type: 'sine', freqStart: 240, freqEnd: 1480, duration: 0.13, attack: 0.01, gain: 0.20, dest: dest });
+        playTone(c, { type: 'sine', freqStart: 145, freqEnd: 24, duration: 0.95, delay: 0.13, attack: 0.003, gain: 0.56, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1850, freqEnd: 260, q: 3.5, duration: 1.05, delay: 0.13, attack: 0.005, gain: 0.42, dest: dest });
+      } catch (_) {}
+    }
+
+    function playIronGolemHit(dest) {
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'iron_golem_hit', { gain: 0.94, dest: dest })) return;
+      try {
+        var p = rand(0.92, 1.08);
+        playTone(c, { type: 'triangle', freqStart: 120 * p, freqEnd: 46 * p, duration: 0.28, attack: 0.002, gain: 0.36, dest: dest });
+        playTone(c, { type: 'sine', freqStart: 540 * p, freqEnd: 480 * p, duration: 0.24, attack: 0.002, gain: 0.18, dest: dest });
+        playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 1850 * p, freqEnd: 780 * p, q: 2.5, duration: 0.14, gain: 0.20, dest: dest });
       } catch (_) {}
     }
 
@@ -1281,6 +1995,12 @@
 
     function playToastAdvancement(isChallenge, dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'totem_or_advancement', {
+        gain: isChallenge ? 0.96 : 0.84,
+        pitch: isChallenge ? 1.0 : 1.08,
+        pitchJitter: false,
+        dest: dest
+      })) return;
       try {
         if (isChallenge) {
           var chNotes = [587.33, 739.99, 880.00, 1174.66, 1479.98];
@@ -1305,17 +2025,63 @@
       } catch (_) {}
     }
 
-    // --- 24-Mob Vocalization Engine ---
+    function playAdvancement(isChallenge, dest) {
+      playToastAdvancement(!!isChallenge, dest);
+    }
+
+    function playTotem(dest) {
+      playToastAdvancement(true, dest);
+    }
+
+    // --- 25-Mob Vocalization Engine (Real MP3 samples with procedural fallback) ---
+    function resolveMobClip(mobKey, ev) {
+      if (mobKey === 'villager' || mobKey === 'wandering_trader') {
+        return ev === 'trade' ? 'villager_trade' : 'villager_hmm';
+      }
+      if (mobKey === 'warden') {
+        if (ev === 'heartbeat') return 'warden_heartbeat';
+        if (ev === 'sonic_boom' || ev === 'sonic' || ev === 'attack') return 'warden_sonic_boom';
+        return 'warden_roar';
+      }
+      if (mobKey === 'wither') {
+        return ev === 'spawn' ? 'wither_spawn' : null;
+      }
+      if (mobKey === 'creeper') {
+        return (ev === 'fuse' || ev === 'prime' || ev === 'attack') ? 'creeper_fuse' : null;
+      }
+      return MOB_SFX_MAP[mobKey] || null;
+    }
+
     function playMobSound(mobType, event, wx, wy, wz) {
       var c = readySfx(); if (!c) return;
-      var spec = MOB_VOICES[mobType] || MOB_VOICES.zombie;
-      var ev = event === 'say' || event === 'idle' || !event ? 'ambient' : event;
+      var mobKey = typeof mobType === 'string' ? mobType.toLowerCase() : 'zombie';
+      var spec = MOB_VOICES[mobKey] || MOB_VOICES.zombie;
+      var ev = event === 'say' || event === 'idle' || !event ? 'ambient' : String(event).toLowerCase();
       var dest = makeSpatialDest(c, wx, wy, wz, spec.maxDist || 28, 1.0);
       if (dest === null) return;
 
       try {
         if (ev === 'step') {
           triggerMaterial(spec.stepMat || 'stone', 'step', dest);
+          return;
+        }
+        var sampleClip = resolveMobClip(mobKey, ev);
+        if (sampleClip) {
+          var basePitch = mobKey === 'baby_zombie' ? 1.45 : mobKey === 'wither_skeleton' ? 0.82 : 1.0;
+          var evPitch = ev === 'hurt' ? 1.22 : ev === 'death' ? 0.72 : ev === 'attack' ? 1.08 : 1.0;
+          var evGain = ev === 'ambient' ? 0.90 : 0.98;
+          if (playSampleBuffer(c, sampleClip, { pitch: basePitch * evPitch, gain: evGain, dest: dest })) {
+            if (ev === 'hurt') {
+              playSampleBuffer(c, 'hit_flesh', { gain: 0.55, dest: dest });
+            }
+            return;
+          }
+        }
+
+        if (spec.style === 'warden') {
+          if (ev === 'heartbeat') { playWardenHeartbeat(dest); return; }
+          if (ev === 'sonic_boom' || ev === 'sonic' || ev === 'attack') { playWardenSonicBoom(dest); return; }
+          playWardenRoar(dest);
           return;
         }
         if (spec.style === 'dragon') {
@@ -1325,6 +2091,7 @@
           return;
         }
         if (spec.style === 'wither') {
+          if (ev === 'spawn') { playWitherSpawn(dest); return; }
           if (ev === 'death') { playWitherDeath(dest); return; }
           if (ev === 'attack') { playWitherShoot(wx, wy, wz); return; }
           var wp = rand(0.92, 1.08);
@@ -1399,17 +2166,202 @@
       } catch (_) {}
     }
 
-    // --- Spatial Dispatch (`playAt`) ---
+    // Clean v4 helper: playMob(mobType, event, pos) — accepts {x,y,z}, [x,y,z], or (mobType, event, x, y, z)
+    function playMob(mobType, event, pos, py, pz) {
+      var wx, wy, wz;
+      if (pos && typeof pos === 'object') {
+        if (Array.isArray(pos)) {
+          wx = pos[0]; wy = pos[1]; wz = pos[2];
+        } else {
+          wx = pos.x; wy = pos.y; wz = pos.z;
+        }
+      } else if (typeof pos === 'number' && isFinite(pos)) {
+        wx = pos; wy = py; wz = pz;
+      }
+      playMobSound(mobType, event || 'idle', wx, wy, wz);
+    }
+
+    // --- Spatial Dispatch (`playAt`, `playSpatial`, `playEffect`) ---
     var LARGE_RANGE = {
-      explosion: 64, dragonRoar: 64, dragonDeath: 64, dragonWing: 64,
+      explosion: 64, explode: 64, dragonRoar: 64, dragonDeath: 64, dragonWing: 64,
       crystalBreak: 64, endPortalOpen: 64, thunder: 64,
-      witherSpawn: 64, witherDeath: 64, witherShoot: 48, fireworkLaunch: 48
+      witherSpawn: 64, wither_spawn: 64, witherDeath: 64, witherShoot: 48,
+      fireworkLaunch: 48, firework_launch: 48, fireworkBlast: 56, firework_blast: 56,
+      sculkShriek: 48, sculk_shriek: 48, bellRing: 48, bell_ring: 48,
+      wardenRoar: 64, warden_roar: 64, wardenSonicBoom: 64, warden_sonic_boom: 64,
+      wardenHeartbeat: 36, warden_heartbeat: 36
     };
+
+    function dispatchProceduralOrHelper(key, o, dest) {
+      switch (key) {
+        case 'step':              playStep(o.material, dest); break;
+        case 'dig':               playDig(o.material, dest); break;
+        case 'break':             playBreak(o.material, dest); break;
+        case 'place':             playPlace(o.material, dest); break;
+        case 'grass':
+        case 'stone':
+        case 'wood':
+        case 'sand':
+        case 'gravel':
+        case 'snow':              triggerMaterial(key, o.mode || 'step', dest); break;
+        case 'glass_break':       triggerMaterial('glass', 'break', dest); break;
+        case 'amethyst_chime':    playAmethystChime(dest); break;
+        case 'sculk_step':        playSculkStep(dest); break;
+        case 'sculk_sensor':      playSculkSensor(dest); break;
+        case 'sculk_shriek':      playSculkShriek(dest); break;
+        case 'water_splash':      playSplash(dest); break;
+        case 'swim':              playSwim(dest); break;
+        case 'swing':             playSwing(dest); break;
+        case 'hit_flesh':         playHit(dest); break;
+        case 'hit_crit':          playCrit(dest); break;
+        case 'shield_block':      playShieldBlock(dest); break;
+        case 'bow_shoot':         playBowRelease(dest); break;
+        case 'arrow_hit':         playArrowHit(dest); break;
+        case 'hurt':              playHurt(dest); break;
+        case 'explode':           playExplosion(dest); break;
+        case 'creeper_fuse':      playFuse(dest); break;
+        case 'firework_launch':   playFireworkLaunch(dest); break;
+        case 'firework_blast':    playFireworkBlast(dest); break;
+        case 'eat':               playEat(dest); break;
+        case 'eatCrunch':         playEatCrunch(dest); break;
+        case 'drink':             playDrink(dest); break;
+        case 'burp':              playBurp(dest); break;
+        case 'pickup':            playPickup(dest); break;
+        case 'xp_orb':            playXpOrb(dest); break;
+        case 'level_up':          playLevelUp(dest); break;
+        case 'ui_click':          playClick(dest); break;
+        case 'chest_open':        playChestOpen(true, dest); break;
+        case 'chest_close':       playChestOpen(false, dest); break;
+        case 'door_open':         playDoor(dest); break;
+        case 'anvil_use':         playAnvilUse(dest); break;
+        case 'brew_bubble':       playBrewFinish(dest); break;
+        case 'bell_ring':         playBellRing(dest); break;
+        case 'elytra_whoosh':     playElytraWind(o.speed || 14); break;
+        case 'portal_travel':     playPortal(dest); break;
+        case 'totem_or_advancement': playToastAdvancement(o.isChallenge !== false, dest); break;
+        case 'pig_idle':          playMobSound('pig', 'idle', o.x, o.y, o.z); break;
+        case 'cow_idle':          playMobSound('cow', 'idle', o.x, o.y, o.z); break;
+        case 'sheep_idle':        playMobSound('sheep', 'idle', o.x, o.y, o.z); break;
+        case 'chicken_idle':      playMobSound('chicken', 'idle', o.x, o.y, o.z); break;
+        case 'wolf_bark':         playMobSound('wolf', 'idle', o.x, o.y, o.z); break;
+        case 'villager_hmm':      playMobSound('villager', 'idle', o.x, o.y, o.z); break;
+        case 'villager_trade':    playVillagerTrade(o.accepted !== false, dest); break;
+        case 'zombie_groan':      playMobSound('zombie', 'idle', o.x, o.y, o.z); break;
+        case 'skeleton_rattle':   playMobSound('skeleton', 'idle', o.x, o.y, o.z); break;
+        case 'enderman_warp':     playMobSound('enderman', 'idle', o.x, o.y, o.z); break;
+        case 'wither_spawn':      playWitherSpawn(dest); break;
+        case 'warden_heartbeat':  playWardenHeartbeat(dest); break;
+        case 'warden_roar':       playWardenRoar(dest); break;
+        case 'warden_sonic_boom': playWardenSonicBoom(dest); break;
+        case 'iron_golem_hit':    playIronGolemHit(dest); break;
+        case 'thunder':           playThunder(dest); break;
+        case 'redstone':
+        case 'redstoneClick':     playRedstoneClick(!!o.high, dest); break;
+        case 'hoe':
+        case 'hoeTill':           playHoeTill(dest); break;
+        case 'boat':
+        case 'boatPaddle':        playBoatPaddle(dest); break;
+        case 'enchant':           playEnchant(dest); break;
+        case 'breed':
+        case 'breedHearts':       playBreedHearts(dest); break;
+        case 'crystalBreak':      playCrystalBreak(dest); break;
+        case 'endPortalOpen':     playEndPortalOpen(dest); break;
+        case 'dragonRoar':        playDragonRoar(dest); break;
+        case 'dragonWing':        playDragonWing(dest); break;
+        case 'dragonDeath':       playDragonDeath(dest); break;
+        case 'fizz':              playFizz(dest); break;
+        case 'flint':
+        case 'flintSteel':        playFlint(dest); break;
+        case 'sleep':             playSleep(dest); break;
+        case 'piston':            playPiston(o.extend !== false, dest); break;
+        case 'eyeThrow':          playEyeThrow(dest); break;
+        case 'enderChest':
+        case 'enderChestOpen':    playEnderChestOpen(o.isOpen !== false, dest); break;
+        case 'fishingCast':       playFishingCast(dest); break;
+        case 'fishingSplash':     playFishingSplash(dest); break;
+        case 'fishingReel':       playFishingReel(dest); break;
+        case 'witherDeath':       playWitherDeath(dest); break;
+        default:                  return false;
+      }
+      return true;
+    }
+
+    function playEffect(name, opts) {
+      var c = readySfx(); if (!c) return false;
+      if (!name || typeof name !== 'string') return false;
+      var o = (opts && typeof opts === 'object') ? opts : {};
+      var key = EFFECT_ALIASES[name] || name;
+
+      var dest = o.dest || sfxGain;
+      if (!o.dest && typeof o.x === 'number' && isFinite(o.x)) {
+        var maxDist = o.maxDist || LARGE_RANGE[key] || LARGE_RANGE[name] || 28;
+        dest = makeSpatialDest(c, o.x, o.y || 0, o.z || 0, maxDist, o.gain !== undefined ? o.gain : 1.0);
+        if (dest === null) return false;
+      }
+
+      // Direct real sample playback when clip or group is decoded
+      if ((SFX_GROUPS[key] || SFX_FILES[key]) && playSampleBuffer(c, key, {
+        gain: o.dest || typeof o.x !== 'number' ? (o.gain !== undefined ? o.gain : 0.88) : 0.88,
+        pitch: o.pitch,
+        pitchJitter: o.pitchJitter,
+        jitterMin: o.jitterMin,
+        jitterMax: o.jitterMax,
+        delay: o.delay,
+        loop: o.loop,
+        maxDuration: o.maxDuration,
+        dest: dest
+      })) {
+        return true;
+      }
+
+      return dispatchProceduralOrHelper(key, o, dest);
+    }
+
+    function playSpatial(name, wx, wy, wz, listenerX, listenerY, listenerZ, listenerYaw, opts) {
+      var c = readySfx(); if (!c) return false;
+      var o = opts;
+      var lx = listener.x, ly = listener.y, lz = listener.z, lYaw = listener.yaw;
+      if (listenerX && typeof listenerX === 'object') {
+        o = listenerX;
+      } else {
+        if (typeof listenerX === 'number' && isFinite(listenerX)) lx = listenerX;
+        if (typeof listenerY === 'number' && isFinite(listenerY)) ly = listenerY;
+        if (typeof listenerZ === 'number' && isFinite(listenerZ)) lz = listenerZ;
+        if (typeof listenerYaw === 'number' && isFinite(listenerYaw)) lYaw = listenerYaw;
+      }
+      o = (o && typeof o === 'object') ? o : {};
+      var key = (typeof name === 'string' && EFFECT_ALIASES[name]) || name;
+      var maxDist = o.maxDist || (typeof key === 'string' && LARGE_RANGE[key]) || (typeof name === 'string' && LARGE_RANGE[name]) || 28;
+      var dest = makeSpatialDestFrom(c, wx, wy || 0, wz || 0, lx, ly, lz, lYaw, maxDist, o.gain !== undefined ? o.gain : 1.0);
+      if (dest === null) return false;
+
+      if (typeof name === 'function') {
+        try { name(c, dest); } catch (_) {}
+        return true;
+      }
+      var merged = {};
+      var ks = Object.keys(o);
+      for (var i = 0; i < ks.length; i++) merged[ks[i]] = o[ks[i]];
+      merged.dest = dest;
+      merged.gain = 0.88;
+      return playEffect(name, merged);
+    }
+
+    function play(name, arg) {
+      if (!name || typeof name !== 'string') return false;
+      if (typeof arg === 'string') {
+        if (name === 'step') { playStep(arg); return true; }
+        if (name === 'dig') { playDig(arg); return true; }
+        if (name === 'break') { playBreak(arg); return true; }
+        if (name === 'place') { playPlace(arg); return true; }
+      }
+      return playEffect(name, (arg && typeof arg === 'object') ? arg : undefined);
+    }
 
     function playAt(sound, wx, wy, wz, opts) {
       var c = readySfx(); if (!c) return;
       var o = opts || {};
-      var maxDist = o.maxDist || (typeof sound === 'string' && LARGE_RANGE[sound]) || 28;
+      var maxDist = o.maxDist || (typeof sound === 'string' && (LARGE_RANGE[sound] || LARGE_RANGE[EFFECT_ALIASES[sound]])) || 28;
       var dest = makeSpatialDest(c, wx, wy, wz, maxDist, o.gain !== undefined ? o.gain : 1.0);
       if (dest === null) return;
 
@@ -1418,87 +2370,138 @@
         return;
       }
       switch (sound) {
-        case 'step':          playStep(o.material, dest); break;
-        case 'dig':           playDig(o.material, dest); break;
-        case 'break':         playBreak(o.material, dest); break;
-        case 'place':         playPlace(o.material, dest); break;
+        case 'step':            playStep(o.material, dest); break;
+        case 'dig':             playDig(o.material, dest); break;
+        case 'break':           playBreak(o.material, dest); break;
+        case 'place':           playPlace(o.material, dest); break;
         case 'pickup':
-        case 'pop':           playPickup(dest); break;
-        case 'hurt':          playHurt(dest); break;
+        case 'pop':             playPickup(dest); break;
+        case 'hurt':            playHurt(dest); break;
         case 'hit':
-        case 'mobHurt':       playHit(dest); break;
-        case 'crit':          playCrit(dest); break;
-        case 'shieldBlock':   playShieldBlock(dest); break;
-        case 'eat':           playEat(dest); break;
-        case 'eatCrunch':     playEatCrunch(dest); break;
-        case 'burp':          playBurp(dest); break;
-        case 'splash':        playSplash(dest); break;
-        case 'click':         playClick(dest); break;
+        case 'hit_flesh':
+        case 'mobHurt':         playHit(dest); break;
+        case 'swing':           playSwing(dest); break;
+        case 'arrow_hit':
+        case 'arrowHit':        playArrowHit(dest); break;
+        case 'crit':
+        case 'hit_crit':        playCrit(dest); break;
+        case 'shieldBlock':
+        case 'shield_block':    playShieldBlock(dest); break;
+        case 'eat':             playEat(dest); break;
+        case 'eatCrunch':       playEatCrunch(dest); break;
+        case 'burp':            playBurp(dest); break;
+        case 'splash':
+        case 'water_splash':    playSplash(dest); break;
+        case 'swim':            playSwim(dest); break;
+        case 'click':
+        case 'ui_click':        playClick(dest); break;
         case 'redstone':
-        case 'redstoneClick': playRedstoneClick(!!o.high, dest); break;
+        case 'redstoneClick':   playRedstoneClick(!!o.high, dest); break;
         case 'hoe':
-        case 'hoeTill':       playHoeTill(dest); break;
+        case 'hoeTill':         playHoeTill(dest); break;
         case 'boat':
-        case 'boatPaddle':    playBoatPaddle(dest); break;
+        case 'boatPaddle':      playBoatPaddle(dest); break;
         case 'chest':
-        case 'chestOpen':     playChestOpen(o.isOpen !== false, dest); break;
-        case 'enchant':       playEnchant(dest); break;
+        case 'chestOpen':
+        case 'chest_open':      playChestOpen(o.isOpen !== false, dest); break;
+        case 'chestClose':
+        case 'chest_close':     playChestOpen(false, dest); break;
+        case 'enchant':         playEnchant(dest); break;
         case 'trade':
-        case 'villagerTrade': playVillagerTrade(o.accepted !== false, dest); break;
+        case 'villagerTrade':
+        case 'villager_trade':  playVillagerTrade(o.accepted !== false, dest); break;
         case 'breed':
-        case 'breedHearts':   playBreedHearts(dest); break;
-        case 'fuse':          playFuse(dest); break;
-        case 'explosion':     playExplosion(dest); break;
-        case 'crystalBreak':  playCrystalBreak(dest); break;
-        case 'endPortalOpen': playEndPortalOpen(dest); break;
-        case 'dragonRoar':    playDragonRoar(dest); break;
-        case 'dragonWing':    playDragonWing(dest); break;
-        case 'dragonDeath':   playDragonDeath(dest); break;
-        case 'bow':           playBow(dest); break;
+        case 'breedHearts':     playBreedHearts(dest); break;
+        case 'fuse':
+        case 'creeper_fuse':    playFuse(dest); break;
+        case 'explosion':
+        case 'explode':         playExplosion(dest); break;
+        case 'crystalBreak':    playCrystalBreak(dest); break;
+        case 'endPortalOpen':   playEndPortalOpen(dest); break;
+        case 'dragonRoar':      playDragonRoar(dest); break;
+        case 'dragonWing':      playDragonWing(dest); break;
+        case 'dragonDeath':     playDragonDeath(dest); break;
+        case 'bow':             playBow(dest); break;
         case 'bowRelease':
-        case 'bowShoot':      playBowRelease(dest); break;
+        case 'bowShoot':
+        case 'bow_shoot':       playBowRelease(dest); break;
         case 'xp':
-        case 'xpOrb':         playXpOrb(dest); break;
-        case 'levelUp':       playLevelUp(dest); break;
-        case 'door':          playDoor(dest); break;
-        case 'fizz':          playFizz(dest); break;
-        case 'portal':        playPortal(dest); break;
+        case 'xpOrb':
+        case 'xp_orb':          playXpOrb(dest); break;
+        case 'levelUp':
+        case 'level_up':        playLevelUp(dest); break;
+        case 'door':
+        case 'door_open':       playDoor(dest); break;
+        case 'fizz':            playFizz(dest); break;
+        case 'portal':
+        case 'portal_travel':   playPortal(dest); break;
         case 'flint':
-        case 'flintSteel':    playFlint(dest); break;
-        case 'sleep':         playSleep(dest); break;
-        case 'thunder':       playThunder(dest); break;
-        case 'mob':           playMobSound(o.mobType || 'zombie', o.event || 'ambient', wx, wy, wz); break;
+        case 'flintSteel':      playFlint(dest); break;
+        case 'sleep':           playSleep(dest); break;
+        case 'thunder':         playThunder(dest); break;
+        case 'mob':             playMobSound(o.mobType || 'zombie', o.event || 'ambient', wx, wy, wz); break;
         case 'note':
         case 'noteBlock':       playNoteBlock(o.pitch || 0, o.instrument || 'harp', wx, wy, wz); break;
         case 'anvil':
-        case 'anvilUse':        playAnvilUse(dest); break;
+        case 'anvilUse':
+        case 'anvil_use':       playAnvilUse(dest); break;
         case 'brew':
-        case 'brewFinish':      playBrewFinish(dest); break;
+        case 'brewFinish':
+        case 'brew_bubble':     playBrewFinish(dest); break;
         case 'drink':           playDrink(dest); break;
         case 'piston':          playPiston(o.extend !== false, dest); break;
         case 'minecartRoll':    playMinecartRoll(o.speed || 4, wx, wy, wz); break;
-        case 'witherSpawn':     playWitherSpawn(dest); break;
+        case 'witherSpawn':
+        case 'wither_spawn':    playWitherSpawn(dest); break;
         case 'witherShoot':     playWitherShoot(wx, wy, wz); break;
         case 'witherDeath':     playWitherDeath(dest); break;
         case 'eyeThrow':        playEyeThrow(dest); break;
         case 'enderChest':
         case 'enderChestOpen':  playEnderChestOpen(o.isOpen !== false, dest); break;
-        case 'elytraWind':      playElytraWind(o.speed || 12); break;
+        case 'elytraWind':
+        case 'elytra_whoosh':   playElytraWind(o.speed || 12); break;
         case 'firework':
-        case 'fireworkLaunch':  playFireworkLaunch(dest); break;
+        case 'fireworkLaunch':
+        case 'firework_launch': playFireworkLaunch(dest); break;
+        case 'fireworkBlast':
+        case 'firework_blast':  playFireworkBlast(dest); break;
+        case 'bell':
+        case 'bellRing':
+        case 'bell_ring':       playBellRing(dest); break;
+        case 'amethyst':
+        case 'amethyst_chime':  playAmethystChime(dest); break;
+        case 'sculkStep':
+        case 'sculk_step':      playSculkStep(dest); break;
+        case 'sculkSensor':
+        case 'sculk_sensor':    playSculkSensor(dest); break;
+        case 'sculkShriek':
+        case 'sculk_shriek':    playSculkShriek(dest); break;
+        case 'wardenHeartbeat':
+        case 'warden_heartbeat': playWardenHeartbeat(dest); break;
+        case 'wardenRoar':
+        case 'warden_roar':     playWardenRoar(dest); break;
+        case 'wardenSonicBoom':
+        case 'warden_sonic_boom': playWardenSonicBoom(dest); break;
+        case 'ironGolemHit':
+        case 'iron_golem_hit':  playIronGolemHit(dest); break;
         case 'fishingCast':     playFishingCast(dest); break;
         case 'fishingSplash':   playFishingSplash(dest); break;
         case 'fishingReel':     playFishingReel(dest); break;
         case 'campfire':
         case 'campfireCrackle': playCampfireCrackle(wx, wy, wz); break;
         case 'advancement':
-        case 'toastAdvancement': playToastAdvancement(!!o.isChallenge, dest); break;
-        default:                playClick(dest); break;
+        case 'toastAdvancement':
+        case 'totem':
+        case 'totem_or_advancement': playToastAdvancement(!!o.isChallenge, dest); break;
+        default:
+          if (!playEffect(sound, { dest: dest, gain: 0.88 })) playClick(dest);
+          break;
       }
     }
 
     function playThunder(dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'thunder', { gain: 0.96, jitterMin: 0.92, jitterMax: 1.06, dest: dest })) return;
       try {
         playNoise(c, { noise: 'brown', filterType: 'lowpass', freqStart: 420, freqEnd: 58, q: 0.8, duration: 2.6, attack: 0.04, gain: 0.42, dest: dest });
         playTone(c, { type: 'sine', freqStart: 74, freqEnd: 26, duration: 1.5, attack: 0.05, gain: 0.26, dest: dest });
@@ -1551,7 +2554,30 @@
       if (mode === 'none') return;
 
       try {
+        var useRainSample = (mode === 'rain' || mode === 'thunder') && !!sfxBuffers.rain_loop;
         var src = ctx.createBufferSource();
+        if (useRainSample) {
+          var rbuf = sfxBuffers.rain_loop;
+          src.buffer = rbuf;
+          src.loop = true;
+          if (rbuf.duration > 0.25) {
+            src.loopStart = 0.04;
+            src.loopEnd = Math.max(0.2, rbuf.duration - 0.04);
+          }
+          var rg = ctx.createGain();
+          var rLevel = mode === 'thunder' ? 0.34 : 0.24;
+          rg.gain.setValueAtTime(0.0001, now);
+          rg.gain.linearRampToValueAtTime(rLevel, now + 0.8);
+          src.connect(rg); rg.connect(ambientGain);
+          src.start(now, rbuf.duration > 0.25 ? 0.04 : 0);
+          ambSrc = src; ambFilter = null; ambBedGain = rg;
+          return;
+        }
+
+        if ((mode === 'rain' || mode === 'thunder') && sfxSampleMode !== 'procedural' && !sfxFailed.rain_loop) {
+          loadClip('rain_loop');
+        }
+
         src.buffer = (mode === 'rain' || mode === 'thunder') ? pinkBuf : brownBuf;
         src.loop = true;
 
@@ -2037,6 +3063,13 @@
       init: ensureContext,
       unlock: ensureContext,
       resume: ensureContext,
+      preloadSfx: preloadSfx,
+      setSfxBasePath: setSfxBasePath,
+      getSfxStatus: getSfxStatus,
+      getSfxManifest: getSfxManifest,
+      hasLoadedSfx: hasLoadedSfx,
+      selectClipVariation: selectClipVariation,
+      computeSpatial: calcSpatialFrom,
       setEnabled: setEnabled,
       isEnabled: function () { return !muted; },
       setMuted: setMuted,
@@ -2057,7 +3090,11 @@
       setWeather: setWeather,
       setAmbientState: setAmbientState,
       updateListener: updateListener,
+      play: play,
+      playEffect: playEffect,
+      playSpatial: playSpatial,
       playAt: playAt,
+      playMob: playMob,
       playMobSound: playMobSound,
       playStep: playStep,
       playDig: playDig,
@@ -2067,6 +3104,8 @@
       playPop: playPickup,
       playHurt: playHurt,
       playHit: playHit,
+      playSwing: playSwing,
+      playArrowHit: playArrowHit,
       playMobHurt: playMobHurt,
       playCrit: playCrit,
       playShieldBlock: playShieldBlock,
@@ -2074,6 +3113,7 @@
       playEatCrunch: playEatCrunch,
       playBurp: playBurp,
       playSplash: playSplash,
+      playSwim: playSwim,
       playClick: playClick,
       playRedstoneClick: playRedstoneClick,
       playHoeTill: playHoeTill,
@@ -2112,11 +3152,24 @@
       playEnderChestOpen: playEnderChestOpen,
       playElytraWind: playElytraWind,
       playFireworkLaunch: playFireworkLaunch,
+      playFireworkBlast: playFireworkBlast,
+      playBellRing: playBellRing,
+      playAmethystChime: playAmethystChime,
+      playSculkStep: playSculkStep,
+      playSculkSensor: playSculkSensor,
+      playSculkShriek: playSculkShriek,
+      playWardenHeartbeat: playWardenHeartbeat,
+      playWardenRoar: playWardenRoar,
+      playWardenSonicBoom: playWardenSonicBoom,
+      playIronGolemHit: playIronGolemHit,
       playFishingCast: playFishingCast,
       playFishingSplash: playFishingSplash,
       playFishingReel: playFishingReel,
       playCampfireCrackle: playCampfireCrackle,
+      playAdvancement: playAdvancement,
+      playTotem: playTotem,
       playToastAdvancement: playToastAdvancement,
+      playThunder: playThunder,
       playDisc: playDisc,
       stopDisc: stopDisc,
       getActiveDisc: getActiveDisc,

@@ -31,6 +31,196 @@
     [-1, 0, 0],
     [1, 0, 0],
   ];
+  // Hopper facing table: 0=down, 1=down, 2=north(-Z), 3=south(+Z), 4=west(-X), 5=east(+X)
+  const HOPPER_DIRS = [
+    [0, -1, 0],
+    [0, -1, 0],
+    [0, 0, -1],
+    [0, 0, 1],
+    [-1, 0, 0],
+    [1, 0, 0],
+  ];
+
+  function normalizeWorldMode(modeOrOpts) {
+    let raw = modeOrOpts;
+    if (raw && typeof raw === 'object') {
+      raw = raw.worldMode || raw.mode || 'default';
+    }
+    if (MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function') {
+      return MC.WorldModes.normalizeMode(raw);
+    }
+    if (typeof raw !== 'string') return 'default';
+    const k = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (k === 'superflat' || k === 'flat') return 'superflat';
+    if (k === 'skyblock' || k === 'sky' || k === 'sky_block' || k === 'void') return 'skyblock';
+    if (k === 'amplified' || k === 'amp' || k === 'extreme') return 'amplified';
+    return 'default';
+  }
+
+  function isAutomationBlockId(id) {
+    const BLK = MC.BLOCKS || {};
+    return id === (BLK.HOPPER || 126) ||
+           id === (BLK.OBSERVER || 127) ||
+           id === (BLK.DISPENSER || 128) ||
+           id === (BLK.DROPPER || 129) ||
+           id === (BLK.COMPARATOR || 164);
+  }
+
+  function isContainerBlockId(id) {
+    const BLK = MC.BLOCKS || {};
+    return id === BLK.CHEST ||
+           id === BLK.FURNACE ||
+           id === BLK.FURNACE_LIT ||
+           id === (BLK.HOPPER || 126) ||
+           id === (BLK.DISPENSER || 128) ||
+           id === (BLK.DROPPER || 129);
+  }
+
+  function getItemMaxStack(id) {
+    if (MC.Registry && typeof MC.Registry.getMaxStack === 'function') {
+      const m = MC.Registry.getMaxStack(id);
+      if (typeof m === 'number' && m > 0) return m;
+    }
+    return 64;
+  }
+
+  function cloneSingleItem(slot) {
+    if (!slot || !slot.id) return null;
+    const out = { id: slot.id, count: 1 };
+    if (slot.durability !== undefined) out.durability = slot.durability;
+    if (slot.enchants && typeof slot.enchants === 'object') out.enchants = Object.assign({}, slot.enchants);
+    if (slot.customName) out.customName = slot.customName;
+    return out;
+  }
+
+  function canStackSlotItem(a, b) {
+    if (!a || !b || a.id !== b.id) return false;
+    if (a.durability !== undefined || b.durability !== undefined) return false;
+    if (a.customName !== b.customName) return false;
+    const aEnch = a.enchants && Object.keys(a.enchants).length > 0;
+    const bEnch = b.enchants && Object.keys(b.enchants).length > 0;
+    if (aEnch || bEnch) return false;
+    return true;
+  }
+
+  function canContainerAcceptOne(container, item, fromSide) {
+    if (!container || !item || !item.id) return false;
+    const maxStack = getItemMaxStack(item.id);
+    if (container.type === 'furnace') {
+      const field = fromSide === 'side' ? 'fuel' : 'input';
+      const cur = container[field];
+      if (!cur) return true;
+      return canStackSlotItem(cur, item) && (cur.count || 0) < maxStack;
+    }
+    if (!Array.isArray(container.slots)) return false;
+    for (let i = 0; i < container.slots.length; i++) {
+      const s = container.slots[i];
+      if (!s) return true;
+      if (canStackSlotItem(s, item) && (s.count || 0) < maxStack) return true;
+    }
+    return false;
+  }
+
+  function insertOneIntoContainer(container, item, fromSide) {
+    if (!container || !item || !item.id) return false;
+    const maxStack = getItemMaxStack(item.id);
+    if (container.type === 'furnace') {
+      const field = fromSide === 'side' ? 'fuel' : 'input';
+      const cur = container[field];
+      if (!cur) {
+        container[field] = cloneSingleItem(item);
+        return true;
+      }
+      if (canStackSlotItem(cur, item) && (cur.count || 0) < maxStack) {
+        cur.count = (cur.count || 0) + 1;
+        return true;
+      }
+      return false;
+    }
+    if (!Array.isArray(container.slots)) return false;
+    if (maxStack > 1) {
+      for (let i = 0; i < container.slots.length; i++) {
+        const s = container.slots[i];
+        if (s && canStackSlotItem(s, item) && (s.count || 0) < maxStack) {
+          s.count = (s.count || 0) + 1;
+          return true;
+        }
+      }
+    }
+    for (let i = 0; i < container.slots.length; i++) {
+      if (!container.slots[i]) {
+        container.slots[i] = cloneSingleItem(item);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function peekExtractableItem(container) {
+    if (!container) return null;
+    if (container.type === 'furnace') {
+      const out = container.output;
+      return (out && out.id && out.count > 0) ? out : null;
+    }
+    if (!Array.isArray(container.slots)) return null;
+    for (let i = 0; i < container.slots.length; i++) {
+      const s = container.slots[i];
+      if (s && s.id && s.count > 0) return s;
+    }
+    return null;
+  }
+
+  function extractOneFromContainer(container) {
+    if (!container) return null;
+    if (container.type === 'furnace') {
+      const out = container.output;
+      if (!out || !out.id || out.count <= 0) return null;
+      const item = cloneSingleItem(out);
+      out.count -= 1;
+      if (out.count <= 0) container.output = null;
+      return item;
+    }
+    if (!Array.isArray(container.slots)) return null;
+    for (let i = 0; i < container.slots.length; i++) {
+      const s = container.slots[i];
+      if (s && s.id && s.count > 0) {
+        const item = cloneSingleItem(s);
+        s.count -= 1;
+        if (s.count <= 0) container.slots[i] = null;
+        return item;
+      }
+    }
+    return null;
+  }
+
+  function computeContainerComparatorLevel(container) {
+    if (!container) return 0;
+    let totalSlots = 0;
+    let sumRatio = 0;
+    let hasAny = false;
+    if (container.type === 'furnace') {
+      const fields = [container.input, container.fuel, container.output];
+      totalSlots = 3;
+      for (let i = 0; i < 3; i++) {
+        const s = fields[i];
+        if (s && s.id && s.count > 0) {
+          hasAny = true;
+          sumRatio += Math.min(1, s.count / Math.max(1, getItemMaxStack(s.id)));
+        }
+      }
+    } else if (Array.isArray(container.slots) && container.slots.length > 0) {
+      totalSlots = container.slots.length;
+      for (let i = 0; i < totalSlots; i++) {
+        const s = container.slots[i];
+        if (s && s.id && s.count > 0) {
+          hasAny = true;
+          sumRatio += Math.min(1, s.count / Math.max(1, getItemMaxStack(s.id)));
+        }
+      }
+    }
+    if (!hasAny || totalSlots <= 0) return 0;
+    return Math.min(15, 1 + Math.floor((sumRatio / totalSlots) * 14));
+  }
 
   const spiralCache = new Map();
 
@@ -95,6 +285,8 @@
       modifications: new Map(), // chunkKey -> Map<idx, { id, meta } | id>
       blockEntities: new Map(), // "wx,wy,wz" -> data
       furnacePositions: new Set(), // "wx,wy,wz"
+      automationPositions: new Set(), // "wx,wy,wz"
+      observerState: new Map(), // "wx,wy,wz" -> { lastId, lastMeta, pulseTimer }
       spawnedChunks: new Set(), // "cx,cz"
     };
   }
@@ -253,8 +445,10 @@
     return chest;
   }
 
-  function World(seed) {
-    this.generator = new MC.WorldGen(seed);
+  function World(seed, opts) {
+    this.worldMode = normalizeWorldMode(opts);
+    this.generator = new MC.WorldGen(seed, this.worldMode);
+    this.worldGen = this.generator;
     this.seed = this.generator.seed;
     this.dimension = 'overworld';
     this.dragonDefeated = false;
@@ -273,6 +467,8 @@
     this.modifications = this._dimStores.overworld.modifications;
     this.blockEntities = this._dimStores.overworld.blockEntities;
     this.furnacePositions = this._dimStores.overworld.furnacePositions;
+    this.automationPositions = this._dimStores.overworld.automationPositions;
+    this._observerState = this._dimStores.overworld.observerState;
     this._waterQueue = [];
     this._waterQueuedKeys = new Set();
     this._fluidReactQueue = [];
@@ -287,6 +483,19 @@
     this._plateAccum = 0;
   }
 
+  World.prototype.setWorldMode = function (mode) {
+    const next = normalizeWorldMode(mode);
+    this.worldMode = next;
+    if (this.generator) {
+      if (typeof this.generator.setWorldMode === 'function') {
+        this.generator.setWorldMode(next);
+      } else {
+        this.generator.worldMode = next;
+      }
+    }
+    return this.worldMode;
+  };
+
   World.prototype._bindDimStore = function (dim) {
     const d = dim === 'nether' ? 'nether' : (dim === 'end' ? 'end' : 'overworld');
     if (!this._dimStores[d]) this._dimStores[d] = createDimStore();
@@ -294,6 +503,8 @@
     this.modifications = this._dimStores[d].modifications;
     this.blockEntities = this._dimStores[d].blockEntities;
     this.furnacePositions = this._dimStores[d].furnacePositions;
+    this.automationPositions = this._dimStores[d].automationPositions;
+    this._observerState = this._dimStores[d].observerState;
   };
 
   World.prototype.chunkKey = function (cx, cz) {
@@ -347,6 +558,24 @@
         if (this.blockEntities.has(key)) continue;
         const chest = buildLootChest(entry.lootTable, entry.seed);
         this.setBlockEntity(wx, wy, wz, chest);
+      }
+    }
+
+    // Skyblock starter chest at MC.WorldModes.SKYBLOCK_CHEST_POS ({ x: 0, y: 65, z: 3 }) in chunk (0, 0)
+    if (this.dimension === 'overworld' && this.worldMode === 'skyblock' && chunk.cx === 0 && chunk.cz === 0) {
+      const sbPos = (MC.WorldModes && MC.WorldModes.SKYBLOCK_CHEST_POS)
+        ? MC.WorldModes.SKYBLOCK_CHEST_POS
+        : { x: 0, y: 65, z: 3 };
+      const sx = sbPos.x | 0;
+      const sy = sbPos.y | 0;
+      const sz = sbPos.z | 0;
+      const sIdx = (sy << 8) | ((sz & 15) << 4) | (sx & 15);
+      const sKey = sx + ',' + sy + ',' + sz;
+      if (chunk.blocks[sIdx] === BLK.CHEST && !this.blockEntities.has(sKey)) {
+        const sbChest = (MC.WorldModes && typeof MC.WorldModes.createSkyblockChest === 'function')
+          ? MC.WorldModes.createSkyblockChest()
+          : { type: 'chest', slots: new Array(27).fill(null) };
+        this.setBlockEntity(sx, sy, sz, sbChest);
       }
     }
 
@@ -571,13 +800,22 @@
     const POWERED_RAIL = BLK.POWERED_RAIL || 83;
     const WITHER_SKULL_BLOCK = BLK.WITHER_SKULL_BLOCK || 81;
 
+    const HOPPER = BLK.HOPPER || 126;
+    const OBSERVER = BLK.OBSERVER || 127;
+    const DISPENSER = BLK.DISPENSER || 128;
+    const DROPPER = BLK.DROPPER || 129;
+    const COMPARATOR = BLK.COMPARATOR || 164;
+
     const wasFurnace = oldId === BLK.FURNACE || oldId === BLK.FURNACE_LIT;
     const isFurnace = blockId === BLK.FURNACE || blockId === BLK.FURNACE_LIT;
     if ((oldId === BLK.CHEST && blockId !== BLK.CHEST) ||
         (wasFurnace && !isFurnace) ||
         (oldId === BREWING_STAND && blockId !== BREWING_STAND) ||
         (oldId === CAMPFIRE && blockId !== CAMPFIRE) ||
-        (oldId === OAK_SIGN && blockId !== OAK_SIGN)) {
+        (oldId === OAK_SIGN && blockId !== OAK_SIGN) ||
+        (oldId === HOPPER && blockId !== HOPPER) ||
+        (oldId === DISPENSER && blockId !== DISPENSER) ||
+        (oldId === DROPPER && blockId !== DROPPER)) {
       this.deleteBlockEntity(ix, iy, iz);
     } else if (oldId === JUKEBOX && blockId !== JUKEBOX) {
       if (MC.Audio && typeof MC.Audio.stopDisc === 'function') {
@@ -586,6 +824,23 @@
       this.deleteBlockEntity(ix, iy, iz);
     } else if (isFurnace) {
       this.furnacePositions.add(ix + ',' + iy + ',' + iz);
+    }
+
+    const posKey = ix + ',' + iy + ',' + iz;
+    if (isAutomationBlockId(blockId)) {
+      this.automationPositions.add(posKey);
+      if (blockId === HOPPER && !this.getBlockEntity(ix, iy, iz)) {
+        this.ensureContainer(ix, iy, iz, 'hopper');
+      } else if (blockId === DISPENSER && !this.getBlockEntity(ix, iy, iz)) {
+        this.ensureContainer(ix, iy, iz, 'dispenser');
+      } else if (blockId === DROPPER && !this.getBlockEntity(ix, iy, iz)) {
+        this.ensureContainer(ix, iy, iz, 'dropper');
+      } else if (blockId === OBSERVER && oldId !== OBSERVER) {
+        this._observerState.delete(posKey);
+      }
+    } else if (isAutomationBlockId(oldId)) {
+      this.automationPositions.delete(posKey);
+      this._observerState.delete(posKey);
     }
     if (blockId === OAK_SIGN && !this.getBlockEntity(ix, iy, iz)) {
       this.setBlockEntity(ix, iy, iz, { type: 'sign', lines: ['', '', '', ''] });
@@ -924,6 +1179,31 @@
       return pos;
     }
 
+    if (this.worldMode === 'superflat' || this.worldMode === 'skyblock') {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          this._ensureChunkGenerated(dx, dz);
+        }
+      }
+      if (MC.Lighting && typeof MC.Lighting.computeInitialLight === 'function') {
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const c = this.getChunk(dx, dz);
+            if (c && !c.lit) MC.Lighting.computeInitialLight(this, c);
+          }
+        }
+      }
+      if (MC.WorldModes && typeof MC.WorldModes.getSpawnPos === 'function') {
+        return MC.WorldModes.getSpawnPos(this.worldMode);
+      }
+      const sy = this.worldMode === 'superflat' ? 4.05 : 65.05;
+      const pos = [0.5, sy, 0.5];
+      pos.x = pos[0];
+      pos.y = pos[1];
+      pos.z = pos[2];
+      return pos;
+    }
+
     let bestX = 0;
     let bestZ = 0;
     let found = false;
@@ -1155,6 +1435,75 @@
     const existing = this.getBlockEntity(ix, iy, iz);
     if (existing) return existing;
     const data = typeof factoryOrData === 'function' ? factoryOrData() : factoryOrData;
+    if (!data) return null;
+    this.setBlockEntity(ix, iy, iz, data);
+    return data;
+  };
+
+  World.prototype.getContainer = function (wx, wy, wz) {
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    const iz = Math.floor(wz);
+    const be = this.getBlockEntity(ix, iy, iz);
+    if (be && (be.type === 'chest' || be.type === 'hopper' || be.type === 'dispenser' ||
+        be.type === 'dropper' || be.type === 'furnace' || Array.isArray(be.slots))) {
+      return be;
+    }
+    return null;
+  };
+
+  World.prototype.ensureContainer = function (wx, wy, wz, type) {
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    const iz = Math.floor(wz);
+    const existing = this.getContainer(ix, iy, iz);
+    if (existing) return existing;
+
+    const BLK = MC.BLOCKS || {};
+    const HOPPER = BLK.HOPPER || 126;
+    const DISPENSER = BLK.DISPENSER || 128;
+    const DROPPER = BLK.DROPPER || 129;
+
+    let resolvedType = '';
+    if (typeof type === 'string' && type) {
+      resolvedType = type.trim().toLowerCase();
+    } else if (typeof type === 'number') {
+      if (type === HOPPER) resolvedType = 'hopper';
+      else if (type === DISPENSER) resolvedType = 'dispenser';
+      else if (type === DROPPER) resolvedType = 'dropper';
+      else if (type === BLK.FURNACE || type === BLK.FURNACE_LIT) resolvedType = 'furnace';
+      else if (type === BLK.CHEST) resolvedType = 'chest';
+    }
+
+    if (!resolvedType) {
+      const bid = this.getBlock(ix, iy, iz);
+      if (bid === HOPPER) resolvedType = 'hopper';
+      else if (bid === DISPENSER) resolvedType = 'dispenser';
+      else if (bid === DROPPER) resolvedType = 'dropper';
+      else if (bid === BLK.FURNACE || bid === BLK.FURNACE_LIT) resolvedType = 'furnace';
+      else if (bid === BLK.CHEST) resolvedType = 'chest';
+    }
+
+    let data = null;
+    if (resolvedType === 'hopper') {
+      data = { type: 'hopper', slots: new Array(5).fill(null), cooldown: 0 };
+      this.automationPositions.add(ix + ',' + iy + ',' + iz);
+    } else if (resolvedType === 'dispenser') {
+      data = { type: 'dispenser', slots: new Array(9).fill(null), powered: false };
+      this.automationPositions.add(ix + ',' + iy + ',' + iz);
+    } else if (resolvedType === 'dropper') {
+      data = { type: 'dropper', slots: new Array(9).fill(null), powered: false };
+      this.automationPositions.add(ix + ',' + iy + ',' + iz);
+    } else if (resolvedType === 'furnace') {
+      data = (MC.Furnace && typeof MC.Furnace.create === 'function')
+        ? MC.Furnace.create()
+        : { type: 'furnace', input: null, fuel: null, output: null, burnTime: 0, maxBurnTime: 0, cookTime: 0, maxCookTime: 10 };
+    } else if (resolvedType === 'chest') {
+      data = (MC.Chest && typeof MC.Chest.create === 'function')
+        ? MC.Chest.create()
+        : { type: 'chest', slots: new Array(27).fill(null) };
+    }
+
     if (!data) return null;
     this.setBlockEntity(ix, iy, iz, data);
     return data;
@@ -2330,6 +2679,8 @@
     const BLK = MC.BLOCKS;
     const WIRE = BLK.REDSTONE_WIRE || 66;
     const REPEATER = BLK.REPEATER || 87;
+    const OBSERVER = BLK.OBSERVER || 127;
+    const COMPARATOR = BLK.COMPARATOR || 164;
     const rm = this.getMeta(rx, ry, rz);
     const dir = REPEATER_DIRS[rm & 3];
     const bx = rx - dir[0];
@@ -2339,6 +2690,8 @@
     const bmeta = this.getMeta(bx, by, bz);
     if (bid === WIRE) return (bmeta & 15) > 0;
     if (bid === REPEATER) return this._isRepeaterPowering(bx, by, bz, rx, ry, rz);
+    if (bid === OBSERVER) return this._isObserverPowering(bx, by, bz, rx, ry, rz);
+    if (bid === COMPARATOR) return this._isComparatorPowering(bx, by, bz, rx, ry, rz) > 0;
     return this._isRedstonePowerSource(bid, bmeta);
   };
 
@@ -2589,7 +2942,73 @@
            id === (BLK.STICKY_PISTON || 85) ||
            id === (BLK.REPEATER || 87) ||
            id === (BLK.NOTE_BLOCK || 90) ||
-           id === (BLK.OAK_TRAPDOOR || 93);
+           id === (BLK.OAK_TRAPDOOR || 93) ||
+           id === (BLK.HOPPER || 126) ||
+           id === (BLK.OBSERVER || 127) ||
+           id === (BLK.DISPENSER || 128) ||
+           id === (BLK.DROPPER || 129) ||
+           id === (BLK.COMPARATOR || 164);
+  };
+
+  World.prototype._isObserverPowering = function (ox, oy, oz, targetX, targetY, targetZ) {
+    const BLK = MC.BLOCKS;
+    const OBSERVER = BLK.OBSERVER || 127;
+    if (this.getBlock(ox, oy, oz) !== OBSERVER) return false;
+    const om = this.getMeta(ox, oy, oz);
+    if ((om & 8) === 0) return false;
+    const dir = PISTON_DIRS[om & 7] || PISTON_DIRS[0];
+    return (ox - dir[0] === targetX && oy - dir[1] === targetY && oz - dir[2] === targetZ);
+  };
+
+  World.prototype._isComparatorPowering = function (cx, cy, cz, targetX, targetY, targetZ) {
+    const BLK = MC.BLOCKS;
+    const COMPARATOR = BLK.COMPARATOR || 164;
+    if (this.getBlock(cx, cy, cz) !== COMPARATOR) return 0;
+    const cm = this.getMeta(cx, cy, cz);
+    const level = (cm >> 4) & 15;
+    if (level <= 0) return 0;
+    const dir = REPEATER_DIRS[cm & 3];
+    if (cx + dir[0] === targetX && cy === targetY && cz + dir[2] === targetZ) {
+      return level;
+    }
+    return 0;
+  };
+
+  World.prototype._getRedstoneSignalAt = function (wx, wy, wz, ignoreDir) {
+    const BLK = MC.BLOCKS;
+    const WIRE = BLK.REDSTONE_WIRE || 66;
+    const REPEATER = BLK.REPEATER || 87;
+    const OBSERVER = BLK.OBSERVER || 127;
+    const COMPARATOR = BLK.COMPARATOR || 164;
+    const dirs6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    let maxSig = 0;
+    for (let d = 0; d < 6; d++) {
+      const ddx = dirs6[d][0], ddy = dirs6[d][1], ddz = dirs6[d][2];
+      if (ignoreDir && ddx === ignoreDir[0] && ddy === ignoreDir[1] && ddz === ignoreDir[2]) continue;
+      const nx = wx + ddx, ny = wy + ddy, nz = wz + ddz;
+      const nid = this.getBlock(nx, ny, nz);
+      let sig = 0;
+      if (nid === WIRE) {
+        sig = this.getMeta(nx, ny, nz) & 15;
+      } else if (nid === REPEATER) {
+        if (this._isRepeaterPowering(nx, ny, nz, wx, wy, wz)) sig = 15;
+      } else if (nid === OBSERVER) {
+        if (this._isObserverPowering(nx, ny, nz, wx, wy, wz)) sig = 15;
+      } else if (nid === COMPARATOR) {
+        sig = this._isComparatorPowering(nx, ny, nz, wx, wy, wz);
+      } else if (this._isRedstonePowerSource(nid, this.getMeta(nx, ny, nz))) {
+        sig = 15;
+      }
+      if (sig > maxSig) {
+        maxSig = sig;
+        if (maxSig >= 15) return 15;
+      }
+    }
+    return maxSig;
+  };
+
+  World.prototype._isBlockPowered = function (wx, wy, wz, ignoreDir) {
+    return this._getRedstoneSignalAt(wx, wy, wz, ignoreDir) > 0;
   };
 
   World.prototype._hasAdjacentRedstone = function (wx, wy, wz) {
@@ -2638,6 +3057,10 @@
       const REPEATER = BLK.REPEATER || 87;
       const NOTE_BLOCK = BLK.NOTE_BLOCK || 90;
       const TRAPDOOR = BLK.OAK_TRAPDOOR || 93;
+      const OBSERVER = BLK.OBSERVER || 127;
+      const DISPENSER = BLK.DISPENSER || 128;
+      const DROPPER = BLK.DROPPER || 129;
+      const COMPARATOR = BLK.COMPARATOR || 164;
       const ox = Math.floor(wx), oy = Math.floor(wy), oz = Math.floor(wz);
 
       // 1. Collect connected redstone wire network + nearby components (bounded BFS)
@@ -2664,7 +3087,8 @@
         }
         if (bid === LAMP || bid === LAMP_LIT || bid === BLK.OAK_DOOR_CLOSED || bid === BLK.OAK_DOOR_OPEN ||
             bid === BLK.TNT || bid === RTORCH || bid === PISTON || bid === STICKY_PISTON ||
-            bid === REPEATER || bid === NOTE_BLOCK || bid === TRAPDOOR) {
+            bid === REPEATER || bid === NOTE_BLOCK || bid === TRAPDOOR ||
+            bid === DISPENSER || bid === DROPPER) {
           consumerSet.set(cx + ',' + cy + ',' + cz, { x: cx, y: cy, z: cz });
         }
 
@@ -2702,26 +3126,37 @@
         }
       }
 
-      // 2. Seed wire power from all adjacent power sources & repeater front faces (power = 15)
+      // 2. Seed wire power from all adjacent power sources, repeater front faces, observer back faces & comparators
       const powQ = [];
       wireNodes.forEach((node) => {
+        let seedPow = 0;
         for (let d = 0; d < 6; d++) {
           const nx = node.x + dirs6[d][0], ny = node.y + dirs6[d][1], nz = node.z + dirs6[d][2];
           const nid = this.getBlock(nx, ny, nz);
           if (nid === REPEATER) {
             if (this._isRepeaterPowering(nx, ny, nz, node.x, node.y, node.z)) {
-              node.power = 15;
-              powQ.push(node);
+              seedPow = 15;
               break;
             }
+          } else if (nid === OBSERVER) {
+            if (this._isObserverPowering(nx, ny, nz, node.x, node.y, node.z)) {
+              seedPow = 15;
+              break;
+            }
+          } else if (nid === COMPARATOR) {
+            const cPow = this._isComparatorPowering(nx, ny, nz, node.x, node.y, node.z);
+            if (cPow > seedPow) seedPow = cPow;
           } else {
             const nmeta = this.getMeta(nx, ny, nz);
             if (this._isRedstonePowerSource(nid, nmeta)) {
-              node.power = 15;
-              powQ.push(node);
+              seedPow = 15;
               break;
             }
           }
+        }
+        if (seedPow > 0) {
+          node.power = seedPow;
+          powQ.push(node);
         }
       });
 
@@ -2764,6 +3199,10 @@
             if (wp > 0) return true;
           } else if (nid === REPEATER) {
             if (this._isRepeaterPowering(nx, ny, nz, x, y, z)) return true;
+          } else if (nid === OBSERVER) {
+            if (this._isObserverPowering(nx, ny, nz, x, y, z)) return true;
+          } else if (nid === COMPARATOR) {
+            if (this._isComparatorPowering(nx, ny, nz, x, y, z) > 0) return true;
           } else {
             if (ignoreSelfTorch && nid === RTORCH) continue;
             if (this._isRedstonePowerSource(nid, this.getMeta(nx, ny, nz))) return true;
@@ -2909,10 +3348,416 @@
           } else if (!powered && wasPowered) {
             this.setMeta(pos.x, pos.y, pos.z, m & ~32, { recordMod: true, skipRelight: true });
           }
+        } else if (bid === DISPENSER || bid === DROPPER) {
+          if (ent) {
+            this._checkDispenserDropperEdge(pos.x, pos.y, pos.z, bid, ent, MC.Audio || null);
+          }
         }
       });
     } finally {
       this._inRedstoneUpdate = false;
+    }
+  };
+
+  World.prototype._playAutomationClick = function (audio, isActive) {
+    const aud = audio || MC.Audio || null;
+    if (!aud) return;
+    try {
+      if (typeof aud.playRedstoneClick === 'function') aud.playRedstoneClick(!!isActive);
+      else if (typeof aud.playUiClick === 'function') aud.playUiClick();
+    } catch (_) {}
+  };
+
+  World.prototype._checkDispenserDropperEdge = function (x, y, z, bid, entities, audio) {
+    const BLK = MC.BLOCKS || {};
+    const I = MC.ITEMS || {};
+    const DISPENSER = BLK.DISPENSER || 128;
+    const DROPPER = BLK.DROPPER || 129;
+    if (bid !== DISPENSER && bid !== DROPPER) return false;
+
+    const meta = this.getMeta(x, y, z);
+    const powered = this._isBlockPowered(x, y, z, null);
+    const wasPowered = (meta & 8) !== 0;
+    const cont = this.ensureContainer(x, y, z, bid === DISPENSER ? 'dispenser' : 'dropper');
+
+    if (!powered) {
+      if (wasPowered) {
+        this.setMeta(x, y, z, meta & ~8, { recordMod: true, skipRelight: true });
+      }
+      if (cont) cont.powered = false;
+      return false;
+    }
+
+    if (wasPowered) return false;
+
+    // Rising redstone edge!
+    this.setMeta(x, y, z, meta | 8, { recordMod: true, skipRelight: true });
+    if (cont) cont.powered = true;
+    if (!cont || !Array.isArray(cont.slots)) {
+      this._playAutomationClick(audio, false);
+      return false;
+    }
+
+    const nonEmpty = [];
+    for (let i = 0; i < cont.slots.length; i++) {
+      const s = cont.slots[i];
+      if (s && s.id && s.count > 0) nonEmpty.push(i);
+    }
+    if (nonEmpty.length === 0) {
+      this._playAutomationClick(audio, false);
+      return false;
+    }
+
+    const slotIdx = nonEmpty[Math.floor(Math.random() * nonEmpty.length)];
+    const slot = cont.slots[slotIdx];
+    const ent = entities || this.entities || this._lastEntities;
+    const frontDir = PISTON_DIRS[meta & 7] || PISTON_DIRS[0];
+    const fx = x + frontDir[0];
+    const fy = y + frontDir[1];
+    const fz = z + frontDir[2];
+    const ex = x + 0.5 + frontDir[0] * 0.65;
+    const ey = y + 0.5 + frontDir[1] * 0.65;
+    const ez = z + 0.5 + frontDir[2] * 0.65;
+
+    const consumeOne = () => {
+      slot.count -= 1;
+      if (slot.count <= 0) cont.slots[slotIdx] = null;
+    };
+
+    const ejectForward = (itemId) => {
+      if (ent && typeof ent.spawnDrop === 'function') {
+        ent.spawnDrop(ex, ey, ez, itemId, 1, {
+          vx: frontDir[0] * 4.5 + (Math.random() - 0.5) * 0.4,
+          vy: frontDir[1] * 4.5 + 1.5,
+          vz: frontDir[2] * 4.5 + (Math.random() - 0.5) * 0.4,
+          pickupDelay: 0.4,
+        });
+      }
+    };
+
+    if (bid === DROPPER) {
+      const targetBid = this.getBlock(fx, fy, fz);
+      if (isContainerBlockId(targetBid)) {
+        const dst = this.ensureContainer(fx, fy, fz);
+        const fromSide = frontDir[1] < 0 ? 'top' : 'side';
+        const single = cloneSingleItem(slot);
+        if (dst && insertOneIntoContainer(dst, single, fromSide)) {
+          consumeOne();
+          this._playAutomationClick(audio, true);
+          return true;
+        }
+        // Container is full -> do not eject (real Minecraft Dropper behavior)
+        this._playAutomationClick(audio, false);
+        return false;
+      }
+      const itemId = slot.id;
+      consumeOne();
+      ejectForward(itemId);
+      this._playAutomationClick(audio, true);
+      return true;
+    }
+
+    // DISPENSER special behaviors
+    const ARROW = I.ARROW || 137;
+    const BUCKET = I.BUCKET || 139;
+    const WATER_BUCKET = I.WATER_BUCKET || 140;
+    const LAVA_BUCKET = I.LAVA_BUCKET || 141;
+    const TNT = BLK.TNT || 35;
+
+    if (slot.id === ARROW) {
+      consumeOne();
+      if (ent && typeof ent.spawnArrow === 'function') {
+        const spd = 22.0;
+        ent.spawnArrow(
+          ex, ey, ez,
+          frontDir[0] * spd + (Math.random() - 0.5) * 0.6,
+          frontDir[1] * spd + 1.2 + (Math.random() - 0.5) * 0.4,
+          frontDir[2] * spd + (Math.random() - 0.5) * 0.6,
+          'dispenser',
+          4
+        );
+      }
+      this._playAutomationClick(audio, true);
+      return true;
+    }
+
+    if (slot.id === WATER_BUCKET || slot.id === LAVA_BUCKET) {
+      const targetBid = this.getBlock(fx, fy, fz);
+      if (targetBid === BLK.AIR || targetBid === BLK.TALL_GRASS || targetBid === BLK.WATER || targetBid === BLK.LAVA) {
+        const fluidId = slot.id === WATER_BUCKET ? BLK.WATER : BLK.LAVA;
+        this.setBlock(fx, fy, fz, fluidId, 0, { recordMod: true, entities: ent });
+        if (slot.count <= 1) {
+          cont.slots[slotIdx] = { id: BUCKET, count: 1 };
+        } else {
+          consumeOne();
+          if (!insertOneIntoContainer(cont, { id: BUCKET, count: 1 }, 'top')) {
+            ejectForward(BUCKET);
+          }
+        }
+        this._playAutomationClick(audio, true);
+        return true;
+      }
+      this._playAutomationClick(audio, false);
+      return false;
+    }
+
+    if (slot.id === BUCKET) {
+      const targetBid = this.getBlock(fx, fy, fz);
+      if (targetBid === BLK.WATER || targetBid === BLK.LAVA) {
+        const filledId = targetBid === BLK.WATER ? WATER_BUCKET : LAVA_BUCKET;
+        this.setBlock(fx, fy, fz, BLK.AIR, 0, { recordMod: true, entities: ent });
+        if (slot.count <= 1) {
+          cont.slots[slotIdx] = { id: filledId, count: 1 };
+        } else {
+          consumeOne();
+          if (!insertOneIntoContainer(cont, { id: filledId, count: 1 }, 'top')) {
+            ejectForward(filledId);
+          }
+        }
+        this._playAutomationClick(audio, true);
+        return true;
+      }
+      const itemId = slot.id;
+      consumeOne();
+      ejectForward(itemId);
+      this._playAutomationClick(audio, true);
+      return true;
+    }
+
+    if (slot.id === TNT) {
+      consumeOne();
+      if (ent && typeof ent.spawnTNT === 'function') {
+        ent.spawnTNT(fx + 0.5, fy + 0.1, fz + 0.5);
+      }
+      this._playAutomationClick(audio, true);
+      return true;
+    }
+
+    const fallbackId = slot.id;
+    consumeOne();
+    ejectForward(fallbackId);
+    this._playAutomationClick(audio, true);
+    return true;
+  };
+
+  World.prototype._getDirectionalRedstoneSignal = function (sx, sy, sz, targetX, targetY, targetZ) {
+    const BLK = MC.BLOCKS || {};
+    const WIRE = BLK.REDSTONE_WIRE || 66;
+    const REPEATER = BLK.REPEATER || 87;
+    const OBSERVER = BLK.OBSERVER || 127;
+    const COMPARATOR = BLK.COMPARATOR || 164;
+    const nid = this.getBlock(sx, sy, sz);
+    if (nid === WIRE) return this.getMeta(sx, sy, sz) & 15;
+    if (nid === REPEATER) return this._isRepeaterPowering(sx, sy, sz, targetX, targetY, targetZ) ? 15 : 0;
+    if (nid === OBSERVER) return this._isObserverPowering(sx, sy, sz, targetX, targetY, targetZ) ? 15 : 0;
+    if (nid === COMPARATOR) return this._isComparatorPowering(sx, sy, sz, targetX, targetY, targetZ);
+    if (this._isRedstonePowerSource(nid, this.getMeta(sx, sy, sz))) return 15;
+    return 0;
+  };
+
+  World.prototype.tickAutomation = function (dt, entities, audio) {
+    if (entities) {
+      this._lastEntities = entities;
+      if (!this.entities) this.entities = entities;
+    }
+    const safeDt = Math.min(0.25, Math.max(0, dt || 0));
+    if (safeDt <= 0 || !this.automationPositions || this.automationPositions.size === 0) return;
+
+    const BLK = MC.BLOCKS || {};
+    const HOPPER = BLK.HOPPER || 126;
+    const OBSERVER = BLK.OBSERVER || 127;
+    const DISPENSER = BLK.DISPENSER || 128;
+    const DROPPER = BLK.DROPPER || 129;
+    const COMPARATOR = BLK.COMPARATOR || 164;
+    const ent = entities || this.entities || this._lastEntities;
+    const aud = audio || MC.Audio || null;
+
+    const keys = Array.from(this.automationPositions);
+    const staleKeys = [];
+
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      const parts = key.split(',');
+      const x = parts[0] | 0;
+      const y = parts[1] | 0;
+      const z = parts[2] | 0;
+
+      const chunk = this.getChunk(x >> 4, z >> 4);
+      if (!chunk || !chunk.generated) continue;
+
+      const bid = this.getBlock(x, y, z);
+      if (!isAutomationBlockId(bid)) {
+        staleKeys.push(key);
+        continue;
+      }
+
+      const meta = this.getMeta(x, y, z);
+
+      // 1. HOPPER: 0.4s cooldown; pulls from container/drops above & pushes into facing container; locks when powered
+      if (bid === HOPPER) {
+        const hopper = this.ensureContainer(x, y, z, 'hopper');
+        if (!hopper) continue;
+        hopper.cooldown = Math.max(0, (hopper.cooldown || 0) - safeDt);
+        if (hopper.cooldown > 0) continue;
+        if (this._isBlockPowered(x, y, z, null)) continue;
+
+        let moved = false;
+
+        // Pull 1 item from container directly above OR dropped item entity within 1 block above
+        const aboveId = this.getBlock(x, y + 1, z);
+        if (isContainerBlockId(aboveId)) {
+          const src = this.getContainer(x, y + 1, z);
+          const candidate = peekExtractableItem(src);
+          if (candidate && canContainerAcceptOne(hopper, candidate, 'top')) {
+            const taken = extractOneFromContainer(src);
+            if (taken && insertOneIntoContainer(hopper, taken, 'top')) {
+              moved = true;
+            }
+          }
+        } else if (ent && Array.isArray(ent.drops) && ent.drops.length > 0) {
+          for (let di = 0; di < ent.drops.length; di++) {
+            const drop = ent.drops[di];
+            if (!drop || drop.alive === false || !drop.itemId || (drop.count || 0) <= 0) continue;
+            if (drop.x >= x - 0.15 && drop.x <= x + 1.15 &&
+                drop.z >= z - 0.15 && drop.z <= z + 1.15 &&
+                drop.y >= y + 0.45 && drop.y <= y + 2.05) {
+              if (insertOneIntoContainer(hopper, { id: drop.itemId, count: 1 }, 'top')) {
+                drop.count -= 1;
+                if (drop.count <= 0) drop.alive = false;
+                moved = true;
+                break;
+              }
+            }
+          }
+        }
+
+        // Push 1 item into facing container (meta: 0=down, 2=north, 3=south, 4=west, 5=east)
+        const dir = HOPPER_DIRS[meta & 7] || HOPPER_DIRS[0];
+        const tx = x + dir[0];
+        const ty = y + dir[1];
+        const tz = z + dir[2];
+        const targetBid = this.getBlock(tx, ty, tz);
+        if (isContainerBlockId(targetBid)) {
+          const dst = this.ensureContainer(tx, ty, tz);
+          const fromSide = dir[1] < 0 ? 'top' : 'side';
+          if (dst && Array.isArray(hopper.slots)) {
+            for (let si = 0; si < hopper.slots.length; si++) {
+              const hs = hopper.slots[si];
+              if (!hs || !hs.id || hs.count <= 0) continue;
+              if (canContainerAcceptOne(dst, hs, fromSide)) {
+                const one = cloneSingleItem(hs);
+                if (insertOneIntoContainer(dst, one, fromSide)) {
+                  hs.count -= 1;
+                  if (hs.count <= 0) hopper.slots[si] = null;
+                  moved = true;
+                  break;
+                }
+              }
+            }
+          }
+        }
+
+        if (moved) {
+          hopper.cooldown = 0.4;
+        }
+        continue;
+      }
+
+      // 2. OBSERVER: watches facing block id/meta; emits 2-tick redstone pulse out back face on change
+      if (bid === OBSERVER) {
+        const frontDir = PISTON_DIRS[meta & 7] || PISTON_DIRS[0];
+        const wx = x + frontDir[0];
+        const wy = y + frontDir[1];
+        const wz = z + frontDir[2];
+        const bx = x - frontDir[0];
+        const by = y - frontDir[1];
+        const bz = z - frontDir[2];
+        const watchId = this.getBlock(wx, wy, wz);
+        const watchMeta = this.getMeta(wx, wy, wz);
+
+        let obs = this._observerState.get(key);
+        if (!obs) {
+          obs = { lastId: watchId, lastMeta: watchMeta, pulseTimer: (meta & 8) ? 0.1 : 0 };
+          this._observerState.set(key, obs);
+          continue;
+        }
+
+        let changed = false;
+        if (obs.pulseTimer > 0) {
+          obs.pulseTimer -= safeDt;
+          if (obs.pulseTimer <= 0) {
+            obs.pulseTimer = 0;
+            if (meta & 8) {
+              this.setMeta(x, y, z, meta & ~8, { recordMod: true, skipRelight: true });
+            }
+            this.updateRedstone(bx, by, bz, ent);
+          }
+        }
+
+        if (watchId !== obs.lastId || watchMeta !== obs.lastMeta) {
+          obs.lastId = watchId;
+          obs.lastMeta = watchMeta;
+          changed = true;
+        }
+
+        if (changed && obs.pulseTimer <= 0) {
+          obs.pulseTimer = 0.1; // 2-tick pulse (100ms)
+          this.setMeta(x, y, z, (this.getMeta(x, y, z) | 8), { recordMod: true, skipRelight: true });
+          this.updateRedstone(bx, by, bz, ent);
+        }
+        continue;
+      }
+
+      // 3 & 4. DISPENSER / DROPPER: fire on rising redstone edge
+      if (bid === DISPENSER || bid === DROPPER) {
+        this._checkDispenserDropperEdge(x, y, z, bid, ent, aud);
+        continue;
+      }
+
+      // 5. COMPARATOR: outputs 0..15 proportional to rear container fullness or compares/subtracts rear vs side
+      if (bid === COMPARATOR) {
+        const frontDir = REPEATER_DIRS[meta & 3];
+        const subtract = (meta & 4) !== 0;
+        const rx = x - frontDir[0];
+        const ry = y;
+        const rz = z - frontDir[2];
+
+        let rearLevel = this._getDirectionalRedstoneSignal(rx, ry, rz, x, y, z);
+        const rearBid = this.getBlock(rx, ry, rz);
+        if (isContainerBlockId(rearBid)) {
+          const cLevel = computeContainerComparatorLevel(this.getContainer(rx, ry, rz));
+          if (cLevel > rearLevel) rearLevel = cLevel;
+        } else if (this.isSolid(rx, ry, rz)) {
+          const rx2 = rx - frontDir[0];
+          const rz2 = rz - frontDir[2];
+          if (isContainerBlockId(this.getBlock(rx2, ry, rz2))) {
+            const cLevel2 = computeContainerComparatorLevel(this.getContainer(rx2, ry, rz2));
+            if (cLevel2 > rearLevel) rearLevel = cLevel2;
+          }
+        }
+
+        const sideA = [-frontDir[2], 0, frontDir[0]];
+        const sideB = [frontDir[2], 0, -frontDir[0]];
+        const sigA = this._getDirectionalRedstoneSignal(x + sideA[0], y, z + sideA[2], x, y, z);
+        const sigB = this._getDirectionalRedstoneSignal(x + sideB[0], y, z + sideB[2], x, y, z);
+        const sideLevel = sigA > sigB ? sigA : sigB;
+
+        const outLevel = subtract
+          ? Math.max(0, rearLevel - sideLevel)
+          : (rearLevel >= sideLevel ? rearLevel : 0);
+
+        const prevLevel = (meta >> 4) & 15;
+        if (outLevel !== prevLevel) {
+          const nextMeta = (meta & 15) | ((outLevel & 15) << 4);
+          this.setMeta(x, y, z, nextMeta, { recordMod: true, skipRelight: true });
+          this.updateRedstone(x + frontDir[0], y, z + frontDir[2], ent);
+        }
+      }
+    }
+
+    for (let s = 0; s < staleKeys.length; s++) {
+      this.automationPositions.delete(staleKeys[s]);
+      this._observerState.delete(staleKeys[s]);
     }
   };
 
@@ -3146,6 +3991,7 @@
     this._tickCampfires(safeDt, entities);
     this._tickFluidReactions(entities);
     this._tickRedstone(safeDt, playerPos, entities);
+    this.tickAutomation(safeDt, entities, MC.Audio || null);
 
     this._waterAccum += safeDt;
     if (this._waterAccum >= 0.25) {
@@ -3368,6 +4214,8 @@
     store.modifications.clear();
     store.blockEntities.clear();
     store.furnacePositions.clear();
+    if (store.automationPositions) store.automationPositions.clear();
+    if (store.observerState) store.observerState.clear();
     if (!data || typeof data !== 'object') return;
 
     const chunksIn = data.chunks || {};
@@ -3432,7 +4280,28 @@
       store.blockEntities.set(k, beData);
       if (beData && beData.type === 'furnace') {
         store.furnacePositions.add(k);
+      } else if (beData && (beData.type === 'hopper' || beData.type === 'dispenser' || beData.type === 'dropper')) {
+        if (store.automationPositions) store.automationPositions.add(k);
       }
+    }
+
+    // Re-index any modified automation blocks (Observers, Comparators, Hoppers, Dispensers, Droppers)
+    if (store.automationPositions) {
+      store.modifications.forEach((modMap, chunkKey) => {
+        const cp = String(chunkKey).split(',');
+        if (cp.length < 2) return;
+        const x0 = (cp[0] | 0) * CHUNK_X;
+        const z0 = (cp[1] | 0) * CHUNK_Z;
+        modMap.forEach((entry, idx) => {
+          const id = (typeof entry === 'object' && entry !== null) ? (entry.id & 255) : (entry & 255);
+          if (isAutomationBlockId(id)) {
+            const wy = idx >> 8;
+            const lz = (idx >> 4) & 15;
+            const lx = idx & 15;
+            store.automationPositions.add((x0 + lx) + ',' + wy + ',' + (z0 + lz));
+          }
+        });
+      });
     }
   }
 
@@ -3452,6 +4321,7 @@
     return {
       version: 4,
       seed: this.seed,
+      worldMode: this.worldMode || 'default',
       dimension: this.dimension,
       dragonDefeated: !!this.dragonDefeated,
       enderChest: enderOut,
@@ -3471,12 +4341,18 @@
     this._dimStores.overworld.modifications.clear();
     this._dimStores.overworld.blockEntities.clear();
     this._dimStores.overworld.furnacePositions.clear();
+    this._dimStores.overworld.automationPositions.clear();
+    this._dimStores.overworld.observerState.clear();
     this._dimStores.nether.modifications.clear();
     this._dimStores.nether.blockEntities.clear();
     this._dimStores.nether.furnacePositions.clear();
+    this._dimStores.nether.automationPositions.clear();
+    this._dimStores.nether.observerState.clear();
     this._dimStores.end.modifications.clear();
     this._dimStores.end.blockEntities.clear();
     this._dimStores.end.furnacePositions.clear();
+    this._dimStores.end.automationPositions.clear();
+    this._dimStores.end.observerState.clear();
     this.dragonDefeated = false;
     this.enderChest = new Array(27).fill(null);
     this.repeaterQueue.length = 0;
@@ -3484,6 +4360,10 @@
     if (!saved || typeof saved !== 'object') {
       this._bindDimStore('overworld');
       return;
+    }
+
+    if (typeof saved.worldMode === 'string' && saved.worldMode) {
+      this.setWorldMode(saved.worldMode);
     }
 
     this.dragonDefeated = !!saved.dragonDefeated;

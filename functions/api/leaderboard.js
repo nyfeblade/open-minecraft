@@ -1,0 +1,539 @@
+// Spacefast Function: /api/leaderboard
+// Global Top-50 Leaderboards with indexed MySQL score columns, user rank lookup, and anti-spam bounds.
+
+const SESSION_COOKIE_NAME = 'ov_session';
+
+const METRIC_COLUMNS = {
+  blocksMined: 'blocks_mined',
+  mobsSlain: 'mobs_slain',
+  bossesDefeated: 'bosses_defeated',
+  coins: 'coins',
+  minigameWins: 'minigame_wins',
+  advancements: 'advancements'
+};
+
+const STAT_CAPS = {
+  blocksMined: 5000000,
+  mobsSlain: 1000000,
+  bossesDefeated: 10000,
+  coins: 10000000,
+  minigameWins: 100000,
+  advancements: 200,
+  xp: 10000000
+};
+
+// Maximum single-submission delta for existing records to resist spam/inflation jumps
+const MAX_DELTA_PER_POST = {
+  blocksMined: 50000,
+  mobsSlain: 10000,
+  bossesDefeated: 100,
+  minigameWins: 250,
+  advancements: 100
+};
+
+const initializedDbs = new WeakSet();
+
+function buildCorsHeaders(request) {
+  const origin = request && request.headers ? request.headers.get('Origin') : null;
+  const headers = {
+    'Access-Control-Allow-Origin': origin || '*',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Cache-Control': 'no-store'
+  };
+  if (origin) {
+    headers['Access-Control-Allow-Credentials'] = 'true';
+    headers['Vary'] = 'Origin';
+  }
+  return headers;
+}
+
+function jsonResponse(request, payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...buildCorsHeaders(request)
+    }
+  });
+}
+
+function getDb(context) {
+  return context && context.env && context.env.DB ? context.env.DB : null;
+}
+
+function parseCookies(headerValue) {
+  const map = {};
+  if (!headerValue || typeof headerValue !== 'string') return map;
+  const pairs = headerValue.split(';');
+  for (let i = 0; i < pairs.length; i++) {
+    const part = pairs[i].trim();
+    if (!part) continue;
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (key) {
+      try {
+        map[key] = decodeURIComponent(val);
+      } catch (_) {
+        map[key] = val;
+      }
+    }
+  }
+  return map;
+}
+
+function extractSessionToken(request) {
+  if (!request || !request.headers) return null;
+  const authHeader = request.headers.get('Authorization') || request.headers.get('authorization');
+  if (authHeader && typeof authHeader === 'string') {
+    const match = authHeader.match(/^Bearer\s+([A-Za-z0-9._-]{16,256})$/i);
+    if (match) return match[1];
+  }
+  const cookieHeader = request.headers.get('Cookie') || request.headers.get('cookie');
+  if (cookieHeader) {
+    const cookies = parseCookies(cookieHeader);
+    const token = cookies[SESSION_COOKIE_NAME];
+    if (token && /^[A-Za-z0-9._-]{16,256}$/.test(token)) {
+      return token;
+    }
+  }
+  return null;
+}
+
+function bytesToHex(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(String(text));
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function cleanText(val, maxLen, fallback = '') {
+  const s = String(val == null ? '' : val)
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+  return s || fallback;
+}
+
+function clampStat(val, cap, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(cap, Math.floor(n)));
+}
+
+function boundIncrement(existingVal, incomingVal, cap, maxDelta) {
+  const safeIncoming = clampStat(incomingVal, cap, existingVal);
+  if (existingVal <= 0) return safeIncoming;
+  if (safeIncoming <= existingVal) return existingVal;
+  return Math.min(cap, existingVal + Math.min(maxDelta, safeIncoming - existingVal));
+}
+
+function computeLevel(xp) {
+  const safeXp = Math.max(0, Number(xp) || 0);
+  return Math.max(1, Math.floor(Math.sqrt(safeXp / 50)) + 1);
+}
+
+function computeBadge(level, bossesDefeated, minigameWins) {
+  if (level >= 50 || bossesDefeated >= 20) return 'Mythic';
+  if (level >= 35 || minigameWins >= 50) return 'Legend';
+  if (level >= 22 || bossesDefeated >= 5) return 'Master';
+  if (level >= 14 || minigameWins >= 10) return 'Champion';
+  if (level >= 8) return 'Explorer';
+  if (level >= 3) return 'Builder';
+  return 'Novice';
+}
+
+function safeJsonParse(raw, fallback) {
+  if (raw == null || raw === '') return fallback;
+  if (typeof raw !== 'string') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+async function ensureSchema(db) {
+  if (initializedDbs.has(db)) return;
+
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS ov_leaderboard (
+      player_key VARCHAR(64) NOT NULL,
+      user_id VARCHAR(64) NOT NULL DEFAULT '',
+      username VARCHAR(32) NOT NULL,
+      xp INT NOT NULL DEFAULT 0,
+      level INT NOT NULL DEFAULT 1,
+      badge VARCHAR(32) NOT NULL DEFAULT 'Novice',
+      blocks_mined INT NOT NULL DEFAULT 0,
+      mobs_slain INT NOT NULL DEFAULT 0,
+      bosses_defeated INT NOT NULL DEFAULT 0,
+      coins INT NOT NULL DEFAULT 0,
+      minigame_wins INT NOT NULL DEFAULT 0,
+      advancements INT NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (player_key),
+      INDEX idx_ov_lb_blocks (blocks_mined),
+      INDEX idx_ov_lb_mobs (mobs_slain),
+      INDEX idx_ov_lb_bosses (bosses_defeated),
+      INDEX idx_ov_lb_coins (coins),
+      INDEX idx_ov_lb_minigames (minigame_wins),
+      INDEX idx_ov_lb_advancements (advancements)
+    )`
+  ).run();
+
+  initializedDbs.add(db);
+}
+
+async function tryResolveUser(request, db, now) {
+  const rawToken = extractSessionToken(request);
+  if (!rawToken) return null;
+  try {
+    const tokenHash = await sha256Hex(rawToken);
+    const sess = await db.prepare(
+      'SELECT user_id, expires_at FROM ov_sessions WHERE token_hash = ?'
+    ).bind(tokenHash).first();
+    if (!sess || Number(sess.expires_at) <= now) return null;
+    const user = await db.prepare(
+      'SELECT id, username, coins, xp, stats_json FROM ov_users WHERE id = ?'
+    ).bind(sess.user_id).first();
+    return user || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function backfillRegisteredUsers(db, now) {
+  try {
+    const res = await db.prepare(
+      'SELECT id, username, coins, xp, stats_json, last_seen_at FROM ov_users LIMIT 200'
+    ).all();
+    const users = Array.isArray(res && res.results) ? res.results : (Array.isArray(res) ? res : []);
+    for (const u of users) {
+      const playerKey = `u:${u.id}`;
+      const existing = await db.prepare(
+        'SELECT player_key FROM ov_leaderboard WHERE player_key = ?'
+      ).bind(playerKey).first();
+      if (existing) continue;
+
+      const stats = safeJsonParse(u.stats_json, {});
+      const xp = clampStat(u.xp, STAT_CAPS.xp, 0);
+      const blocksMined = clampStat(stats.blocksMined, STAT_CAPS.blocksMined, 0);
+      const mobsSlain = clampStat(stats.mobsSlain, STAT_CAPS.mobsSlain, 0);
+      const bossesDefeated = clampStat(stats.bossesDefeated, STAT_CAPS.bossesDefeated, 0);
+      const coins = clampStat(u.coins, STAT_CAPS.coins, 0);
+      const minigameWins = clampStat(stats.minigameWins, STAT_CAPS.minigameWins, 0);
+      const advancements = clampStat(stats.advancements, STAT_CAPS.advancements, 0);
+      const level = computeLevel(xp);
+      const badge = computeBadge(level, bossesDefeated, minigameWins);
+
+      await db.prepare(
+        `INSERT INTO ov_leaderboard (
+          player_key, user_id, username, xp, level, badge,
+          blocks_mined, mobs_slain, bosses_defeated, coins, minigame_wins, advancements, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE updated_at = updated_at`
+      ).bind(
+        playerKey,
+        u.id,
+        u.username,
+        xp,
+        level,
+        badge,
+        blocksMined,
+        mobsSlain,
+        bossesDefeated,
+        coins,
+        minigameWins,
+        advancements,
+        Number(u.last_seen_at) || now
+      ).run();
+    }
+  } catch (_) {
+    // ov_users may not exist yet if leaderboard is queried before first auth call
+  }
+}
+
+function serializeEntry(row, rank, metricCol) {
+  return {
+    rank,
+    playerKey: row.player_key,
+    userId: row.user_id || '',
+    username: row.username,
+    isRegistered: Boolean(row.user_id),
+    xp: Number(row.xp) || 0,
+    level: Number(row.level) || computeLevel(row.xp),
+    badge: row.badge || 'Novice',
+    score: Number(row[metricCol]) || 0,
+    stats: {
+      blocksMined: Number(row.blocks_mined) || 0,
+      mobsSlain: Number(row.mobs_slain) || 0,
+      bossesDefeated: Number(row.bosses_defeated) || 0,
+      coins: Number(row.coins) || 0,
+      minigameWins: Number(row.minigame_wins) || 0,
+      advancements: Number(row.advancements) || 0
+    },
+    updatedAt: Number(row.updated_at) || 0
+  };
+}
+
+export async function OPTIONS(request) {
+  return new Response(null, { status: 204, headers: buildCorsHeaders(request) });
+}
+
+export async function GET(request, context) {
+  const db = getDb(context);
+  const now = Date.now();
+  if (!db) {
+    return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
+  }
+
+  try {
+    await ensureSchema(db);
+    await backfillRegisteredUsers(db, now);
+
+    const url = new URL(request.url);
+    const metricRaw = cleanText(url.searchParams.get('metric'), 32, 'blocksMined');
+    const metric = Object.prototype.hasOwnProperty.call(METRIC_COLUMNS, metricRaw)
+      ? metricRaw
+      : 'blocksMined';
+    const col = METRIC_COLUMNS[metric];
+
+    const limitRaw = Number(url.searchParams.get('limit') || 50);
+    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(50, Math.floor(limitRaw))) : 50;
+
+    const res = await db.prepare(
+      `SELECT player_key, user_id, username, xp, level, badge,
+              blocks_mined, mobs_slain, bosses_defeated, coins, minigame_wins, advancements, updated_at
+       FROM ov_leaderboard
+       ORDER BY ${col} DESC, xp DESC, updated_at ASC
+       LIMIT ${limit}`
+    ).all();
+
+    const rows = Array.isArray(res && res.results) ? res.results : (Array.isArray(res) ? res : []);
+    const entries = rows.map((row, idx) => serializeEntry(row, idx + 1, col));
+
+    const totalRow = await db.prepare('SELECT COUNT(*) AS cnt FROM ov_leaderboard').first();
+    const total = totalRow ? Number(totalRow.cnt || totalRow['COUNT(*)'] || entries.length) : entries.length;
+
+    // Resolve current user's rank (via auth session or explicit ?username= / ?playerKey=)
+    const authUser = await tryResolveUser(request, db, now);
+    const queryPlayerKey = cleanText(url.searchParams.get('playerKey'), 64, '');
+    const queryUsername = cleanText(url.searchParams.get('username'), 32, '');
+
+    let myRow = null;
+    if (authUser) {
+      myRow = await db.prepare(
+        `SELECT player_key, user_id, username, xp, level, badge,
+                blocks_mined, mobs_slain, bosses_defeated, coins, minigame_wins, advancements, updated_at
+         FROM ov_leaderboard WHERE player_key = ?`
+      ).bind(`u:${authUser.id}`).first();
+    } else if (queryPlayerKey) {
+      myRow = await db.prepare(
+        `SELECT player_key, user_id, username, xp, level, badge,
+                blocks_mined, mobs_slain, bosses_defeated, coins, minigame_wins, advancements, updated_at
+         FROM ov_leaderboard WHERE player_key = ?`
+      ).bind(queryPlayerKey).first();
+    } else if (queryUsername) {
+      myRow = await db.prepare(
+        `SELECT player_key, user_id, username, xp, level, badge,
+                blocks_mined, mobs_slain, bosses_defeated, coins, minigame_wins, advancements, updated_at
+         FROM ov_leaderboard WHERE username = ?`
+      ).bind(queryUsername).first();
+    }
+
+    let currentUserRank = null;
+    if (myRow) {
+      const myScore = Number(myRow[col]) || 0;
+      const myXp = Number(myRow.xp) || 0;
+      const aheadRow = await db.prepare(
+        `SELECT COUNT(*) AS cnt FROM ov_leaderboard
+         WHERE ${col} > ? OR (${col} = ? AND xp > ?)`
+      ).bind(myScore, myScore, myXp).first();
+      const ahead = aheadRow ? Number(aheadRow.cnt || aheadRow['COUNT(*)'] || 0) : 0;
+      currentUserRank = serializeEntry(myRow, ahead + 1, col);
+    }
+
+    return jsonResponse(request, {
+      ok: true,
+      metric,
+      availableMetrics: Object.keys(METRIC_COLUMNS),
+      entries,
+      count: entries.length,
+      total,
+      currentUserRank,
+      serverTime: now
+    }, 200);
+  } catch (err) {
+    return jsonResponse(request, {
+      ok: false,
+      error: err && err.message ? err.message : 'Failed to load leaderboard'
+    }, 500);
+  }
+}
+
+async function handleLeaderboardUpsert(request, context) {
+  const db = getDb(context);
+  const now = Date.now();
+  if (!db) {
+    return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
+  }
+
+  let body;
+  try {
+    const text = await request.text();
+    body = text && text.trim() ? JSON.parse(text) : {};
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
+  }
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return jsonResponse(request, { ok: false, error: 'Request body must be a JSON object' }, 400);
+  }
+
+  try {
+    await ensureSchema(db);
+    const authUser = await tryResolveUser(request, db, now);
+
+    let playerKey;
+    let userId = '';
+    let username;
+
+    if (authUser) {
+      playerKey = `u:${authUser.id}`;
+      userId = authUser.id;
+      username = authUser.username;
+    } else {
+      username = cleanText(body.username || body.name, 32, '');
+      if (username.length < 2) {
+        return jsonResponse(request, {
+          ok: false,
+          error: 'Sign in or provide a username (2-32 characters) to submit leaderboard stats'
+        }, 400);
+      }
+      const guestSlug = cleanText(body.guestId || username.toLowerCase().replace(/[^a-z0-9_-]/g, ''), 48, 'guest');
+      playerKey = `g:${guestSlug}`;
+    }
+
+    const existing = await db.prepare(
+      `SELECT player_key, user_id, username, xp, level, badge,
+              blocks_mined, mobs_slain, bosses_defeated, coins, minigame_wins, advancements, updated_at
+       FROM ov_leaderboard WHERE player_key = ?`
+    ).bind(playerKey).first();
+
+    const src = (body.stats && typeof body.stats === 'object') ? { ...body.stats, ...body } : body;
+
+    const prevBlocks = existing ? (Number(existing.blocks_mined) || 0) : 0;
+    const prevMobs = existing ? (Number(existing.mobs_slain) || 0) : 0;
+    const prevBosses = existing ? (Number(existing.bosses_defeated) || 0) : 0;
+    const prevCoins = existing ? (Number(existing.coins) || 0) : 0;
+    const prevWins = existing ? (Number(existing.minigame_wins) || 0) : 0;
+    const prevAdv = existing ? (Number(existing.advancements) || 0) : 0;
+    const prevXp = existing ? (Number(existing.xp) || 0) : 0;
+
+    const blocksMined = src.blocksMined !== undefined
+      ? boundIncrement(prevBlocks, src.blocksMined, STAT_CAPS.blocksMined, MAX_DELTA_PER_POST.blocksMined)
+      : prevBlocks;
+    const mobsSlain = src.mobsSlain !== undefined
+      ? boundIncrement(prevMobs, src.mobsSlain, STAT_CAPS.mobsSlain, MAX_DELTA_PER_POST.mobsSlain)
+      : prevMobs;
+    const bossesDefeated = src.bossesDefeated !== undefined
+      ? boundIncrement(prevBosses, src.bossesDefeated, STAT_CAPS.bossesDefeated, MAX_DELTA_PER_POST.bossesDefeated)
+      : prevBosses;
+    const coins = src.coins !== undefined
+      ? clampStat(src.coins, STAT_CAPS.coins, prevCoins)
+      : prevCoins;
+    const minigameWins = src.minigameWins !== undefined
+      ? boundIncrement(prevWins, src.minigameWins, STAT_CAPS.minigameWins, MAX_DELTA_PER_POST.minigameWins)
+      : prevWins;
+    const advancements = src.advancements !== undefined
+      ? boundIncrement(prevAdv, src.advancements, STAT_CAPS.advancements, MAX_DELTA_PER_POST.advancements)
+      : prevAdv;
+    const xp = src.xp !== undefined
+      ? clampStat(src.xp, STAT_CAPS.xp, prevXp)
+      : Math.max(prevXp, blocksMined + mobsSlain * 5 + bossesDefeated * 250 + minigameWins * 100);
+
+    const level = computeLevel(xp);
+    const badge = computeBadge(level, bossesDefeated, minigameWins);
+
+    await db.prepare(
+      `INSERT INTO ov_leaderboard (
+        player_key, user_id, username, xp, level, badge,
+        blocks_mined, mobs_slain, bosses_defeated, coins, minigame_wins, advancements, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        username = VALUES(username),
+        xp = VALUES(xp),
+        level = VALUES(level),
+        badge = VALUES(badge),
+        blocks_mined = VALUES(blocks_mined),
+        mobs_slain = VALUES(mobs_slain),
+        bosses_defeated = VALUES(bosses_defeated),
+        coins = VALUES(coins),
+        minigame_wins = VALUES(minigame_wins),
+        advancements = VALUES(advancements),
+        updated_at = VALUES(updated_at)`
+    ).bind(
+      playerKey,
+      userId,
+      username,
+      xp,
+      level,
+      badge,
+      blocksMined,
+      mobsSlain,
+      bossesDefeated,
+      coins,
+      minigameWins,
+      advancements,
+      now
+    ).run();
+
+    const savedRow = {
+      player_key: playerKey,
+      user_id: userId,
+      username,
+      xp,
+      level,
+      badge,
+      blocks_mined: blocksMined,
+      mobs_slain: mobsSlain,
+      bosses_defeated: bossesDefeated,
+      coins,
+      minigame_wins: minigameWins,
+      advancements,
+      updated_at: now
+    };
+
+    return jsonResponse(request, {
+      ok: true,
+      entry: serializeEntry(savedRow, null, 'blocks_mined'),
+      serverTime: now
+    }, 200);
+  } catch (err) {
+    return jsonResponse(request, {
+      ok: false,
+      error: err && err.message ? err.message : 'Failed to update leaderboard'
+    }, 500);
+  }
+}
+
+export async function POST(request, context) {
+  return handleLeaderboardUpsert(request, context);
+}
+
+export async function PUT(request, context) {
+  return handleLeaderboardUpsert(request, context);
+}
+
+export async function DELETE(request) {
+  return jsonResponse(request, { ok: false, error: 'Deleting leaderboard records is not supported' }, 405);
+}

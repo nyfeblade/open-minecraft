@@ -5,7 +5,7 @@
   var LAYERS = Math.max(256, (MC.CONST && MC.CONST.TEX_COUNT) || 256);
   var LAYER_BYTES = SIZE * SIZE * 4;
   var SKIN_SIZE = 64;
-  var SKIN_COUNT = Math.max(48, (MC.CONST && MC.CONST.SKIN_COUNT) || 48);
+  var SKIN_COUNT = Math.max(64, (MC.CONST && MC.CONST.SKIN_COUNT) || 64);
   var SKIN_LAYER_BYTES = SKIN_SIZE * SKIN_SIZE * 4;
 
   var cachedAtlas = null;
@@ -2484,8 +2484,502 @@
       return [88 + n, 232 + n, 226 + n, 255];
     });
 
-    // 204..255: clean reserved solid defaults
-    for (var resL = 204; resL < LAYERS; resL++) {
+    // =========================================================================
+    // v4 Block Textures (204..241 — strictly <= 254 for 8-bit mesher greedy mask)
+    // =========================================================================
+
+    // 204: EMERALD_BLOCK (brilliant faceted emerald gem block with octagonal bevel)
+    fillLayer(buf, 204, function (x, y) {
+      var n = (hash2D(x, y, 20401) - 0.5) * 14;
+      var dx = Math.abs(x - 7.5), dy = Math.abs(y - 7.5);
+      var oct = Math.max(dx, dy, (dx + dy) * 0.72);
+      if (x === 0 || x === 15 || y === 0 || y === 15) return [18 + n * 0.4, 128 + n * 0.6, 48 + n * 0.4, 255];
+      if ((x === 3 && y === 3) || (x === 4 && y === 3) || (x === 3 && y === 4) || (x === 5 && y === 5)) return [192, 255, 204, 255];
+      if (oct > 5.8) return [26 + n * 0.5, 168 + n * 0.7, 68 + n * 0.5, 255];
+      if (oct < 3.4) return [72 + n * 0.8, 238 + n * 0.7, 118 + n * 0.7, 255];
+      return [42 + n * 0.7, 204 + n * 0.8, 86 + n * 0.6, 255];
+    });
+
+    // 205: BELL (golden hanging village bell on oak crossbeam & stone posts, cutout)
+    var bellArt = [
+      '................',
+      '..SSOOOOOOOOSS..',
+      '..SSddddddddSS..',
+      '..SS...GG...SS..',
+      '..SS..GGGG..SS..',
+      '..SS.GLLLLG.SS..',
+      '..SS.GLGGLG.SS..',
+      '..SS.GLGGLG.SS..',
+      '..SS.GGDDGG.SS..',
+      '..SSGGGGGGGGSS..',
+      '..SSGLLLLLLGSS..',
+      '..SSDDDDDDDDSS..',
+      '..SS...KK...SS..',
+      '..SS........SS..',
+      '................',
+      '................'
+    ];
+    var bellPal = {
+      S: [132, 134, 138], O: [158, 116, 66], d: [110, 76, 38],
+      G: [224, 174, 34], L: [255, 232, 98], D: [168, 118, 18], K: [84, 62, 20]
+    };
+    fillLayer(buf, 205, function (x, y) {
+      var c = bellPal[bellArt[y].charAt(x)];
+      if (!c) return [0, 0, 0, 0];
+      var n = (hash2D(x, y, 20501) - 0.5) * 14;
+      return [c[0] + n, c[1] + n, c[2] + n, 255];
+    });
+
+    // 206: HAY_BALE_TOP (bundled golden wheat straw ends)
+    fillLayer(buf, 206, function (x, y) {
+      var n = (hash2D(x, y, 20601) - 0.5) * 28;
+      var ring = ((x === 0 || x === 15 || y === 0 || y === 15) || ((x + y) % 3 === 0 && hash2D(x, y, 20602) > 0.6));
+      if (ring) return [168 + n, 134 + n * 0.8, 32 + n * 0.4, 255];
+      return [214 + n, 180 + n * 0.9, 54 + n * 0.5, 255];
+    });
+
+    // 207: HAY_BALE_SIDE (vertical golden straw stalks bound by crimson twine bands)
+    fillLayer(buf, 207, function (x, y) {
+      if (y === 4 || y === 11) {
+        var tn = (hash2D(x, y, 20702) - 0.5) * 18;
+        return [176 + tn, 44 + tn * 0.5, 36 + tn * 0.5, 255];
+      }
+      var stalk = (hash2D(x, Math.floor(y / 3), 20701) - 0.5) * 34;
+      var pxn = (hash2D(x, y, 20703) - 0.5) * 16;
+      return [208 + stalk + pxn, 174 + stalk * 0.9 + pxn * 0.8, 48 + stalk * 0.4, 255];
+    });
+
+    // 208: PATH_TOP (worn golden-ochre village dirt path with pebble speckles)
+    fillLayer(buf, 208, function (x, y) {
+      var n = (hash2D(x, y, 20801) - 0.5) * 24;
+      var speck = hash2D(x, y, 20802);
+      if (speck > 0.88) return [134 + n * 0.5, 114 + n * 0.5, 72 + n * 0.4, 255];
+      if (speck < 0.12) return [188 + n * 0.5, 168 + n * 0.5, 102 + n * 0.4, 255];
+      return [162 + n, 142 + n * 0.9, 86 + n * 0.7, 255];
+    });
+
+    // 209: PATH_SIDE (dirt with packed ochre path top edge)
+    fillLayer(buf, 209, function (x, y) {
+      var n = (hash2D(x, y, 20901) - 0.5) * 22;
+      var edge = 2 + (hash2D(x, 0, 20902) > 0.55 ? 1 : 0);
+      if (y < edge) return [158 + n, 138 + n * 0.9, 82 + n * 0.7, 255];
+      if (y === edge) return [114 + n * 0.7, 86 + n * 0.6, 54 + n * 0.5, 255];
+      return [134 + n, 96 + n * 0.8, 67 + n * 0.7, 255];
+    });
+
+    // 210: DEEPSLATE_TOP (concentric layered dark charcoal-slate)
+    fillLayer(buf, 210, function (x, y) {
+      var dx = x - 7.5, dy = y - 7.5;
+      var ring = Math.sin(Math.hypot(dx, dy) * 1.45) * 12;
+      var n = (hash2D(x, y, 21001) - 0.5) * 18;
+      var v = 76 + ring + n;
+      return [v, v + 2, v + 8, 255];
+    });
+
+    // 211: DEEPSLATE_SIDE (horizontal fractured dark blue-grey slate strata)
+    fillLayer(buf, 211, function (x, y) {
+      var strata = Math.sin(y * 1.35 + hash2D(Math.floor(x / 3), y, 21102) * 1.6) * 11;
+      var n = (hash2D(x, y, 21101) - 0.5) * 18;
+      var crack = ((y === 5 || y === 12) && hash2D(x, y, 21103) > 0.35) ? -18 : 0;
+      var v = 74 + strata + n + crack;
+      return [v, v + 2, v + 8, 255];
+    });
+
+    // 212: DEEPSLATE_DIAMOND_ORE (deepslate studded with bright turquoise diamond crystals)
+    var ddPips = [[3, 3], [4, 3], [3, 4], [11, 5], [12, 5], [11, 6], [6, 11], [7, 11], [7, 12], [13, 12], [2, 10]];
+    fillLayer(buf, 212, function (x, y) {
+      for (var i = 0; i < ddPips.length; i++) {
+        if (ddPips[i][0] === x && ddPips[i][1] === y) {
+          return (i % 3 === 0) ? [174, 252, 252, 255] : [48, 224, 222, 255];
+        }
+      }
+      var strata = Math.sin(y * 1.35) * 9;
+      var n = (hash2D(x, y, 21201) - 0.5) * 18;
+      var v = 72 + strata + n;
+      return [v, v + 2, v + 8, 255];
+    });
+
+    // 213: DEEPSLATE_EMERALD_ORE (deepslate studded with radiant emerald crystals)
+    var dePips = [[4, 3], [5, 3], [4, 4], [10, 4], [11, 5], [3, 11], [4, 11], [11, 10], [12, 11], [7, 8]];
+    fillLayer(buf, 213, function (x, y) {
+      for (var i = 0; i < dePips.length; i++) {
+        if (dePips[i][0] === x && dePips[i][1] === y) {
+          return (i % 3 === 0) ? [154, 255, 168, 255] : [32, 216, 86, 255];
+        }
+      }
+      var strata = Math.sin(y * 1.35) * 9;
+      var n = (hash2D(x, y, 21301) - 0.5) * 18;
+      var v = 72 + strata + n;
+      return [v, v + 2, v + 8, 255];
+    });
+
+    // 214: MOSS_BLOCK (vibrant lush cave moss carpet texture)
+    fillLayer(buf, 214, function (x, y) {
+      var h1 = hash2D(x, y, 21401);
+      var h2 = hash2D(Math.floor(x / 2), Math.floor(y / 2), 21402);
+      var n = (h1 - 0.5) * 22 + (h2 - 0.5) * 20;
+      if (h1 > 0.84) return [124 + n * 0.5, 178 + n * 0.6, 56 + n * 0.4, 255];
+      if (h1 < 0.18) return [64 + n * 0.5, 108 + n * 0.5, 34 + n * 0.4, 255];
+      return [94 + n * 0.7, 144 + n * 0.8, 44 + n * 0.5, 255];
+    });
+
+    // 215: GLOW_BERRIES_VINE (hanging lush cave vine with warm luminous amber berries, cutout)
+    var gbvArt = [
+      '.....ggGgg......',
+      '....ggG.Ggg.....',
+      '.....gGGg.......',
+      '....gGYYGg......',
+      '.....GWWG.g.....',
+      '.....gYYggG.....',
+      '....ggG..Gg.....',
+      '...gG.gGGg......',
+      '......GGg.g.....',
+      '....gGYYGgg.....',
+      '....GYWWYG......',
+      '.....GYYG.......',
+      '.....gGGg.......',
+      '......gGg.......',
+      '.......g........',
+      '................'
+    ];
+    var gbvPal = {
+      g: [66, 122, 42], G: [98, 162, 54], Y: [248, 178, 42], W: [255, 242, 168]
+    };
+    fillLayer(buf, 215, function (x, y) {
+      var c = gbvPal[gbvArt[y].charAt(x)];
+      if (!c) return [0, 0, 0, 0];
+      var n = (hash2D(x, y, 21501) - 0.5) * 14;
+      return [c[0] + n, c[1] + n, c[2] + n, 255];
+    });
+
+    // 216: DRIPLEAF (broad lush cavern dripleaf pad on slender green stalk, cutout)
+    var dlArt = [
+      '................',
+      '..ddddGGGGdddd..',
+      '.dGGGGLLLLGGGGd.',
+      '.dGLLLLLLLLLLGd.',
+      '..ddGGGGGGGGdd..',
+      '...dd..GG..dd...',
+      '.......GG.......',
+      '.......dG.......',
+      '.......GG.......',
+      '.......Gd.......',
+      '.......GG.......',
+      '......dGG.......',
+      '.......GG.......',
+      '.......Gd.......',
+      '.......GG.......',
+      '......dGGd......'
+    ];
+    var dlPal = { d: [56, 108, 36], G: [92, 158, 52], L: [134, 198, 76] };
+    fillLayer(buf, 216, function (x, y) {
+      var c = dlPal[dlArt[y].charAt(x)];
+      if (!c) return [0, 0, 0, 0];
+      var n = (hash2D(x, y, 21601) - 0.5) * 14;
+      return [c[0] + n, c[1] + n, c[2] + n, 255];
+    });
+
+    // 217: SPORE_BLOSSOM (hanging pink-magenta lush cave blossom with golden stamen, cutout)
+    var sbArt = [
+      '....gggggggg....',
+      '...gGGGGGGGGg...',
+      '..gGPPMMMMPPGg..',
+      '..gPPMLLLLMPPg..',
+      '...PPMLYYLMPP...',
+      '...PPLYYYYLPP...',
+      '....PPLYYLPP....',
+      '....PPPMLPPP....',
+      '.....PP..PP.....',
+      '......p..p......',
+      '................',
+      '....s......s....',
+      '................',
+      '.......s........',
+      '................',
+      '................'
+    ];
+    var sbPal = {
+      g: [68, 122, 42], G: [108, 168, 58], P: [194, 72, 134], p: [158, 56, 108],
+      M: [228, 110, 168], L: [248, 166, 206], Y: [248, 218, 92], s: [164, 232, 124]
+    };
+    fillLayer(buf, 217, function (x, y) {
+      var c = sbPal[sbArt[y].charAt(x)];
+      if (!c) return [0, 0, 0, 0];
+      var n = (hash2D(x, y, 21701) - 0.5) * 12;
+      return [c[0] + n, c[1] + n, c[2] + n, 255];
+    });
+
+    // 218: SMOOTH_BASALT (silky swirling dark charcoal-indigo geode shell)
+    fillLayer(buf, 218, function (x, y) {
+      var swirl = Math.sin(x * 0.55 + Math.cos(y * 0.48) * 1.8) * 12;
+      var n = (hash2D(x, y, 21801) - 0.5) * 14;
+      return [62 + swirl + n, 60 + swirl + n, 72 + swirl + n, 255];
+    });
+
+    // 219: CALCITE (creamy alabaster geode middle shell with subtle grey crystalline streaks)
+    fillLayer(buf, 219, function (x, y) {
+      var streak = Math.sin((x + y * 1.4) * 0.65) * 10;
+      var n = (hash2D(x, y, 21901) - 0.5) * 16;
+      var darkVein = hash2D(Math.floor(x / 2), y, 21902) > 0.85 ? -18 : 0;
+      var v = 228 + streak + n + darkVein;
+      return [v, v - 2, v - 8, 255];
+    });
+
+    // 220: AMETHYST_BLOCK (radiant faceted royal-violet crystal block)
+    fillLayer(buf, 220, function (x, y) {
+      var n = (hash2D(x, y, 22001) - 0.5) * 18;
+      var facet = ((x * 3 + y * 5) % 11 === 0 || (x * 5 - y * 3 + 32) % 13 === 0);
+      var gl = (x === 3 && y === 4) || (x === 4 && y === 3) || (x === 11 && y === 10) || (x === 10 && y === 11);
+      if (gl) return [242, 214, 255, 255];
+      if (facet) return [184 + n * 0.6, 126 + n * 0.6, 238 + n * 0.5, 255];
+      if (x === 0 || x === 15 || y === 0 || y === 15) return [98 + n * 0.5, 54 + n * 0.5, 152 + n * 0.5, 255];
+      return [136 + n, 82 + n * 0.8, 198 + n, 255];
+    });
+
+    // 221: AMETHYST_CLUSTER (spiky glowing lilac-violet amethyst crystal spikes, cutout)
+    var acArt = [
+      '................',
+      '.......W........',
+      '......WLP.......',
+      '...W..LPP...W...',
+      '..WL..LPP..LP...',
+      '..LPP.PPP.LPP...',
+      '..LPPWPPP.PPD...',
+      '.WPPPLPPPPPPD...',
+      '.LPPPLPPPPPPD...',
+      '..PPPLPPPPPD....',
+      '..PPPPPPPPDD....',
+      '...PPDPPPDD.....',
+      '...DDDDDDDD.....',
+      '....DDDDDD......',
+      '................',
+      '................'
+    ];
+    var acPal = {
+      W: [248, 232, 255], L: [204, 148, 252], P: [152, 86, 218], D: [92, 46, 144]
+    };
+    fillLayer(buf, 221, function (x, y) {
+      var c = acPal[acArt[y].charAt(x)];
+      if (!c) return [0, 0, 0, 0];
+      var n = (hash2D(x, y, 22101) - 0.5) * 12;
+      return [c[0] + n, c[1] + n, c[2] + n, 255];
+    });
+
+    // 222: SCULK (deep abyssal blue-black organic sculk with bioluminescent cyan speckles)
+    fillLayer(buf, 222, function (x, y) {
+      var h = hash2D(x, y, 22201);
+      var wave = Math.sin(x * 0.7 + Math.cos(y * 0.6) * 2.0);
+      if (h > 0.90) return [36, 214, 216, 255];
+      if (h > 0.78 || wave > 0.65) return [18, 96, 108, 255];
+      var n = (hash2D(x, y, 22202) - 0.5) * 12;
+      return [10 + n, 28 + n, 38 + n, 255];
+    });
+
+    // 223: SCULK_VEIN (dark veined sculk web over deep slate)
+    fillLayer(buf, 223, function (x, y) {
+      var web = Math.abs(Math.sin(x * 0.8 + y * 0.5)) + Math.abs(Math.cos(x * 0.4 - y * 0.9));
+      var h = hash2D(x, y, 22301);
+      if (web < 0.72) {
+        return h > 0.78 ? [46, 224, 226, 255] : [16, 118, 128, 255];
+      }
+      var n = (h - 0.5) * 10;
+      return [12 + n, 30 + n, 40 + n, 255];
+    });
+
+    // 224: SCULK_SENSOR_TOP (dark sculk slab with 4 glowing aqua acoustic sockets)
+    fillLayer(buf, 224, function (x, y) {
+      var inSocket = ((x >= 2 && x <= 4) || (x >= 11 && x <= 13)) && ((y >= 2 && y <= 4) || (y >= 11 && y <= 13));
+      if (inSocket) {
+        var core = ((x === 3 || x === 12) && (y === 3 || y === 12));
+        return core ? [126, 252, 252, 255] : [26, 162, 168, 255];
+      }
+      if (x === 0 || x === 15 || y === 0 || y === 15) return [186, 182, 152, 255];
+      var n = (hash2D(x, y, 22401) - 0.5) * 14;
+      return [14 + n, 48 + n, 58 + n, 255];
+    });
+
+    // 225: SCULK_SENSOR_SIDE (bone-capped dark sculk base with glowing cyan acoustic wave band)
+    fillLayer(buf, 225, function (x, y) {
+      var n = (hash2D(x, y, 22501) - 0.5) * 14;
+      if (y <= 2) return [196 + n * 0.5, 192 + n * 0.5, 164 + n * 0.5, 255];
+      if (y === 6 || y === 7) {
+        return ((x + y) % 3 === 0) ? [72, 236, 236, 255] : [22, 134, 144, 255];
+      }
+      return [14 + n, 38 + n, 48 + n, 255];
+    });
+
+    // 226: SCULK_SHRIEKER_TOP (pale bone teeth ring around eerie glowing soul-cyan core)
+    fillLayer(buf, 226, function (x, y) {
+      var dx = Math.abs(x - 7.5), dy = Math.abs(y - 7.5);
+      var dist = Math.max(dx, dy);
+      var n = (hash2D(x, y, 22601) - 0.5) * 14;
+      if (dist > 5.8) return [214 + n * 0.5, 210 + n * 0.5, 184 + n * 0.5, 255];
+      if (dist < 2.2) return [114, 246, 248, 255];
+      if (dist < 4.0) return [24, 148, 160, 255];
+      return [12 + n, 32 + n, 44 + n, 255];
+    });
+
+    // 227: SCULK_SHRIEKER_SIDE (ribbed bone spires emerging from dark sculk)
+    fillLayer(buf, 227, function (x, y) {
+      var n = (hash2D(x, y, 22701) - 0.5) * 14;
+      if (y < 5 && (x % 4 === 1 || x % 4 === 2)) return [214 + n * 0.5, 210 + n * 0.5, 182 + n * 0.5, 255];
+      if (y === 8 && (x % 3 === 0)) return [58, 232, 236, 255];
+      return [14 + n, 36 + n, 46 + n, 255];
+    });
+
+    // 228: REINFORCED_DEEPSLATE_TOP (pale ancient bone-slate frame surrounding dark core)
+    fillLayer(buf, 228, function (x, y) {
+      var n = (hash2D(x, y, 22801) - 0.5) * 14;
+      if (x <= 2 || x >= 13 || y <= 2 || y >= 13) return [156 + n * 0.6, 160 + n * 0.6, 154 + n * 0.6, 255];
+      if (x === 3 || x === 12 || y === 3 || y === 12) return [42 + n * 0.5, 48 + n * 0.5, 56 + n * 0.5, 255];
+      return [68 + n, 74 + n, 82 + n, 255];
+    });
+
+    // 229: REINFORCED_DEEPSLATE_SIDE (ancient city dark slate reinforced with pale bone pillars)
+    fillLayer(buf, 229, function (x, y) {
+      var n = (hash2D(x, y, 22901) - 0.5) * 14;
+      if (y <= 2 || y >= 13) return [154 + n * 0.6, 158 + n * 0.6, 152 + n * 0.6, 255];
+      if (x <= 1 || x >= 14 || x === 7 || x === 8) return [134 + n * 0.5, 138 + n * 0.5, 134 + n * 0.5, 255];
+      return [56 + n, 60 + n, 70 + n, 255];
+    });
+
+    // 230: SCULK_CATALYST_TOP (pale bone bloom dotted with cyan soul pores)
+    fillLayer(buf, 230, function (x, y) {
+      var h = hash2D(x, y, 23001);
+      var n = (h - 0.5) * 18;
+      if (h > 0.86) return [48, 226, 228, 255];
+      if (h < 0.22) return [18, 56, 66, 255];
+      return [214 + n * 0.6, 210 + n * 0.6, 184 + n * 0.6, 255];
+    });
+
+    // 231: SCULK_CATALYST_SIDE (bone cap over dark glowing sculk core)
+    fillLayer(buf, 231, function (x, y) {
+      var h = hash2D(x, y, 23101);
+      var n = (h - 0.5) * 14;
+      if (y <= 3) return [210 + n * 0.5, 206 + n * 0.5, 178 + n * 0.5, 255];
+      if (h > 0.85) return [42, 222, 224, 255];
+      return [14 + n, 38 + n, 48 + n, 255];
+    });
+
+    // 232: HOPPER_TOP (dark iron funnel rim descending into pitch-dark chute)
+    fillLayer(buf, 232, function (x, y) {
+      var n = (hash2D(x, y, 23201) - 0.5) * 12;
+      var dist = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+      if (dist > 6.2) return [96 + n, 98 + n, 104 + n, 255];
+      if (dist > 4.2) return [64 + n, 66 + n, 72 + n, 255];
+      if (dist > 2.2) return [42 + n, 44 + n, 48 + n, 255];
+      return [20 + n * 0.5, 20 + n * 0.5, 24 + n * 0.5, 255];
+    });
+
+    // 233: HOPPER_SIDE (riveted dark iron funnel housing)
+    fillLayer(buf, 233, function (x, y) {
+      var n = (hash2D(x, y, 23301) - 0.5) * 12;
+      if (y === 0 || y === 5 || y === 15 || x === 0 || x === 15) return [54 + n, 56 + n, 62 + n, 255];
+      if ((y === 2 || y === 8) && (x === 3 || x === 12)) return [124, 128, 134, 255];
+      if (y > 9 && (x < 3 || x > 12)) return [42 + n, 44 + n, 50 + n, 255];
+      return [82 + n, 84 + n, 90 + n, 255];
+    });
+
+    // 234: OBSERVER_FRONT (iconic grumpy stone observer face)
+    var obsArt = [
+      'DDDDDDDDDDDDDDDD',
+      'DMMLMMMMMMMMMMMD',
+      'DMLLMMBBBBMMLLMD',
+      'DMMMKBWWWWBKMMMD',
+      'DMMMBWKKWWWBMMMD',
+      'DMMMBWKKWWWBMMMD',
+      'DMMMKBWWWWBKMMMD',
+      'DMMMMMBBBBMMMMMD',
+      'DMMMMMMMMMMMMMMD',
+      'DMMMBBBBBBBBMMMD',
+      'DMMBKKKKKKKKBMMD',
+      'DMMBKKRRRRKKBMMD',
+      'DMMBKKKKKKKKBMMD',
+      'DMMMBBBBBBBBMMMD',
+      'DMMMMMMMMMMMMMMD',
+      'DDDDDDDDDDDDDDDD'
+    ];
+    var obsPal = {
+      D: [74, 76, 80], M: [112, 114, 118], L: [148, 150, 154],
+      B: [56, 58, 62], K: [24, 24, 28], W: [212, 214, 218], R: [216, 46, 36]
+    };
+    fillLayer(buf, 234, function (x, y) {
+      var c = obsPal[obsArt[y].charAt(x)];
+      var n = (hash2D(x, y, 23401) - 0.5) * 12;
+      return [c[0] + n, c[1] + n, c[2] + n, 255];
+    });
+
+    // 235: OBSERVER_BACK (dark stone casing with glowing redstone output socket)
+    fillLayer(buf, 235, function (x, y) {
+      var n = (hash2D(x, y, 23501) - 0.5) * 14;
+      var dx = Math.abs(x - 7.5), dy = Math.abs(y - 7.5);
+      if (dx <= 1.6 && dy <= 1.6) return [242, 48, 36, 255];
+      if (dx <= 2.6 && dy <= 2.6) return [124, 24, 20, 255];
+      if (x === 0 || x === 15 || y === 0 || y === 15) return [64 + n, 66 + n, 70 + n, 255];
+      return [102 + n, 104 + n, 108 + n, 255];
+    });
+
+    // 236: OBSERVER_SIDE (cobble-slate casing with redstone signal stripe)
+    fillLayer(buf, 236, function (x, y) {
+      var n = (hash2D(x, y, 23601) - 0.5) * 14;
+      if (x === 0 || x === 15 || y === 0 || y === 15) return [64 + n, 66 + n, 70 + n, 255];
+      if ((y === 7 || y === 8) && x >= 3 && x <= 12) return [176 + n * 0.5, 42, 34, 255];
+      return [106 + n, 108 + n, 112 + n, 255];
+    });
+
+    // 237: OBSERVER_TOP (stone top with dark directional arrow)
+    fillLayer(buf, 237, function (x, y) {
+      var n = (hash2D(x, y, 23701) - 0.5) * 14;
+      var arrow = (y >= 4 && y <= 12 && Math.abs(x - 7.5) <= (y < 8 ? (y - 3) : 1.6));
+      if (arrow) return [46 + n * 0.6, 48 + n * 0.6, 52 + n * 0.6, 255];
+      if (x === 0 || x === 15 || y === 0 || y === 15) return [68 + n, 70 + n, 74 + n, 255];
+      return [116 + n, 118 + n, 122 + n, 255];
+    });
+
+    // 238: DISPENSER_FRONT (stone furnace casing with round dark dispenser launch hole)
+    fillLayer(buf, 238, function (x, y) {
+      var n = (hash2D(x, y, 23801) - 0.5) * 18;
+      var dist = Math.hypot(x - 7.5, y - 6.5);
+      if (dist < 2.6) return [24, 24, 28, 255];
+      if (dist < 3.5) return [68 + n * 0.5, 68 + n * 0.5, 72 + n * 0.5, 255];
+      if (y === 11 && x >= 5 && x <= 10) return [32, 32, 36, 255];
+      if (x === 0 || x === 15 || y === 0 || y === 15) return [84 + n, 84 + n, 88 + n, 255];
+      return [132 + n, 132 + n, 136 + n, 255];
+    });
+
+    // 239: DROPPER_FRONT (stone casing with smiling triangular dropper opening)
+    fillLayer(buf, 239, function (x, y) {
+      var n = (hash2D(x, y, 23901) - 0.5) * 18;
+      var inTri = (y >= 5 && y <= 10 && Math.abs(x - 7.5) <= (10.5 - y) * 0.72);
+      if (inTri) return [26, 26, 30, 255];
+      if (x === 0 || x === 15 || y === 0 || y === 15) return [84 + n, 84 + n, 88 + n, 255];
+      return [132 + n, 132 + n, 136 + n, 255];
+    });
+
+    // 240: COMPARATOR_TOP (smooth stone circuit plate with quartz center & 3 redstone pins)
+    fillLayer(buf, 240, function (x, y) {
+      var n = (hash2D(x, y, 24001) - 0.5) * 10;
+      if (x === 0 || x === 15 || y === 0 || y === 15) return [102 + n, 104 + n, 108 + n, 255];
+      // Front quartz comparator crystal
+      if (x >= 6 && x <= 9 && y >= 2 && y <= 5) return [244, 240, 232, 255];
+      // Two rear redstone torches
+      if (((x >= 3 && x <= 5) || (x >= 10 && x <= 12)) && y >= 10 && y <= 12) return [242, 42, 34, 255];
+      // Redstone circuit lines
+      if ((y === 7 && x >= 4 && x <= 11) || (x === 7 && y >= 5 && y <= 11) || (x === 8 && y >= 5 && y <= 11)) {
+        return [186, 34, 28, 255];
+      }
+      return [162 + n, 164 + n, 168 + n, 255];
+    });
+
+    // 241: COMPARATOR_SIDE (smooth stone base edge with redstone trace)
+    fillLayer(buf, 241, function (x, y) {
+      var n = (hash2D(x, y, 24101) - 0.5) * 12;
+      if (y === 0) return [176, 40, 32, 255];
+      return [138 + n, 140 + n, 144 + n, 255];
+    });
+
+    // 242..255: clean reserved solid defaults
+    for (var resL = 242; resL < LAYERS; resL++) {
       fillLayer(buf, resL, function () { return [255, 255, 255, 255]; });
     }
 
@@ -4263,6 +4757,98 @@
       });
     }
 
+    // --- v4 Item Icons (348..351) ---
+    // 348: GLOW_BERRIES (cluster of warm glowing golden berries on green cave stem)
+    items[348] = renderSpritePattern([
+      '................',
+      '.......gg.......',
+      '......gGGg......',
+      '.....gg..gg.....',
+      '....gOYYO..g....',
+      '...gOYWWYO..g...',
+      '....OYWWYO.gO...',
+      '....gOYYO.OYWO..',
+      '.....gOO..OYWO..',
+      '.....gOYYO.OO...',
+      '....gOYWWYO.....',
+      '....gOYYYYO.....',
+      '.....gOOOO......',
+      '................',
+      '................',
+      '................'
+    ], {
+      g: [58, 112, 36], G: [98, 168, 56], O: [182, 108, 16],
+      Y: [250, 186, 46], W: [255, 246, 174]
+    });
+
+    // 349: AMETHYST_SHARD (radiant faceted purple crystal shard)
+    items[349] = renderSpritePattern([
+      '................',
+      '.........OO.....',
+      '........OWLO....',
+      '.......OWLLPO...',
+      '......OWLLPPDO..',
+      '.....OWLLPPDO...',
+      '....OWLLPPDO....',
+      '...OWLLPPDO.....',
+      '..OWLLPPDO......',
+      '..OLLPPDO.......',
+      '..OLPPDO........',
+      '..OPPDD.........',
+      '...ODDO.........',
+      '....OO..........',
+      '................',
+      '................'
+    ], {
+      O: [64, 28, 104], D: [108, 56, 166], P: [158, 92, 224],
+      L: [212, 162, 255], W: [250, 236, 255]
+    });
+
+    // 350: ECHO_SHARD (deep-dark obsidian-teal sculk crystal shard with cyan core)
+    items[350] = renderSpritePattern([
+      '................',
+      '........OO......',
+      '.......OSSO.....',
+      '......OSCCSO....',
+      '.....OSCWCSDO...',
+      '....OSCWCSDO....',
+      '...OSCCCSDO.....',
+      '...OSCCSDDO.....',
+      '..OSCCSDO.......',
+      '..OSSSDDO.......',
+      '..OSDDDO........',
+      '...ODDO.........',
+      '....OO..........',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [8, 22, 30], D: [14, 52, 66], S: [22, 114, 128],
+      C: [56, 218, 222], W: [176, 254, 255]
+    });
+
+    // 351: NETHER_QUARTZ (crisp white crystalline quartz chunk)
+    items[351] = renderSpritePattern([
+      '................',
+      '................',
+      '......OOOO......',
+      '....OOWWWWO.....',
+      '...OWWWWWWLO....',
+      '..OWWWWWLLLO....',
+      '..OWWWLLLLDO....',
+      '..OWWLLLLDDO....',
+      '..OLLDDDDDO.....',
+      '...OODDDDO......',
+      '.....OOOO.......',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [118, 110, 104], D: [178, 170, 162], L: [218, 212, 204], W: [248, 246, 242]
+    });
+
     cachedItemPixels = items;
     return items;
   }
@@ -4417,7 +5003,34 @@
     234: [189, 189, 189, 189, 189, 189],
     235: [190, 190, 190, 190, 190, 190],
     236: [191, 191, 191, 191, 191, 191],
-    237: [192, 192, 192, 192, 192, 192]
+    237: [192, 192, 192, 192, 192, 192],
+    // v4 Blocks
+    238: [204, 204, 204, 204, 204, 204],
+    239: [205, 205, 205, 205, 205, 205],
+    240: [206, 206, 207, 207, 207, 207],
+    241: [208, 2, 209, 209, 209, 209],
+    242: [210, 210, 211, 211, 211, 211],
+    243: [212, 212, 212, 212, 212, 212],
+    244: [213, 213, 213, 213, 213, 213],
+    245: [214, 214, 214, 214, 214, 214],
+    246: [215, 215, 215, 215, 215, 215],
+    247: [216, 216, 216, 216, 216, 216],
+    248: [217, 217, 217, 217, 217, 217],
+    249: [218, 218, 218, 218, 218, 218],
+    250: [219, 219, 219, 219, 219, 219],
+    251: [220, 220, 220, 220, 220, 220],
+    252: [221, 221, 221, 221, 221, 221],
+    253: [222, 222, 222, 222, 222, 222],
+    254: [223, 223, 223, 223, 223, 223],
+    107: [224, 222, 225, 225, 225, 225],
+    108: [226, 222, 227, 227, 227, 227],
+    109: [228, 228, 229, 229, 229, 229],
+    189: [230, 222, 231, 231, 231, 231],
+    126: [232, 233, 233, 233, 233, 233],
+    127: [237, 237, 236, 236, 234, 235],
+    128: [37, 37, 36, 36, 238, 36],
+    129: [37, 37, 36, 36, 239, 36],
+    164: [240, 3, 241, 241, 241, 241]
   };
 
   var SPRITE_BLOCKS = {
@@ -4426,7 +5039,8 @@
     62: true, 65: true, 66: true, 67: true, 68: true, 69: true, 70: true, 73: true,
     74: true, 75: true, 77: true, 80: true, 81: true, 82: true, 83: true,
     87: true, 91: true, 92: true, 93: true, 94: true, 95: true, 97: true,
-    98: true, 99: true, 230: true
+    98: true, 99: true, 230: true,
+    239: true, 246: true, 247: true, 248: true, 252: true, 254: true
   };
 
   function isBlockId(id) {
@@ -5265,7 +5879,10 @@
     SHIELD: 34, ENCHANT_BOOK: 35,
     // Wave 2 Skins (36..43)
     WITHER_SKELETON: 36, WITHER: 37, WITHER_ARMOR: 38, WITHER_SKULL: 39,
-    MINECART: 40, ELYTRA: 41, BOBBER: 42, EYE_OF_ENDER_ENTITY: 43
+    MINECART: 40, ELYTRA: 41, BOBBER: 42, EYE_OF_ENDER_ENTITY: 43,
+    // v4 Villager Professions & Warden Skins (44..49)
+    VILLAGER_FARMER: 44, VILLAGER_LIBRARIAN: 45, VILLAGER_BLACKSMITH: 46,
+    VILLAGER_CLERIC: 47, VILLAGER_FLETCHER: 48, WARDEN: 49
   };
 
   function getSkinMap() {
@@ -6450,6 +7067,274 @@
     };
     skinFacePattern(buf, S.EYE_OF_ENDER_ENTITY, eyeUv, 'front', eyePattern, eyePal);
     skinFacePattern(buf, S.EYE_OF_ENDER_ENTITY, eyeUv, 'back', eyePattern, eyePal);
+
+    // =========================================================================
+    // v4 Villager Profession Skins (44..48) — Strictly Non-Overlapping 64x64 UVs
+    // =========================================================================
+    function paintVillagerProfession(layer, opts) {
+      var vSkin = opts.skin || [194, 146, 118];
+      var vRobe = opts.robe || [118, 74, 44];
+      var vBelt = opts.belt || [74, 46, 26];
+      var vBuckle = opts.buckle || [36, 204, 88];
+      var vLegs = opts.legs || [84, 54, 34];
+      var vHatBrim = opts.hatBrim || [214, 184, 82];
+      var vHatBand = opts.hatBand || [164, 48, 38];
+      var vHatCrown = opts.hatCrown || shade(vHatBrim, 0.92);
+      var sd = layer * 100;
+
+      // Head [0, 0, 8, 10, 8] & Nose [24, 0, 2, 4, 2]
+      skinBox(buf, layer, [0, 0, 8, 10, 8], vSkin, { noise: 12, seed: sd + 1 });
+      skinFacePattern(buf, layer, [0, 0, 8, 10, 8], 'front', [
+        '........',
+        '........',
+        '........',
+        '.BBBBBB.',
+        '.WE..EW.',
+        '........',
+        '........',
+        '..MMMM..',
+        '........',
+        '........'
+      ], {
+        B: [74, 48, 30],
+        W: [246, 246, 248],
+        E: opts.eyeCol || [46, 148, 56],
+        M: [142, 86, 68]
+      });
+      if (opts.headband) {
+        skinAllSidesBand(buf, layer, [0, 0, 8, 10, 8], 0, 2, opts.headband, 10, sd + 2);
+      }
+      if (opts.glasses) {
+        skinFaceRect(buf, layer, [0, 0, 8, 10, 8], 'front', 1, 3, 2, 2, [218, 188, 68], 4, sd + 3);
+        skinFaceRect(buf, layer, [0, 0, 8, 10, 8], 'front', 5, 3, 2, 2, [218, 188, 68], 4, sd + 4);
+        skinFaceRect(buf, layer, [0, 0, 8, 10, 8], 'front', 3, 4, 2, 1, [168, 134, 44], 0, sd + 5);
+      }
+      if (opts.eyepatch) {
+        skinFaceRect(buf, layer, [0, 0, 8, 10, 8], 'front', 0, 3, 4, 2, [34, 34, 38], 6, sd + 6);
+        skinFaceRect(buf, layer, [0, 0, 8, 10, 8], 'front', 0, 2, 8, 1, [48, 48, 54], 6, sd + 7);
+      }
+      skinBox(buf, layer, [24, 0, 2, 4, 2], shade(vSkin, 0.92), { noise: 10, seed: sd + 8 });
+
+      // Torso/Robe [16, 20, 8, 12, 6]
+      skinBox(buf, layer, [16, 20, 8, 12, 6], vRobe, { noise: 14, seed: sd + 9 });
+      if (opts.apron) {
+        skinFaceRect(buf, layer, [16, 20, 8, 12, 6], 'front', 1, 1, 6, 10, opts.apron, 12, sd + 10);
+      }
+      if (opts.trimCol) {
+        skinFaceRect(buf, layer, [16, 20, 8, 12, 6], 'front', 3, 0, 2, 12, opts.trimCol, 8, sd + 11);
+        skinFaceRect(buf, layer, [16, 20, 8, 12, 6], 'back', 2, 2, 4, 5, opts.trimCol, 8, sd + 12);
+      }
+      skinAllSidesBand(buf, layer, [16, 20, 8, 12, 6], 6, 2, vBelt, 8, sd + 13);
+      skinFaceRect(buf, layer, [16, 20, 8, 12, 6], 'front', 3, 6, 2, 2, vBuckle, 4, sd + 14);
+
+      // Folded Forearms [40, 38, 8, 4, 4] & Upper Arms [44, 22, 4, 8, 4]
+      skinBox(buf, layer, [40, 38, 8, 4, 4], opts.sleeveCol || shade(vRobe, 0.90), { noise: 12, seed: sd + 15 });
+      skinBox(buf, layer, [44, 22, 4, 8, 4], opts.sleeveCol || vRobe, { noise: 12, seed: sd + 16 });
+
+      // Legs [0, 22, 4, 12, 4]
+      skinBox(buf, layer, [0, 22, 4, 12, 4], vLegs, { noise: 12, seed: sd + 17 });
+      skinAllSidesBand(buf, layer, [0, 22, 4, 12, 4], 9, 3, shade(vLegs, 0.72), 8, sd + 18);
+
+      // Profession Hat Brim [0, 48, 12, 2, 12] & Crown/Accent [48, 48, 4, 4, 4]
+      skinBox(buf, layer, [0, 48, 12, 2, 12], vHatBrim, {
+        noise: 14, borderCol: vHatBand, topCol: shade(vHatBrim, 1.06), seed: sd + 19
+      });
+      skinBox(buf, layer, [48, 48, 4, 4, 4], vHatCrown, {
+        noise: 12, borderCol: vHatBand, seed: sd + 20
+      });
+    }
+
+    // 44: VILLAGER_FARMER (golden straw sun hat with crimson band, ochre farmer robe & leather apron)
+    paintVillagerProfession(S.VILLAGER_FARMER, {
+      robe: [128, 86, 46],
+      apron: [164, 126, 72],
+      belt: [86, 54, 28],
+      buckle: [228, 190, 52],
+      legs: [82, 56, 34],
+      headband: [204, 174, 72],
+      hatBrim: [226, 194, 86],
+      hatBand: [176, 46, 38],
+      hatCrown: [212, 178, 72]
+    });
+
+    // 45: VILLAGER_LIBRARIAN (scholarly white/cream robe, crimson tome hat, golden spectacles)
+    paintVillagerProfession(S.VILLAGER_LIBRARIAN, {
+      robe: [226, 222, 212],
+      sleeveCol: [212, 206, 194],
+      trimCol: [164, 34, 42],
+      belt: [98, 34, 36],
+      buckle: [236, 198, 62],
+      legs: [112, 68, 46],
+      glasses: true,
+      headband: [158, 34, 42],
+      hatBrim: [172, 36, 44],
+      hatBand: [232, 196, 68],
+      hatCrown: [242, 236, 216]
+    });
+
+    // 46: VILLAGER_BLACKSMITH (charcoal forge apron, dark steel visor/eyepatch, rugged iron belt)
+    paintVillagerProfession(S.VILLAGER_BLACKSMITH, {
+      robe: [92, 64, 44],
+      apron: [44, 46, 52],
+      sleeveCol: [74, 54, 40],
+      belt: [54, 58, 66],
+      buckle: [194, 200, 210],
+      legs: [56, 54, 58],
+      eyepatch: true,
+      headband: [62, 66, 74],
+      hatBrim: [74, 78, 86],
+      hatBand: [40, 42, 48],
+      hatCrown: [168, 174, 184]
+    });
+
+    // 47: VILLAGER_CLERIC (royal amethyst-purple robes with gold alchemical trim & emerald gem)
+    paintVillagerProfession(S.VILLAGER_CLERIC, {
+      robe: [122, 44, 146],
+      sleeveCol: [106, 38, 128],
+      trimCol: [222, 184, 56],
+      belt: [78, 28, 96],
+      buckle: [46, 224, 114],
+      legs: [78, 32, 92],
+      headband: [112, 42, 136],
+      hatBrim: [134, 52, 162],
+      hatBand: [232, 194, 62],
+      hatCrown: [168, 72, 202]
+    });
+
+    // 48: VILLAGER_FLETCHER (forest ranger tunic, leather quiver sash, feathered hunter cap)
+    paintVillagerProfession(S.VILLAGER_FLETCHER, {
+      robe: [148, 108, 64],
+      apron: [96, 124, 64],
+      sleeveCol: [134, 96, 56],
+      belt: [74, 52, 32],
+      buckle: [224, 184, 72],
+      legs: [72, 62, 44],
+      headband: [82, 112, 54],
+      hatBrim: [104, 134, 68],
+      hatBand: [74, 52, 32],
+      hatCrown: [232, 74, 62]
+    });
+
+    // =========================================================================
+    // 49: WARDEN (Deep Dark Boss — Strictly Disjoint 64x64 UV Packing!)
+    // Head [0,0,10,10,8] | Tendrils [38,0,5,8,2] | Soul Core [52,0,4,5,2]
+    // Torso [0,18,12,14,8] | Arms [40,18,6,16,6] | Legs [0,40,6,12,6] | Pauldrons [24,40,8,6,6]
+    // =========================================================================
+    var wSculk = [14, 42, 52];
+    var wDeep = [9, 24, 34];
+    var wBone = [202, 198, 168];
+    var wBoneDark = [146, 142, 118];
+    var wCyan = [46, 224, 228];
+    var wCyanBright = [164, 252, 255];
+
+    // Head [0, 0, 10, 10, 8] — blind horned sculk skull with pale bone crest & gaping vertical maw
+    skinBox(buf, S.WARDEN, [0, 0, 10, 10, 8], wSculk, {
+      noise: 14, borderCol: wDeep, topCol: [24, 64, 76], seed: 4901
+    });
+    skinFacePattern(buf, S.WARDEN, [0, 0, 10, 10, 8], 'front', [
+      '.BBBBBBBB.',
+      'BBddddddBB',
+      'BdSSSSSSdB',
+      'BSSHKKHSSB',
+      'BSHKKKKHSB',
+      'BSHKCCKHSB',
+      'BSHKKKKHSB',
+      'BdSHKKHSdB',
+      'BBdSSSSdBB',
+      '.BBBBBBBB.'
+    ], {
+      B: wBone, d: wBoneDark, S: wSculk, H: [22, 92, 104], K: [8, 14, 20], C: wCyan
+    });
+    skinFaceRect(buf, S.WARDEN, [0, 0, 10, 10, 8], 'top', 1, 1, 8, 6, wBone, 14, 4902);
+    skinFaceRect(buf, S.WARDEN, [0, 0, 10, 10, 8], 'top', 3, 2, 4, 4, wSculk, 10, 4903);
+
+    // Acoustic Tendril Ears [38, 0, 5, 8, 2] — pulsing cyan-rimmed horn sensors
+    skinBox(buf, S.WARDEN, [38, 0, 5, 8, 2], [18, 96, 108], {
+      noise: 14, borderCol: wCyan, topCol: wCyanBright, seed: 4904
+    });
+    skinFacePattern(buf, S.WARDEN, [38, 0, 5, 8, 2], 'front', [
+      '.CCC.',
+      'CWCCC',
+      'CSSSC',
+      'CCWCC',
+      'CSSSC',
+      'CCWCC',
+      '.SSS.',
+      '.DDD.'
+    ], { C: wCyan, W: wCyanBright, S: [16, 68, 78], D: wDeep });
+    skinFacePattern(buf, S.WARDEN, [38, 0, 5, 8, 2], 'back', [
+      '.CCC.',
+      'CWCCC',
+      'CSSSC',
+      'CCWCC',
+      'CSSSC',
+      'CCWCC',
+      '.SSS.',
+      '.DDD.'
+    ], { C: wCyan, W: wCyanBright, S: [16, 68, 78], D: wDeep });
+
+    // Glowing Soul Heart Core [52, 0, 4, 5, 2] — radiant cyan soul energy inside ribcage
+    skinBox(buf, S.WARDEN, [52, 0, 4, 5, 2], wCyan, {
+      noise: 12, borderCol: [18, 126, 138], topCol: wCyanBright, seed: 4905
+    });
+    skinFacePattern(buf, S.WARDEN, [52, 0, 4, 5, 2], 'front', [
+      'CCCC',
+      'CWWC',
+      'WWWW',
+      'CWWC',
+      'CCCC'
+    ], { C: wCyan, W: wCyanBright });
+
+    // Broad Ribcage Torso [0, 18, 12, 14, 8] — dark sculk armored chest with exposed pale ribs & glowing cyan cavity
+    skinBox(buf, S.WARDEN, [0, 18, 12, 14, 8], wSculk, {
+      noise: 14, borderCol: wDeep, topCol: [24, 62, 74], seed: 4906
+    });
+    skinFacePattern(buf, S.WARDEN, [0, 18, 12, 14, 8], 'front', [
+      'BBBB....BBBB',
+      'BBdSCCCCSdBB',
+      'dSBBWWWWBBdS',
+      'dSSCWCCWCSSd',
+      'dSBBWWWWBBdS',
+      'dSSCWCCWCSSd',
+      'dSBBCCCCBBdS',
+      'dSSSCCCSSSSd',
+      'SSdSSSSSSdSS',
+      'SSdSCCCCSdSS',
+      'SSddSSSSddSS',
+      '.SSdSSSSdSS.',
+      '.BBBSSSSBBB.',
+      '..DDDDDDDD..'
+    ], {
+      B: wBone, d: wBoneDark, S: wSculk, C: wCyan, W: wCyanBright, D: wDeep
+    });
+    // Back spine bone ridge
+    skinFaceRect(buf, S.WARDEN, [0, 18, 12, 14, 8], 'back', 5, 1, 2, 11, wBone, 12, 4907);
+    skinFaceRect(buf, S.WARDEN, [0, 18, 12, 14, 8], 'back', 3, 3, 6, 1, wBoneDark, 8, 4908);
+    skinFaceRect(buf, S.WARDEN, [0, 18, 12, 14, 8], 'back', 3, 6, 6, 1, wBoneDark, 8, 4909);
+    skinFaceRect(buf, S.WARDEN, [0, 18, 12, 14, 8], 'back', 4, 9, 4, 1, wCyan, 6, 4910);
+
+    // Massive Swinging Arms [40, 18, 6, 16, 6] — bone-armored sculk gauntlets with cyan fissures
+    skinBox(buf, S.WARDEN, [40, 18, 6, 16, 6], wSculk, {
+      noise: 14, borderCol: wDeep, topCol: wBone, seed: 4911
+    });
+    skinAllSidesBand(buf, S.WARDEN, [40, 18, 6, 16, 6], 0, 3, wBone, 12, 4912);
+    skinAllSidesBand(buf, S.WARDEN, [40, 18, 6, 16, 6], 6, 1, wCyan, 8, 4913);
+    skinAllSidesBand(buf, S.WARDEN, [40, 18, 6, 16, 6], 11, 3, wBoneDark, 12, 4914);
+    skinFaceRect(buf, S.WARDEN, [40, 18, 6, 16, 6], 'front', 2, 4, 2, 6, [20, 118, 128], 10, 4915);
+
+    // Thick Legs [0, 40, 6, 12, 6] — heavy sculk pillars with bone knee plates
+    skinBox(buf, S.WARDEN, [0, 40, 6, 12, 6], wSculk, {
+      noise: 14, borderCol: wDeep, seed: 4916
+    });
+    skinAllSidesBand(buf, S.WARDEN, [0, 40, 6, 12, 6], 2, 3, wBone, 12, 4917);
+    skinAllSidesBand(buf, S.WARDEN, [0, 40, 6, 12, 6], 9, 3, wDeep, 10, 4918);
+    skinFaceRect(buf, S.WARDEN, [0, 40, 6, 12, 6], 'front', 2, 6, 2, 2, wCyan, 8, 4919);
+
+    // Bone Shoulder Pauldrons [24, 40, 8, 6, 6] — curved hunched bone shoulder armor
+    skinBox(buf, S.WARDEN, [24, 40, 8, 6, 6], wBone, {
+      noise: 14, borderCol: wBoneDark, topCol: [222, 218, 190], seed: 4920
+    });
+    skinAllSidesBand(buf, S.WARDEN, [24, 40, 8, 6, 6], 4, 2, wSculk, 10, 4921);
 
     cachedSkinAtlas = buf;
     return buf;

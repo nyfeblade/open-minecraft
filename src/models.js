@@ -24,6 +24,8 @@
     WITHER_SKELETON: 36, WITHER: 37, WITHER_ARMOR: 38,
     WITHER_SKULL: 39, MINECART: 40, ELYTRA: 41,
     BOBBER: 42, EYE_OF_ENDER_ENTITY: 43,
+    VILLAGER_FARMER: 44, VILLAGER_LIBRARIAN: 45, VILLAGER_BLACKSMITH: 46,
+    VILLAGER_CLERIC: 47, VILLAGER_FLETCHER: 48, WARDEN: 49,
   };
 
   function skinId(name) {
@@ -250,10 +252,10 @@
     var B = MC.BLOCKS || {};
     var info = (MC.ITEM_DATA && MC.ITEM_DATA[itemId]) || (MC.BLOCK_DATA && MC.BLOCK_DATA[itemId]) || null;
     if (itemId === (I.SHIELD || 187)) return { kind: 'shield' };
-    if (itemId === (I.BOW || 128) || (info && (info.toolType === 'bow' || info.tool === 'bow'))) return { kind: 'bow' };
+    if (itemId === (I.BOW || 136) || (info && (info.toolType === 'bow' || info.tool === 'bow'))) return { kind: 'bow' };
     if (itemId === (I.FISHING_ROD || 327) || (info && (info.toolType === 'fishing_rod' || info.tool === 'fishing_rod'))) return { kind: 'fishing_rod' };
     if (itemId === (I.FIREWORK_ROCKET || 323)) return { kind: 'firework', color: [0.88, 0.22, 0.20, 1] };
-    if (itemId === (B.TORCH || 18) || itemId === (B.REDSTONE_TORCH || 67)) {
+    if (itemId === (B.TORCH || 32) || itemId === (B.REDSTONE_TORCH || 67)) {
       return { kind: 'torch', redstone: itemId === (B.REDSTONE_TORCH || 67) };
     }
     if (itemId === (I.GOLD_SWORD || 182)) return { kind: 'sword', color: [0.98, 0.84, 0.25, 1] };
@@ -265,23 +267,25 @@
       [0.32, 0.88, 0.84, 1], // diamond
     ];
     if (tool === 'sword' || tool === 'pickaxe' || tool === 'axe' || tool === 'shovel' || tool === 'hoe') {
-      var ti = clamp(((info.toolTier || info.tier || 1) - 1), 0, 3);
-      return { kind: tool, color: tierColors[ti] };
+      if (!(MC.Registry && typeof MC.Registry.isBlock === 'function' && MC.Registry.isBlock(itemId))) {
+        var ti = clamp(((info.toolTier || info.tier || 1) - 1), 0, 3);
+        return { kind: tool, color: tierColors[ti] };
+      }
     }
-    // Fallback ID checks when MC.ITEM_DATA isn't loaded
-    if (itemId >= 108 && itemId <= 127) {
-      var off = itemId - 108;
-      var kinds = ['pickaxe', 'axe', 'shovel', 'sword'];
-      return { kind: kinds[Math.floor(off / 4) % 4] || 'sword', color: tierColors[off % 4] };
-    }
-    if (itemId >= 183 && itemId <= 186) return { kind: 'hoe', color: tierColors[itemId - 183] };
     var isBlk = (MC.Registry && typeof MC.Registry.isBlock === 'function')
       ? MC.Registry.isBlock(itemId)
-      : (itemId < 100 || (itemId >= 190 && itemId <= 254));
+      : (itemId < 100 || (itemId >= 190 && itemId <= 255));
     if (isBlk) {
       var col = (info && info.mapColor) ? [info.mapColor[0] / 255, info.mapColor[1] / 255, info.mapColor[2] / 255, 1] : [0.55, 0.55, 0.55, 1];
       return { kind: 'block', color: col };
     }
+    // Fallback ID checks when MC.ITEM_DATA isn't loaded
+    if (itemId >= 110 && itemId <= 125) {
+      var off = itemId - 110;
+      var kinds = ['pickaxe', 'axe', 'shovel', 'sword'];
+      return { kind: kinds[Math.floor(off / 4) % 4] || 'sword', color: tierColors[off % 4] };
+    }
+    if (itemId >= 183 && itemId <= 186) return { kind: 'hoe', color: tierColors[itemId - 183] };
     if (info && info.food) return { kind: 'food', color: info.golden ? [0.98, 0.84, 0.22, 1] : [0.78, 0.36, 0.26, 1] };
     return { kind: 'item', color: [0.76, 0.72, 0.62, 1] };
   }
@@ -624,8 +628,17 @@
     rig.pop();
   }
 
-  function emitVillagerBase(rig, st, isWitch, time) {
+  var VILLAGER_PROF_SKINS = {
+    farmer: 'VILLAGER_FARMER',
+    librarian: 'VILLAGER_LIBRARIAN',
+    blacksmith: 'VILLAGER_BLACKSMITH',
+    cleric: 'VILLAGER_CLERIC',
+    fletcher: 'VILLAGER_FLETCHER',
+  };
+
+  function emitVillagerBase(rig, st, isWitch, time, profession) {
     var sw = st.swing * 0.7;
+    var prof = (!isWitch && profession) ? String(profession).toLowerCase() : '';
     // Head + Nose
     rig.push();
     rig.joint(0, 24, 0, -st.pitch, st.dYaw, 0);
@@ -641,6 +654,28 @@
       rig.joint(0, 4, -0.5, -0.18, 0, 0.1);
       rig.box(0, 2, 0, 4, 4, 4, [44, 12, 4, 4, 4]);
       rig.pop();
+    } else if (prof === 'farmer') {
+      // Wide golden straw brim hat + crown
+      rig.box(0, 9.2, 0, 14, 1.5, 14, [0, 48, 12, 2, 12]);
+      rig.box(0, 10.8, 0, 8.6, 2.2, 8.6, [48, 48, 4, 4, 4]);
+    } else if (prof === 'librarian') {
+      // Scholar crimson tome hat resting on crown
+      rig.box(0, 10.2, 0, 9.5, 1.6, 9.5, [0, 48, 12, 2, 12]);
+      rig.box(0, 11.4, 0, 6.2, 1.6, 7.6, [48, 48, 4, 4, 4]);
+    } else if (prof === 'blacksmith') {
+      // Dark steel forge visor rim
+      rig.box(0, 8.4, 1.0, 9.2, 1.5, 9.4, [0, 48, 12, 2, 12]);
+    } else if (prof === 'cleric') {
+      // Royal amethyst cowl brim + golden crest
+      rig.box(0, 10.1, 0, 9.2, 1.4, 9.2, [0, 48, 12, 2, 12]);
+      rig.box(0, 11.3, 0, 3.6, 1.8, 3.6, [48, 48, 4, 4, 4]);
+    } else if (prof === 'fletcher') {
+      // Forest hunter cap + crimson feather plume
+      rig.box(0, 9.8, 0.3, 9.4, 1.6, 9.4, [0, 48, 12, 2, 12]);
+      rig.push();
+      rig.joint(-4.2, 10.8, -0.5, -0.25, 0, 0.32);
+      rig.box(0, 2.0, 0, 1.4, 4.2, 1.4, [48, 48, 4, 4, 4]);
+      rig.pop();
     }
     rig.pop();
     // Torso/Robe
@@ -655,6 +690,89 @@
     // Legs
     rig.push(); rig.joint(-2, 12, 0, sw, 0, 0);  rig.box(0, -6, 0, 4, 12, 4, [0, 22, 4, 12, 4]); rig.pop();
     rig.push(); rig.joint(2, 12, 0, -sw, 0, 0);  rig.box(0, -6, 0, 4, 12, 4, [0, 22, 4, 12, 4]); rig.pop();
+  }
+
+  // Towering ~2.9-block Deep Dark boss: broad sculk ribcage, pulsing glowing heart,
+  // horned acoustic tendril ears, massive swinging arms, sniff/roar/sonic-boom animations.
+  function emitWarden(rig, mob, st, time) {
+    var sw = st.swing * 0.65;
+    var anger = clamp((mob.anger || 0) / 150, 0, 1);
+    var sonicCharge = clamp(mob.sonicCharge || 0, 0, 1);
+    var roaring = (mob.roarTimer || 0) > 0;
+    var sniffing = (mob.sniffTimer || 0) > 0;
+    var atk = st.attack > 0 ? Math.sin(st.attack * PI) : 0;
+
+    // Heartbeat pulse speeds up with anger and flares during sonic boom
+    var pulseFreq = 3.2 + anger * 10.5 + sonicCharge * 16.0;
+    var heartBeat = 0.5 + 0.5 * Math.sin(time * pulseFreq);
+    var tendrilTwitch = Math.sin(time * (4.5 + anger * 14.0 + (sniffing ? 12.0 : 0))) * (0.10 + anger * 0.16 + (sniffing ? 0.14 : 0));
+
+    // Upper-body posture dynamics (stomping sway, sniffing lean, roar arch, sonic recoil)
+    var torsoRoll = Math.sin(st.walkPhase) * 0.065 * st.walkAmp + (roaring ? Math.sin(time * 28) * 0.05 : 0);
+    var torsoPitch = 0.08 + (sniffing ? 0.18 : 0) - (roaring ? 0.32 : 0) - sonicCharge * 0.36 + atk * 0.24;
+    var headPitch = -st.pitch + (sniffing ? (-0.34 + Math.sin(time * 13) * 0.12) : 0) - (roaring ? 0.42 : 0) - sonicCharge * 0.22;
+    var headYaw = st.dYaw + (sniffing ? Math.sin(time * 7.5) * 0.28 : 0);
+
+    // 1. Thick Sculk Legs (0..14 px)
+    rig.push();
+    rig.joint(-5.2, 14, 0, sw, 0, 0);
+    rig.box(0, -7, 0, 6.5, 14, 6.5, [0, 40, 6, 12, 6]);
+    rig.pop();
+    rig.push();
+    rig.joint(5.2, 14, 0, -sw, 0, 0);
+    rig.box(0, -7, 0, 6.5, 14, 6.5, [0, 40, 6, 12, 6]);
+    rig.pop();
+
+    // 2. Articulated Upper Torso + Ribcage + Soul Heart + Pauldrons + Arms + Head
+    rig.push();
+    rig.joint(0, 14, 0, torsoPitch, 0, torsoRoll);
+
+    // Broad dark-teal sculk ribcage torso (14..33 px)
+    rig.box(0, 9.5, 0, 18, 19, 11, [0, 18, 12, 14, 8]);
+
+    // Pulsing emissive glowing Soul Heart Core inset inside open ribcage
+    var coreScale = 1.0 + heartBeat * (0.08 + anger * 0.10 + sonicCharge * 0.22);
+    var coreEmissive = clamp(0.65 + heartBeat * 0.35 + sonicCharge * 0.5, 0.65, 1.0);
+    rig.push();
+    rig.joint(0, 11.2, 5.4, 0, 0, 0);
+    rig.scale(coreScale, coreScale, 1.0);
+    rig.box(0, 0, 0, 6.4, 7.6, 1.8, [52, 0, 4, 5, 2], { emissive: coreEmissive });
+    rig.pop();
+
+    // Hunched Bone Shoulder Pauldrons
+    rig.box(-10.2, 17.5, 0, 6.8, 4.5, 8.2, [24, 40, 8, 6, 6]);
+    rig.box(10.2, 17.5, 0, 6.8, 4.5, 8.2, [24, 40, 8, 6, 6]);
+
+    // Massive Swinging Arms (hang below knees; smash on melee; fling wide on roar/sonic boom)
+    var armSwing = sw * 0.85;
+    var armRaise = atk > 0 ? (-2.15 * atk) : (roaring ? -1.05 : (sonicCharge > 0 ? -0.85 * sonicCharge : 0));
+    var armOut = 0.08 + (roaring ? 0.58 : 0) + sonicCharge * 0.72;
+    rig.push();
+    rig.joint(-12.4, 16.5, 0.5, armRaise !== 0 ? armRaise : -armSwing, 0, -armOut);
+    rig.box(0, -11.5, 0, 7.2, 24, 7.2, [40, 18, 6, 16, 6]);
+    rig.pop();
+    rig.push();
+    rig.joint(12.4, 16.5, 0.5, armRaise !== 0 ? armRaise : armSwing, 0, armOut);
+    rig.box(0, -11.5, 0, 7.2, 24, 7.2, [40, 18, 6, 16, 6]);
+    rig.pop();
+
+    // Blind Horned Skull + Acoustic Tendril Ears (top ~46.5 px = 2.91 blocks)
+    rig.push();
+    rig.joint(0, 19.2, 1.6, headPitch, headYaw, 0);
+    rig.box(0, 6.0, 0, 13, 12, 10, [0, 0, 10, 10, 8]);
+    // Acoustic Tendril Ears (Left & Right)
+    var earEmissive = clamp(0.45 + anger * 0.45 + sonicCharge * 0.55 + (sniffing ? 0.25 : 0), 0.45, 1.0);
+    rig.push();
+    rig.joint(-7.0, 8.6, 0, 0, 0, -0.32 - tendrilTwitch);
+    rig.box(-2.8, 3.6, 0, 6.8, 8.8, 1.8, [38, 0, 5, 8, 2], { emissive: earEmissive });
+    rig.pop();
+    rig.push();
+    rig.joint(7.0, 8.6, 0, 0, 0, 0.32 + tendrilTwitch);
+    rig.box(2.8, 3.6, 0, 6.8, 8.8, 1.8, [38, 0, 5, 8, 2], { emissive: earEmissive });
+    rig.pop();
+    rig.pop();
+
+    rig.pop();
   }
 
   function emitEnderDragon(rig, mob, st, time) {
@@ -863,6 +981,17 @@
       return parts;
     }
 
+    // Warden Deep Dark boss
+    if (type === 'warden') {
+      var sonicGlow = (mob.sonicCharge || 0) > 0.55;
+      var wdRig = makeMobRig(parts, skinId('WARDEN'), st, light, {
+        flash: sonicGlow ? Math.max(st.flash, 0.28) : st.flash,
+        flashColor: sonicGlow ? [0.25, 0.92, 0.96] : HURT_COL,
+      });
+      emitWarden(wdRig, mob, st, time);
+      return parts;
+    }
+
     // Creeper fuse swell & white flash
     if (type === 'creeper') {
       var fuseDur = mob.fuseDuration || 1.5;
@@ -1059,8 +1188,10 @@
 
       case 'villager':
       case 'witch': {
-        rig = makeMobRig(parts, skinId(type === 'witch' ? 'WITCH' : 'VILLAGER'), st, light);
-        emitVillagerBase(rig, st, type === 'witch', time);
+        var vProfKey = (type === 'villager' && mob.profession) ? String(mob.profession).toLowerCase() : '';
+        var vSkinName = type === 'witch' ? 'WITCH' : (VILLAGER_PROF_SKINS[vProfKey] || 'VILLAGER');
+        rig = makeMobRig(parts, skinId(vSkinName), st, light);
+        emitVillagerBase(rig, st, type === 'witch', time, vProfKey);
         break;
       }
 

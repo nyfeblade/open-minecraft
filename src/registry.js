@@ -9,7 +9,7 @@
     DEFAULT_RENDER_DIST: 6,
     MAX_LIGHT: 15,
     TEX_COUNT: 256,
-    SKIN_COUNT: 48,
+    SKIN_COUNT: 64,
     SKIN_SIZE: 64
   };
 
@@ -163,7 +163,36 @@
     CARPET_YELLOW: 234,
     CARPET_BLACK: 235,
     CARPET_PURPLE: 236,
-    CARPET_CYAN: 237
+    CARPET_CYAN: 237,
+    // v4 Villages & Economy Blocks
+    EMERALD_BLOCK: 238,
+    BELL: 239,
+    HAY_BALE: 240,
+    PATH_BLOCK: 241,
+    // v4 Deep Caves, Lush Caves, Amethyst Geodes & Deep Dark Blocks
+    DEEPSLATE: 242,
+    DEEPSLATE_DIAMOND_ORE: 243,
+    DEEPSLATE_EMERALD_ORE: 244,
+    MOSS_BLOCK: 245,
+    GLOW_BERRIES_VINE: 246,
+    DRIPLEAF: 247,
+    SPORE_BLOSSOM: 248,
+    SMOOTH_BASALT: 249,
+    CALCITE: 250,
+    AMETHYST_BLOCK: 251,
+    AMETHYST_CLUSTER: 252,
+    SCULK: 253,
+    SCULK_VEIN: 254,
+    SCULK_SENSOR: 107,
+    SCULK_SHRIEKER: 108,
+    REINFORCED_DEEPSLATE: 109,
+    SCULK_CATALYST: 189,
+    // v4 Automation Redstone Blocks
+    HOPPER: 126,
+    OBSERVER: 127,
+    DISPENSER: 128,
+    DROPPER: 129,
+    COMPARATOR: 164
   };
 
   var ITEMS = {
@@ -297,7 +326,12 @@
     DISC_CHIRP: 344,
     DISC_MALL: 345,
     DISC_PIGSTEP: 346,
-    DISC_MELLOHI: 347
+    DISC_MELLOHI: 347,
+    // v4 Deep Caves, Geodes, Deep Dark & Redstone Materials (348..351)
+    GLOW_BERRIES: 348,
+    AMETHYST_SHARD: 349,
+    ECHO_SHARD: 350,
+    NETHER_QUARTZ: 351
   };
 
   var TEX = {
@@ -505,7 +539,46 @@
     CONCRETE_CYAN: 200,
     GOLD_BLOCK: 201,
     IRON_BLOCK: 202,
-    DIAMOND_BLOCK: 203
+    DIAMOND_BLOCK: 203,
+    // v4 Block Textures (204..241 — strictly <= 254 for 8-bit mesher greedy mask)
+    EMERALD_BLOCK: 204,
+    BELL: 205,
+    HAY_BALE_TOP: 206,
+    HAY_BALE_SIDE: 207,
+    PATH_TOP: 208,
+    PATH_SIDE: 209,
+    DEEPSLATE_TOP: 210,
+    DEEPSLATE_SIDE: 211,
+    DEEPSLATE_DIAMOND_ORE: 212,
+    DEEPSLATE_EMERALD_ORE: 213,
+    MOSS_BLOCK: 214,
+    GLOW_BERRIES_VINE: 215,
+    DRIPLEAF: 216,
+    SPORE_BLOSSOM: 217,
+    SMOOTH_BASALT: 218,
+    CALCITE: 219,
+    AMETHYST_BLOCK: 220,
+    AMETHYST_CLUSTER: 221,
+    SCULK: 222,
+    SCULK_VEIN: 223,
+    SCULK_SENSOR_TOP: 224,
+    SCULK_SENSOR_SIDE: 225,
+    SCULK_SHRIEKER_TOP: 226,
+    SCULK_SHRIEKER_SIDE: 227,
+    REINFORCED_DEEPSLATE_TOP: 228,
+    REINFORCED_DEEPSLATE_SIDE: 229,
+    SCULK_CATALYST_TOP: 230,
+    SCULK_CATALYST_SIDE: 231,
+    HOPPER_TOP: 232,
+    HOPPER_SIDE: 233,
+    OBSERVER_FRONT: 234,
+    OBSERVER_BACK: 235,
+    OBSERVER_SIDE: 236,
+    OBSERVER_TOP: 237,
+    DISPENSER_FRONT: 238,
+    DROPPER_FRONT: 239,
+    COMPARATOR_TOP: 240,
+    COMPARATOR_SIDE: 241
   };
 
   var SKINS = {
@@ -553,7 +626,14 @@
     MINECART: 40,
     ELYTRA: 41,
     BOBBER: 42,
-    EYE_OF_ENDER_ENTITY: 43
+    EYE_OF_ENDER_ENTITY: 43,
+    // v4 Villager Professions & Warden Boss Skins (44..49)
+    VILLAGER_FARMER: 44,
+    VILLAGER_LIBRARIAN: 45,
+    VILLAGER_BLACKSMITH: 46,
+    VILLAGER_CLERIC: 47,
+    VILLAGER_FLETCHER: 48,
+    WARDEN: 49
   };
 
   var PLAYER_SKINS = ['steve', 'alex', 'knight', 'explorer'];
@@ -1360,6 +1440,138 @@
     faces: allFaces(T.WOOL_CYAN)
   });
 
+  // --- v4 Villages & Economy Blocks ---
+  defBlock(B.EMERALD_BLOCK, 'Block of Emerald', {
+    solid: true, opaque: true, hardness: 5.0, blastResist: 30, tool: 'pickaxe', minTier: 3,
+    drop: B.EMERALD_BLOCK, material: 'stone',
+    faces: allFaces(T.EMERALD_BLOCK)
+  });
+  defBlock(B.BELL, 'Bell', {
+    solid: true, opaque: false, cutout: true, cross: true, hardness: 5.0, blastResist: 25,
+    tool: 'pickaxe', minTier: 1, drop: B.BELL, material: 'stone',
+    faces: allFaces(T.BELL)
+  });
+  defBlock(B.HAY_BALE, 'Hay Bale', {
+    solid: true, opaque: true, hardness: 0.5, tool: 'hoe', drop: B.HAY_BALE, material: 'plant',
+    faces: pillarFaces(T.HAY_BALE_TOP, T.HAY_BALE_SIDE, T.HAY_BALE_TOP)
+  });
+  defBlock(B.PATH_BLOCK, 'Dirt Path', {
+    solid: true, opaque: true, hardness: 0.65, tool: 'shovel', drop: B.DIRT, material: 'dirt',
+    faces: pillarFaces(T.PATH_TOP, T.PATH_SIDE, T.DIRT)
+  });
+
+  // --- v4 Deep Caves, Lush Caves, Amethyst Geodes & Deep Dark Blocks ---
+  defBlock(B.DEEPSLATE, 'Deepslate', {
+    solid: true, opaque: true, hardness: 3.0, blastResist: 30, tool: 'pickaxe', minTier: 1,
+    drop: B.DEEPSLATE, material: 'stone',
+    faces: pillarFaces(T.DEEPSLATE_TOP, T.DEEPSLATE_SIDE, T.DEEPSLATE_TOP)
+  });
+  defBlock(B.DEEPSLATE_DIAMOND_ORE, 'Deepslate Diamond Ore', {
+    solid: true, opaque: true, hardness: 4.5, blastResist: 15, tool: 'pickaxe', minTier: 3,
+    drop: I.DIAMOND, dropCount: 1, material: 'stone',
+    faces: allFaces(T.DEEPSLATE_DIAMOND_ORE)
+  });
+  defBlock(B.DEEPSLATE_EMERALD_ORE, 'Deepslate Emerald Ore', {
+    solid: true, opaque: true, hardness: 4.5, blastResist: 15, tool: 'pickaxe', minTier: 3,
+    drop: I.EMERALD, dropCount: 1, material: 'stone',
+    faces: allFaces(T.DEEPSLATE_EMERALD_ORE)
+  });
+  defBlock(B.MOSS_BLOCK, 'Moss Block', {
+    solid: true, opaque: true, hardness: 0.1, tool: 'hoe', drop: B.MOSS_BLOCK, material: 'plant',
+    faces: allFaces(T.MOSS_BLOCK)
+  });
+  defBlock(B.GLOW_BERRIES_VINE, 'Glow Berries Vine', {
+    solid: false, opaque: false, cutout: true, cross: true, climbable: true, hardness: 0.0,
+    light: 14, drop: I.GLOW_BERRIES, dropCount: 1, material: 'plant',
+    faces: allFaces(T.GLOW_BERRIES_VINE)
+  });
+  defBlock(B.DRIPLEAF, 'Big Dripleaf', {
+    solid: false, opaque: false, cutout: true, cross: true, hardness: 0.1,
+    drop: B.DRIPLEAF, material: 'plant',
+    faces: allFaces(T.DRIPLEAF)
+  });
+  defBlock(B.SPORE_BLOSSOM, 'Spore Blossom', {
+    solid: false, opaque: false, cutout: true, cross: true, hardness: 0.0, light: 3,
+    drop: B.SPORE_BLOSSOM, material: 'plant',
+    faces: allFaces(T.SPORE_BLOSSOM)
+  });
+  defBlock(B.SMOOTH_BASALT, 'Smooth Basalt', {
+    solid: true, opaque: true, hardness: 1.25, blastResist: 21, tool: 'pickaxe', minTier: 1,
+    drop: B.SMOOTH_BASALT, material: 'stone',
+    faces: allFaces(T.SMOOTH_BASALT)
+  });
+  defBlock(B.CALCITE, 'Calcite', {
+    solid: true, opaque: true, hardness: 0.75, blastResist: 3.75, tool: 'pickaxe', minTier: 1,
+    drop: B.CALCITE, material: 'stone',
+    faces: allFaces(T.CALCITE)
+  });
+  defBlock(B.AMETHYST_BLOCK, 'Block of Amethyst', {
+    solid: true, opaque: true, hardness: 1.5, blastResist: 7.5, tool: 'pickaxe', minTier: 1,
+    drop: B.AMETHYST_BLOCK, material: 'glass',
+    faces: allFaces(T.AMETHYST_BLOCK)
+  });
+  defBlock(B.AMETHYST_CLUSTER, 'Amethyst Cluster', {
+    solid: false, opaque: false, cutout: true, cross: true, hardness: 1.5, light: 8,
+    tool: 'pickaxe', minTier: 1, drop: I.AMETHYST_SHARD, dropCount: 4, material: 'glass',
+    faces: allFaces(T.AMETHYST_CLUSTER)
+  });
+  defBlock(B.SCULK, 'Sculk', {
+    solid: true, opaque: true, hardness: 0.6, tool: 'hoe', drop: B.SCULK, material: 'dirt',
+    faces: allFaces(T.SCULK)
+  });
+  defBlock(B.SCULK_VEIN, 'Sculk Vein', {
+    solid: false, opaque: false, customModel: 'carpet', hardness: 0.2,
+    drop: B.SCULK_VEIN, material: 'dirt',
+    faces: allFaces(T.SCULK_VEIN)
+  });
+  defBlock(B.SCULK_SENSOR, 'Sculk Sensor', {
+    solid: true, opaque: false, isSlab: true, hardness: 1.5, light: 5,
+    tool: 'hoe', drop: B.SCULK_SENSOR, material: 'stone',
+    faces: pillarFaces(T.SCULK_SENSOR_TOP, T.SCULK_SENSOR_SIDE, T.SCULK)
+  });
+  defBlock(B.SCULK_SHRIEKER, 'Sculk Shrieker', {
+    solid: true, opaque: false, isSlab: true, hardness: 3.0, light: 4,
+    tool: 'hoe', drop: B.SCULK_SHRIEKER, material: 'stone',
+    faces: pillarFaces(T.SCULK_SHRIEKER_TOP, T.SCULK_SHRIEKER_SIDE, T.SCULK)
+  });
+  defBlock(B.REINFORCED_DEEPSLATE, 'Reinforced Deepslate', {
+    solid: true, opaque: true, hardness: 55.0, blastResist: 1200,
+    tool: 'pickaxe', minTier: 4, drop: B.REINFORCED_DEEPSLATE, material: 'stone',
+    faces: pillarFaces(T.REINFORCED_DEEPSLATE_TOP, T.REINFORCED_DEEPSLATE_SIDE, T.REINFORCED_DEEPSLATE_TOP)
+  });
+  defBlock(B.SCULK_CATALYST, 'Sculk Catalyst', {
+    solid: true, opaque: true, hardness: 3.0, light: 6,
+    tool: 'hoe', drop: B.SCULK_CATALYST, material: 'stone',
+    faces: pillarFaces(T.SCULK_CATALYST_TOP, T.SCULK_CATALYST_SIDE, T.SCULK)
+  });
+
+  // --- v4 Automation Redstone Blocks ---
+  defBlock(B.HOPPER, 'Hopper', {
+    solid: true, opaque: true, directional: true, hardness: 3.0, blastResist: 24,
+    tool: 'pickaxe', minTier: 1, drop: B.HOPPER, material: 'stone',
+    faces: pillarFaces(T.HOPPER_TOP, T.HOPPER_SIDE, T.HOPPER_SIDE)
+  });
+  defBlock(B.OBSERVER, 'Observer', {
+    solid: true, opaque: true, directional: true, hardness: 3.0, blastResist: 15,
+    tool: 'pickaxe', minTier: 1, drop: B.OBSERVER, material: 'stone',
+    faces: [T.OBSERVER_TOP, T.OBSERVER_TOP, T.OBSERVER_SIDE, T.OBSERVER_SIDE, T.OBSERVER_FRONT, T.OBSERVER_BACK]
+  });
+  defBlock(B.DISPENSER, 'Dispenser', {
+    solid: true, opaque: true, directional: true, hardness: 3.5, blastResist: 17.5,
+    tool: 'pickaxe', minTier: 1, drop: B.DISPENSER, material: 'stone',
+    faces: [T.FURNACE_TOP, T.FURNACE_TOP, T.FURNACE_SIDE, T.FURNACE_SIDE, T.DISPENSER_FRONT, T.FURNACE_SIDE]
+  });
+  defBlock(B.DROPPER, 'Dropper', {
+    solid: true, opaque: true, directional: true, hardness: 3.5, blastResist: 17.5,
+    tool: 'pickaxe', minTier: 1, drop: B.DROPPER, material: 'stone',
+    faces: [T.FURNACE_TOP, T.FURNACE_TOP, T.FURNACE_SIDE, T.FURNACE_SIDE, T.DROPPER_FRONT, T.FURNACE_SIDE]
+  });
+  defBlock(B.COMPARATOR, 'Redstone Comparator', {
+    solid: true, opaque: false, isSlab: true, directional: true, hardness: 0.2,
+    drop: B.COMPARATOR, material: 'stone',
+    faces: pillarFaces(T.COMPARATOR_TOP, T.COMPARATOR_SIDE, T.STONE)
+  });
+
   var FUEL_TIMES = {};
   FUEL_TIMES[I.BLAZE_ROD] = 120;
   FUEL_TIMES[I.LAVA_BUCKET] = 100;
@@ -1439,6 +1651,11 @@
   SMELT_RECIPES[B.JUNGLE_LOG] = { id: I.COAL, count: 1 };
   SMELT_RECIPES[B.ACACIA_LOG] = { id: I.COAL, count: 1 };
   SMELT_RECIPES[B.CHERRY_LOG] = { id: I.COAL, count: 1 };
+  // v4 Smelting Recipes
+  SMELT_RECIPES[B.DEEPSLATE_DIAMOND_ORE] = { id: I.DIAMOND, count: 1 };
+  SMELT_RECIPES[B.DEEPSLATE_EMERALD_ORE] = { id: I.EMERALD, count: 1 };
+  SMELT_RECIPES[B.BASALT] = { id: B.SMOOTH_BASALT, count: 1 };
+  SMELT_RECIPES[B.SOUL_SAND] = { id: I.NETHER_QUARTZ, count: 1 };
 
   var ITEM_DEFS = {};
 
@@ -1714,6 +1931,13 @@
   defItem(I.DISC_MELLOHI, 'Music Disc (Mellohi)', {
     maxStack: 1, disc: 'mellohi', discTitle: 'OpenVoxel - Mellohi', discColor: '#e878c8'
   });
+  // v4 Deep Caves, Geodes, Deep Dark & Redstone Materials
+  defItem(I.GLOW_BERRIES, 'Glow Berries', {
+    food: 2, saturation: 0.4, placeBlock: B.GLOW_BERRIES_VINE
+  });
+  defItem(I.AMETHYST_SHARD, 'Amethyst Shard', {});
+  defItem(I.ECHO_SHARD, 'Echo Shard', {});
+  defItem(I.NETHER_QUARTZ, 'Nether Quartz', {});
 
   var TAGS = {
     PLANKS: [
@@ -1730,7 +1954,10 @@
       B.OAK_LEAVES, B.BIRCH_LEAVES, B.SPRUCE_LEAVES,
       B.JUNGLE_LEAVES, B.ACACIA_LEAVES, B.CHERRY_LEAVES
     ],
-    ORES: [B.COAL_ORE, B.IRON_ORE, B.GOLD_ORE, B.DIAMOND_ORE, B.REDSTONE_ORE, B.LAPIS_ORE, B.EMERALD_ORE],
+    ORES: [
+      B.COAL_ORE, B.IRON_ORE, B.GOLD_ORE, B.DIAMOND_ORE, B.REDSTONE_ORE, B.LAPIS_ORE, B.EMERALD_ORE,
+      B.DEEPSLATE_DIAMOND_ORE, B.DEEPSLATE_EMERALD_ORE
+    ],
     FLOWERS: [B.POPPY, B.DANDELION],
     STAIRS: [B.OAK_STAIRS, B.COBBLE_STAIRS],
     WOOL: [
@@ -2932,13 +3159,91 @@
       ingredients: [ANY_SAND, ANY_SAND, B.GRAVEL, B.GRAVEL, I.DYE_CYAN],
       result: { id: B.CONCRETE_CYAN, count: 4 },
       needsTable: true
+    },
+    // --- v4 Economy, Geodes & Automation Redstone Recipes ---
+    {
+      id: 'emerald_block',
+      pattern: ['EEE', 'EEE', 'EEE'],
+      key: { E: I.EMERALD },
+      result: { id: B.EMERALD_BLOCK, count: 1 },
+      needsTable: true
+    },
+    {
+      id: 'emerald_from_block',
+      ingredients: [B.EMERALD_BLOCK],
+      result: { id: I.EMERALD, count: 9 },
+      needsTable: false
+    },
+    {
+      id: 'hay_bale',
+      pattern: ['WWW', 'WWW', 'WWW'],
+      key: { W: I.WHEAT_ITEM },
+      result: { id: B.HAY_BALE, count: 1 },
+      needsTable: true
+    },
+    {
+      id: 'wheat_from_hay_bale',
+      ingredients: [B.HAY_BALE],
+      result: { id: I.WHEAT_ITEM, count: 9 },
+      needsTable: false
+    },
+    {
+      id: 'amethyst_block',
+      pattern: ['AA', 'AA'],
+      key: { A: I.AMETHYST_SHARD },
+      result: { id: B.AMETHYST_BLOCK, count: 1 },
+      needsTable: false
+    },
+    {
+      id: 'hopper',
+      pattern: ['I I', 'ICI', ' I '],
+      key: { I: I.IRON_INGOT, C: B.CHEST },
+      result: { id: B.HOPPER, count: 1 },
+      needsTable: true
+    },
+    {
+      id: 'observer',
+      pattern: ['CCC', 'RRQ', 'CCC'],
+      key: { C: B.COBBLESTONE, R: I.REDSTONE, Q: I.NETHER_QUARTZ },
+      result: { id: B.OBSERVER, count: 1 },
+      needsTable: true
+    },
+    {
+      id: 'dispenser',
+      pattern: ['CCC', 'CBC', 'CRC'],
+      key: { C: B.COBBLESTONE, B: I.BOW, R: I.REDSTONE },
+      result: { id: B.DISPENSER, count: 1 },
+      needsTable: true
+    },
+    {
+      id: 'dropper',
+      pattern: ['CCC', 'C C', 'CRC'],
+      key: { C: B.COBBLESTONE, R: I.REDSTONE },
+      result: { id: B.DROPPER, count: 1 },
+      needsTable: true
+    },
+    {
+      id: 'comparator',
+      pattern: [' T ', 'TQT', 'SSS'],
+      key: { T: B.REDSTONE_TORCH, Q: I.NETHER_QUARTZ, S: B.STONE },
+      result: { id: B.COMPARATOR, count: 1 },
+      needsTable: true
+    },
+    {
+      id: 'nether_quartz_refine',
+      ingredients: [B.NETHERRACK, B.SAND],
+      result: { id: I.NETHER_QUARTZ, count: 2 },
+      needsTable: false
     }
   ];
 
   var CREATIVE_TABS = {
     building: [
-      B.GRASS, B.DIRT, B.FARMLAND, B.STONE, B.COBBLESTONE, B.MOSSY_COBBLE, B.STONE_BRICKS,
-      B.BRICKS, B.SAND, B.RED_SAND, B.SANDSTONE, B.GRAVEL, B.CLAY, B.TERRACOTTA,
+      B.GRASS, B.DIRT, B.PATH_BLOCK, B.FARMLAND, B.MOSS_BLOCK,
+      B.STONE, B.COBBLESTONE, B.MOSSY_COBBLE, B.STONE_BRICKS,
+      B.DEEPSLATE, B.REINFORCED_DEEPSLATE, B.SMOOTH_BASALT, B.CALCITE, B.AMETHYST_BLOCK,
+      B.SCULK, B.SCULK_CATALYST,
+      B.BRICKS, B.SAND, B.RED_SAND, B.SANDSTONE, B.GRAVEL, B.CLAY, B.TERRACOTTA, B.HAY_BALE,
       B.SNOW, B.ICE, B.BEDROCK, B.OBSIDIAN,
       B.NETHERRACK, B.NETHER_BRICK, B.SOUL_SAND, B.BASALT, B.GLOWSTONE, B.SHROOMLIGHT, B.END_STONE,
       B.CRIMSON_NYLIUM, B.CRIMSON_WART_BLOCK, B.WARPED_NYLIUM, B.WARPED_WART_BLOCK,
@@ -2948,7 +3253,8 @@
       B.OAK_STAIRS, B.COBBLE_STAIRS, B.OAK_SLAB, B.COBBLE_SLAB,
       B.OAK_FENCE, B.NETHER_BRICK_FENCE, B.GLASS, B.GLASS_PANE, B.IRON_BARS,
       B.COAL_ORE, B.IRON_ORE, B.GOLD_ORE, B.DIAMOND_ORE, B.REDSTONE_ORE, B.LAPIS_ORE, B.EMERALD_ORE,
-      B.IRON_BLOCK, B.GOLD_BLOCK, B.DIAMOND_BLOCK,
+      B.DEEPSLATE_DIAMOND_ORE, B.DEEPSLATE_EMERALD_ORE,
+      B.IRON_BLOCK, B.GOLD_BLOCK, B.DIAMOND_BLOCK, B.EMERALD_BLOCK,
       B.WOOL, B.WOOL_RED, B.WOOL_BLUE, B.WOOL_GREEN, B.WOOL_YELLOW, B.WOOL_BLACK, B.WOOL_PURPLE, B.WOOL_CYAN,
       B.CONCRETE_WHITE, B.CONCRETE_RED, B.CONCRETE_BLUE, B.CONCRETE_GREEN,
       B.CONCRETE_YELLOW, B.CONCRETE_BLACK, B.CONCRETE_PURPLE, B.CONCRETE_CYAN,
@@ -2956,18 +3262,21 @@
     ],
     decoration: [
       B.CRAFTING_TABLE, B.FURNACE, B.CHEST, B.ENDER_CHEST, B.ANVIL, B.BREWING_STAND,
-      B.ENCHANTING_TABLE, B.BOOKSHELF, B.JUKEBOX,
+      B.ENCHANTING_TABLE, B.BOOKSHELF, B.JUKEBOX, B.BELL,
       B.TORCH, B.LANTERN, B.CAMPFIRE, B.FIRE, B.SOUL_FIRE,
       B.BED, B.OAK_DOOR_CLOSED, B.OAK_TRAPDOOR, B.OAK_SIGN, B.LADDER,
       B.CARPET, B.CARPET_RED, B.CARPET_BLUE, B.CARPET_GREEN,
       B.CARPET_YELLOW, B.CARPET_BLACK, B.CARPET_PURPLE, B.CARPET_CYAN,
       B.OAK_LEAVES, B.BIRCH_LEAVES, B.SPRUCE_LEAVES, B.JUNGLE_LEAVES, B.ACACIA_LEAVES, B.CHERRY_LEAVES,
       B.TALL_GRASS, B.POPPY, B.DANDELION, B.CACTUS, B.SUGAR_CANE, B.LILY_PAD, B.BAMBOO, B.MELON,
+      B.GLOW_BERRIES_VINE, B.DRIPLEAF, B.SPORE_BLOSSOM, B.AMETHYST_CLUSTER, B.SCULK_VEIN,
       B.WITHER_SKULL_BLOCK, I.WITHER_SKELETON_SKULL, B.DRAGON_EGG, B.END_PORTAL_FRAME, B.PORTAL, B.END_PORTAL
     ],
     redstone: [
       I.REDSTONE, B.REDSTONE_TORCH, B.LEVER, B.STONE_BUTTON, B.PRESSURE_PLATE,
-      B.REPEATER, B.REDSTONE_LAMP, B.NOTE_BLOCK, B.PISTON, B.STICKY_PISTON, B.TNT,
+      B.REPEATER, B.COMPARATOR, B.OBSERVER, B.HOPPER, B.DISPENSER, B.DROPPER,
+      B.SCULK_SENSOR, B.SCULK_SHRIEKER,
+      B.REDSTONE_LAMP, B.NOTE_BLOCK, B.PISTON, B.STICKY_PISTON, B.TNT,
       B.RAIL, B.POWERED_RAIL, I.MINECART, I.OAK_BOAT, I.SADDLE, I.ELYTRA, I.FIREWORK_ROCKET
     ],
     combat: [
@@ -2984,7 +3293,7 @@
       I.ELYTRA
     ],
     food: [
-      I.APPLE, I.GOLDEN_APPLE, I.BREAD, I.CARROT, I.GOLDEN_CARROT, I.MELON_SLICE,
+      I.APPLE, I.GOLDEN_APPLE, I.BREAD, I.CARROT, I.GOLDEN_CARROT, I.MELON_SLICE, I.GLOW_BERRIES,
       I.RAW_PORK, I.COOKED_PORK, I.RAW_BEEF, I.COOKED_BEEF,
       I.RAW_CHICKEN, I.COOKED_CHICKEN, I.RAW_MUTTON, I.COOKED_MUTTON,
       I.RAW_RABBIT, I.COOKED_RABBIT, I.RAW_COD, I.COOKED_COD, I.RAW_SALMON, I.COOKED_SALMON,
@@ -2995,7 +3304,8 @@
     ],
     materials: [
       I.STICK, I.COAL, I.IRON_INGOT, I.GOLD_INGOT, I.DIAMOND, I.LAPIS_LAZULI, I.EMERALD,
-      I.REDSTONE, I.BRICK_ITEM, I.LEATHER, I.BONE, I.FEATHER, I.STRING, I.GUNPOWDER,
+      I.REDSTONE, I.NETHER_QUARTZ, I.AMETHYST_SHARD, I.ECHO_SHARD,
+      I.BRICK_ITEM, I.LEATHER, I.BONE, I.FEATHER, I.STRING, I.GUNPOWDER,
       I.SLIMEBALL, I.INK_SAC, I.PAPER, I.BOOK, I.ENCHANTED_BOOK,
       I.WHEAT_SEEDS, I.WHEAT_ITEM, I.SUGAR, I.NETHER_WART_ITEM,
       I.GLISTERING_MELON, I.FERMENTED_SPIDER_EYE,
@@ -3139,7 +3449,23 @@
     chirp: I.DISC_CHIRP,
     mall: I.DISC_MALL,
     pigstep: I.DISC_PIGSTEP,
-    mellohi: I.DISC_MELLOHI
+    mellohi: I.DISC_MELLOHI,
+    // v4 aliases
+    hay: B.HAY_BALE,
+    path: B.PATH_BLOCK,
+    dirt_path: B.PATH_BLOCK,
+    moss: B.MOSS_BLOCK,
+    glow_berries: I.GLOW_BERRIES,
+    glowberries: I.GLOW_BERRIES,
+    berries: I.GLOW_BERRIES,
+    amethyst: I.AMETHYST_SHARD,
+    shard: I.AMETHYST_SHARD,
+    echo: I.ECHO_SHARD,
+    quartz: I.NETHER_QUARTZ,
+    sensor: B.SCULK_SENSOR,
+    shrieker: B.SCULK_SHRIEKER,
+    catalyst: B.SCULK_CATALYST,
+    redstone_comparator: B.COMPARATOR
   };
   for (k in ALIASES) {
     if (Object.prototype.hasOwnProperty.call(ALIASES, k)) {

@@ -34,7 +34,7 @@
     'villager', 'iron_golem', 'zombie', 'baby_zombie', 'chicken_jockey',
     'skeleton', 'spider', 'creeper', 'enderman', 'slime', 'witch',
     'ghast', 'zombified_piglin', 'blaze', 'magma_cube', 'ender_dragon',
-    'wither', 'wither_skeleton'
+    'wither', 'wither_skeleton', 'warden'
   ];
 
   var MOB_ALIASES = {
@@ -850,8 +850,10 @@
           '/time set day|noon|sunset|night|midnight|<0..1>',
           '/gamemode survival|creative|s|c  |  /weather clear|rain|snow',
           '/tp <x> <y> <z>  (supports ~ relative)  |  /give <item> [count]',
-          '/spawn <mob> [count]  (incl. wither, wither_skeleton, ender_dragon, ...)',
-          '/locate stronghold|fortress  |  /biome',
+          '/spawn <mob> [count]  (incl. warden, wither, wither_skeleton, ender_dragon, ...)',
+          '/locate stronghold|fortress|village|deep_dark  |  /biome',
+          '/mode <default|superflat|skyblock|amplified>  |  /blueprint',
+          '/shop  |  /skins  |  /online  |  /voice [on|off|mute|ptt|open]',
           '/effect <speed|strength|regeneration|fire_resistance|night_vision|invisibility|absorption|wither|clear> [sec] [amp]',
           '/advancement <grant|revoke> <id|all>',
           '/dimension overworld|nether|end  |  /portal [nether|end]',
@@ -1192,7 +1194,43 @@
           return reply(true, 'Nearest Nether Fortress at (' + Math.round(ft.x) + ', ' + Math.round(ft.y) + ', ' + Math.round(ft.z) + ') — ' + ftDist + ' blocks away');
         }
 
-        return reply(false, 'Usage: /locate stronghold|fortress');
+        if (locTarget === 'village' || locTarget === 'plains_village') {
+          var vg = null;
+          if (world && typeof world.findNearestVillage === 'function') {
+            vg = pickNearestCoord(world.findNearestVillage(px, pz), 68);
+          } else if (MC.WorldGen && typeof MC.WorldGen.getVillageCoords === 'function') {
+            vg = pickNearestCoord(MC.WorldGen.getVillageCoords(seedVal, px, pz), 68);
+            if (!vg) vg = pickNearestCoord(MC.WorldGen.getVillageCoords(seedVal), 68);
+          }
+          if (!vg) {
+            var vGrid = 16 * 16;
+            var vgx = Math.round(px / vGrid) * vGrid + 48;
+            var vgz = Math.round(pz / vGrid) * vGrid + 48;
+            vg = { x: vgx, y: 68, z: vgz };
+          }
+          var vgDist = Math.round(Math.hypot(vg.x - px, vg.z - pz));
+          return reply(true, 'Nearest Village at (' + Math.round(vg.x) + ', ' + Math.round(vg.y) + ', ' + Math.round(vg.z) + ') — ' + vgDist + ' blocks away');
+        }
+
+        if (locTarget === 'deep_dark' || locTarget === 'deepdark' || locTarget === 'ancient_city' || locTarget === 'sculk') {
+          var dd = null;
+          if (world && typeof world.findNearestDeepDark === 'function') {
+            dd = pickNearestCoord(world.findNearestDeepDark(px, pz), 14);
+          } else if (MC.WorldGen && typeof MC.WorldGen.getDeepDarkCoords === 'function') {
+            dd = pickNearestCoord(MC.WorldGen.getDeepDarkCoords(seedVal, px, pz), 14);
+            if (!dd) dd = pickNearestCoord(MC.WorldGen.getDeepDarkCoords(seedVal), 14);
+          }
+          if (!dd) {
+            var dGrid = 20 * 16;
+            var dgx = Math.round(px / dGrid) * dGrid + 80;
+            var dgz = Math.round(pz / dGrid) * dGrid - 64;
+            dd = { x: dgx, y: 14, z: dgz };
+          }
+          var ddDist = Math.round(Math.hypot(dd.x - px, dd.z - pz));
+          return reply(true, 'Nearest Deep Dark at (' + Math.round(dd.x) + ', ' + Math.round(dd.y) + ', ' + Math.round(dd.z) + ') — ' + ddDist + ' blocks away');
+        }
+
+        return reply(false, 'Usage: /locate stronghold|fortress|village|deep_dark');
       }
 
       if (cmd === 'effect') {
@@ -1301,6 +1339,117 @@
           || WAVE2_BIOME_NAMES[bId]
           || ('Biome #' + bId);
         return reply(true, 'Current Biome: ' + bName + ' (ID ' + bId + ', ' + bDim + ')');
+      }
+
+      if (cmd === 'mode' || cmd === 'worldmode') {
+        var rawWm = String(args[0] || '').toLowerCase();
+        var validWm = ['default', 'superflat', 'skyblock', 'amplified'];
+        if (!rawWm || validWm.indexOf(rawWm) === -1) {
+          var curWm = (world && world.worldMode) || 'default';
+          return reply(false, 'Current world mode: ' + curWm + '. Usage: /mode <default|superflat|skyblock|amplified>');
+        }
+        var normWm = (MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function')
+          ? MC.WorldModes.normalizeMode(rawWm)
+          : rawWm;
+        if (game && typeof game.setWorldMode === 'function') {
+          game.setWorldMode(normWm);
+        } else if (world && typeof world.setWorldMode === 'function') {
+          world.setWorldMode(normWm);
+        } else if (world) {
+          world.worldMode = normWm;
+        }
+        return reply(true, 'World mode set to ' + normWm + '.');
+      }
+
+      if (cmd === 'shop' || cmd === 'market') {
+        if (game && typeof game.openShop === 'function') {
+          game.openShop(args[0] || 'featured');
+          return reply(true, 'Opened Voxel Market.');
+        }
+        if (ui && typeof ui.openShop === 'function') {
+          ui.openShop(args[0] || 'featured');
+          return reply(true, 'Opened Voxel Market.');
+        }
+        return reply(false, 'Voxel Market UI unavailable.');
+      }
+
+      if (cmd === 'skins' || cmd === 'skin' || cmd === 'skinstudio') {
+        if (game && typeof game.openSkinStudio === 'function') {
+          game.openSkinStudio();
+          return reply(true, 'Opened Skin Studio.');
+        }
+        if (ui && typeof ui.openSkinStudio === 'function') {
+          ui.openSkinStudio();
+          return reply(true, 'Opened Skin Studio.');
+        }
+        return reply(false, 'Skin Studio UI unavailable.');
+      }
+
+      if (cmd === 'online' || cmd === 'hub') {
+        if (game && typeof game.openOnlineHub === 'function') {
+          game.openOnlineHub(args[0] || 'play');
+          return reply(true, 'Opened Online Hub.');
+        }
+        if (ui && typeof ui.openOnlineHub === 'function') {
+          ui.openOnlineHub(args[0] || 'play');
+          return reply(true, 'Opened Online Hub.');
+        }
+        return reply(false, 'Online Hub UI unavailable.');
+      }
+
+      if (cmd === 'voice') {
+        if (!MC.Voice) return reply(false, 'Voice chat module unavailable.');
+        var vSub = String(args[0] || '').toLowerCase();
+        if (vSub === 'off' || vSub === 'disable') {
+          if (typeof MC.Voice.disable === 'function') MC.Voice.disable();
+          return reply(true, 'Voice chat disabled.');
+        }
+        if (vSub === 'mute' || vSub === 'unmute') {
+          if (typeof MC.Voice.toggleMute === 'function') MC.Voice.toggleMute();
+          var vStM = typeof MC.Voice.getState === 'function' ? MC.Voice.getState() : null;
+          return reply(true, 'Voice mic: ' + (vStM && vStM.muted ? 'Muted' : 'Unmuted'));
+        }
+        if (vSub === 'ptt' || vSub === 'push') {
+          if (typeof MC.Voice.setMode === 'function') MC.Voice.setMode('ptt');
+          return reply(true, 'Voice mode set to Push-To-Talk (hold V).');
+        }
+        if (vSub === 'open' || vSub === 'vad') {
+          if (typeof MC.Voice.setMode === 'function') MC.Voice.setMode('open');
+          return reply(true, 'Voice mode set to Open Mic.');
+        }
+        if (game && typeof game.toggleVoiceChat === 'function') {
+          game.toggleVoiceChat(vSub === 'on' ? true : undefined);
+          return reply(true, 'Toggled 3D Proximity Voice Chat.');
+        }
+        if (typeof MC.Voice.enable === 'function') {
+          MC.Voice.enable({ mode: 'ptt' });
+        }
+        return reply(true, 'Voice chat enabled (Push-To-Talk: hold V, Mute: M).');
+      }
+
+      if (cmd === 'blueprint' || cmd === 'bp') {
+        var bpSub = String(args[0] || '').toLowerCase();
+        if (bpSub === 'rotate' && game && typeof game.rotateActiveBlueprint === 'function') {
+          game.rotateActiveBlueprint();
+          return reply(true, 'Rotated active blueprint 90 degrees.');
+        }
+        if (bpSub === 'undo' && game && typeof game.undoBlueprint === 'function') {
+          var okUndo = game.undoBlueprint();
+          return reply(okUndo, okUndo ? 'Undid last blueprint paste.' : 'Nothing to undo.');
+        }
+        if (bpSub === 'paste' && game && typeof game.pasteActiveBlueprint === 'function') {
+          var okPaste = game.pasteActiveBlueprint();
+          return reply(okPaste, okPaste ? 'Pasted active blueprint.' : 'No active blueprint selected.');
+        }
+        if (game && typeof game.openBlueprintsPanel === 'function') {
+          game.openBlueprintsPanel();
+          return reply(true, 'Opened Blueprints panel.');
+        }
+        if (ui && typeof ui.openBlueprintsPanel === 'function') {
+          ui.openBlueprintsPanel();
+          return reply(true, 'Opened Blueprints panel.');
+        }
+        return reply(false, 'Blueprints panel unavailable.');
       }
 
       return reply(false, 'Unknown command: /' + cmd + ' (type /help)');
@@ -1421,9 +1570,25 @@
     this._mouseX = 0;
     this._mouseY = 0;
 
+    // OpenVoxel v4 UI state
+    this.worldMode = 'default';
+    this.graphicsPreset = (MC.Graphics && typeof MC.Graphics.getPreset === 'function')
+      ? MC.Graphics.getPreset()
+      : 'medium';
+    this._v4ModalActive = null;
+    this._v4ModalReturnScreen = 'playing';
+    this._hubController = null;
+    this._skinStudioHandle = null;
+    this._shopHandle = null;
+    this._shopUnsub = null;
+    this._voiceUnsub = null;
+    this._activeVillagerInv = null;
+    this._activeVillagerTradeCb = null;
+
     this._cacheEls();
     this._ensureWave2DOM();
     this._cacheWave2Els();
+    this._ensureV4DOM();
     this._initSplash();
     this._buildHotbarDOM();
     this._buildStaticModalGrids();
@@ -2140,7 +2305,7 @@
         var name = (self.el.newWorldName && self.el.newWorldName.value ? self.el.newWorldName.value.trim() : '') || 'New World';
         var seed = parseSeedValue(self.el.newWorldSeed ? self.el.newWorldSeed.value : '');
         if (self.cb.onCreateWorld) {
-          self.cb.onCreateWorld({ name: name, seed: seed, mode: self.createMode });
+          self.cb.onCreateWorld({ name: name, seed: seed, mode: self.createMode, worldMode: self.worldMode || 'default' });
         }
       });
     }
@@ -2979,12 +3144,25 @@
       return { type: 'ender_chest', slots: ctx.world.enderChest };
     }
     if (!this.activeBlockPos) return null;
-    if (!ctx.world || typeof ctx.world.getBlockEntity !== 'function') return null;
-    var be = ctx.world.getBlockEntity(this.activeBlockPos[0], this.activeBlockPos[1], this.activeBlockPos[2]);
+    if (!ctx.world) return null;
+    var bx = this.activeBlockPos[0], by = this.activeBlockPos[1], bz = this.activeBlockPos[2];
+    var be = (typeof ctx.world.getBlockEntity === 'function') ? ctx.world.getBlockEntity(bx, by, bz) : null;
+    if (!be && this.activeModal === 'chest' && typeof ctx.world.getContainer === 'function') {
+      be = ctx.world.getContainer(bx, by, bz);
+    }
     if (!be && this.activeModal === 'chest') {
-      be = (MC.Chest && typeof MC.Chest.create === 'function') ? MC.Chest.create() : { type: 'chest', slots: new Array(27).fill(null) };
-      if (typeof ctx.world.setBlockEntity === 'function') {
-        ctx.world.setBlockEntity(this.activeBlockPos[0], this.activeBlockPos[1], this.activeBlockPos[2], be);
+      var bidAt = typeof ctx.world.getBlock === 'function' ? ctx.world.getBlock(bx, by, bz) : 0;
+      var B = MC.BLOCKS || {};
+      var cType = (bidAt && bidAt === B.HOPPER) ? 'hopper'
+        : ((bidAt && bidAt === B.DISPENSER) ? 'dispenser'
+          : ((bidAt && bidAt === B.DROPPER) ? 'dropper' : 'chest'));
+      if (cType !== 'chest' && typeof ctx.world.ensureContainer === 'function') {
+        be = ctx.world.ensureContainer(bx, by, bz, cType);
+      } else {
+        be = (MC.Chest && typeof MC.Chest.create === 'function') ? MC.Chest.create() : { type: cType, slots: new Array(cType === 'hopper' ? 5 : (cType === 'dispenser' || cType === 'dropper' ? 9 : 27)).fill(null) };
+        if (typeof ctx.world.setBlockEntity === 'function') {
+          ctx.world.setBlockEntity(bx, by, bz, be);
+        }
       }
     } else if (!be && this.activeModal === 'furnace') {
       be = (MC.Furnace && typeof MC.Furnace.create === 'function') ? MC.Furnace.create() : { type: 'furnace', input: null, fuel: null, output: null, burnTime: 0, burnMax: 0, cookTime: 0, cookMax: 8 };
@@ -3059,8 +3237,16 @@
     var hidePlayerInv = (type === 'sign' || type === 'advancements' || type === 'multiplayer');
     if (this.el.playerInvSection) this.el.playerInvSection.classList.toggle('hidden', hidePlayerInv);
 
+    var containerLabel = (type === 'ender_chest') ? 'Ender Chest' : 'Chest';
+    if (type === 'chest' && this.activeBlockPos && ctx.world && typeof ctx.world.getBlock === 'function') {
+      var cBid = ctx.world.getBlock(this.activeBlockPos[0], this.activeBlockPos[1], this.activeBlockPos[2]);
+      var CB = MC.BLOCKS || {};
+      if (cBid && cBid === CB.HOPPER) containerLabel = 'Hopper';
+      else if (cBid && cBid === CB.DISPENSER) containerLabel = 'Dispenser';
+      else if (cBid && cBid === CB.DROPPER) containerLabel = 'Dropper';
+    }
     if (this.el.chestLabel) {
-      this.el.chestLabel.textContent = (type === 'ender_chest') ? 'Ender Chest' : 'Chest';
+      this.el.chestLabel.textContent = containerLabel;
     }
 
     var showRecipes = (type === 'inventory' || type === 'crafting');
@@ -3071,7 +3257,7 @@
       creative: 'Creative Inventory',
       crafting: 'Crafting Table (3x3)',
       furnace: 'Furnace',
-      chest: 'Chest',
+      chest: containerLabel,
       ender_chest: 'Ender Chest',
       enchanting: 'Enchanting Table',
       trading: 'Villager Trading',
@@ -3154,21 +3340,39 @@
     this.openModal('enchanting', [wx | 0, wy | 0, wz | 0]);
   };
 
-  UI.prototype.openTrading = function (villagerMob) {
+  UI.prototype.openVillagerTrade = function (villager, trades, inventory, onTrade) {
     var IT = MC.ITEMS || {};
-    var v = villagerMob || { type: 'villager', profession: 'Trader', trades: null };
-    if (!Array.isArray(v.trades) || v.trades.length === 0) {
-      v.trades = [
-        { give: { id: IT.WHEAT_ITEM || 178, count: 16 }, receive: { id: IT.EMERALD || 176, count: 1 }, maxUses: 16, uses: 0 },
-        { give: { id: IT.COAL || 101, count: 15 }, receive: { id: IT.EMERALD || 176, count: 1 }, maxUses: 16, uses: 0 },
-        { give: { id: IT.EMERALD || 176, count: 4 }, receive: { id: IT.IRON_PICKAXE || 112, count: 1, enchants: { efficiency: 2 } }, maxUses: 6, uses: 0 },
-        { give: { id: IT.EMERALD || 176, count: 6 }, receive: { id: IT.EYE_OF_ENDER || 171, count: 1 }, maxUses: 8, uses: 0 },
-        { give: { id: IT.EMERALD || 176, count: 5 }, receive: { id: IT.GOLDEN_APPLE || 181, count: 1 }, maxUses: 6, uses: 0 },
-        { give: { id: IT.EMERALD || 176, count: 10 }, receive: { id: IT.DIAMOND_SWORD || 125, count: 1, enchants: { sharpness: 2 } }, maxUses: 4, uses: 0 }
-      ];
+    var v = villager || { type: 'villager', profession: 'Trader', trades: null };
+    if (Array.isArray(trades) && trades.length > 0) {
+      v.trades = trades;
+    } else if (!Array.isArray(v.trades) || v.trades.length === 0) {
+      if (MC.EntityManager && typeof MC.EntityManager.getVillagerTrades === 'function') {
+        v.trades = MC.EntityManager.getVillagerTrades(v);
+      } else {
+        v.trades = [
+          { give: { id: IT.WHEAT_ITEM || 178, count: 16 }, receive: { id: IT.EMERALD || 176, count: 1 }, maxUses: 16, uses: 0 },
+          { give: { id: IT.COAL || 101, count: 15 }, receive: { id: IT.EMERALD || 176, count: 1 }, maxUses: 16, uses: 0 },
+          { give: { id: IT.EMERALD || 176, count: 4 }, receive: { id: IT.IRON_PICKAXE || 112, count: 1, enchants: { efficiency: 2 } }, maxUses: 6, uses: 0 },
+          { give: { id: IT.EMERALD || 176, count: 6 }, receive: { id: IT.EYE_OF_ENDER || 171, count: 1 }, maxUses: 8, uses: 0 },
+          { give: { id: IT.EMERALD || 176, count: 5 }, receive: { id: IT.GOLDEN_APPLE || 181, count: 1 }, maxUses: 6, uses: 0 },
+          { give: { id: IT.EMERALD || 176, count: 10 }, receive: { id: IT.DIAMOND_SWORD || 125, count: 1, enchants: { sharpness: 2 } }, maxUses: 4, uses: 0 }
+        ];
+      }
     }
     this.activeVillager = v;
+    this._activeVillagerInv = inventory || null;
+    this._activeVillagerTradeCb = typeof onTrade === 'function' ? onTrade : null;
+    this._releasePointerLockIfActive();
     this.openModal('trading', null);
+  };
+
+  UI.prototype.openTrading = function (villagerMob) {
+    var ctx = this._getGameCtx();
+    var inv = (ctx.player && ctx.player.inventory) ? ctx.player.inventory : null;
+    var trades = (ctx.entities && typeof ctx.entities.getVillagerTrades === 'function')
+      ? ctx.entities.getVillagerTrades(villagerMob)
+      : (villagerMob && villagerMob.trades);
+    this.openVillagerTrade(villagerMob, trades, inv, null);
   };
 
   UI.prototype._switchInventoryTab = function (tab) {
@@ -3177,6 +3381,10 @@
   };
 
   UI.prototype.closeModal = function () {
+    if (this._v4ModalActive) {
+      this.closeV4Modal();
+      return;
+    }
     if (this.screen !== 'modal') return;
     var wasEnderChest = this.activeModal === 'ender_chest';
     var returnScreen = this._modalReturnScreen || 'playing';
@@ -3184,6 +3392,8 @@
     this.activeModal = null;
     this.activeBlockPos = null;
     this.activeVillager = null;
+    this._activeVillagerInv = null;
+    this._activeVillagerTradeCb = null;
     this._hoveredSlot = null;
     this.cursorItem = null;
     this._modalReturnScreen = 'playing';
@@ -3447,8 +3657,16 @@
   };
 
   UI.prototype._emitCraftAdvancement = function (craftedItem) {
-    if (!craftedItem || !MC.Advancements || typeof MC.Advancements.emit !== 'function') return;
-    try { MC.Advancements.emit('craft', { id: craftedItem.id }); } catch (_) {}
+    if (!craftedItem) return;
+    if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
+      try { MC.Advancements.emit('craft', { id: craftedItem.id }); } catch (_) {}
+    }
+    if (MC.Shop && typeof MC.Shop.recordEvent === 'function') {
+      try { MC.Shop.recordEvent('craft_item', 1); } catch (_) {}
+    }
+    if (this.cb && typeof this.cb.onCraftCompleted === 'function') {
+      try { this.cb.onCraftCompleted(craftedItem); } catch (_) {}
+    }
   };
 
   UI.prototype._emitBrewAdvancementIfPotion = function (item) {
@@ -4352,37 +4570,58 @@
         row.addEventListener('click', function () {
           var curCtx = self._getGameCtx();
           var curPlayer = curCtx.player;
+          var curInv = self._activeVillagerInv || (curPlayer && curPlayer.inventory) || null;
           var pSlots = self._getPlayerSlots();
           var audio = curCtx.audio || (curCtx.game && curCtx.game.audio) || MC.Audio;
           var creative = curPlayer && (curPlayer.gameMode === 'creative' || curPlayer.mode === 'creative');
           if (!pSlots || (trade.uses || 0) >= maxUses) return;
-          if (!creative && self._countPlayerItem(give.id) < give.count) {
-            if (audio && typeof audio.playVillagerTrade === 'function') {
-              try { audio.playVillagerTrade(false); } catch (_) {}
+
+          if (!creative && curInv && typeof curInv.executeTrade === 'function') {
+            var execRes = curInv.executeTrade(trade);
+            if (!execRes || !execRes.ok) {
+              if (audio && typeof audio.playVillagerTrade === 'function') {
+                try { audio.playVillagerTrade(false); } catch (_) {}
+              }
+              if (execRes && execRes.reason === 'inventory_full') self.showToast('Inventory full!');
+              return;
             }
-            return;
+          } else {
+            if (!creative && self._countPlayerItem(give.id) < give.count) {
+              if (audio && typeof audio.playVillagerTrade === 'function') {
+                try { audio.playVillagerTrade(false); } catch (_) {}
+              }
+              return;
+            }
+            var reward = makeItem(receive.id, receive.count, receive.enchants);
+            if (!self._canFitFully(pSlots, 0, 36, reward)) {
+              if (audio && typeof audio.playVillagerTrade === 'function') {
+                try { audio.playVillagerTrade(false); } catch (_) {}
+              }
+              self.showToast('Inventory full!');
+              return;
+            }
+            if (!creative) {
+              if (!self._consumePlayerItem(give.id, give.count)) return;
+            }
+            self._insertIntoRange(pSlots, 0, 36, reward);
+            trade.uses = (trade.uses || 0) + 1;
           }
 
-          var reward = makeItem(receive.id, receive.count, receive.enchants);
-          if (!self._canFitFully(pSlots, 0, 36, reward)) {
-            if (audio && typeof audio.playVillagerTrade === 'function') {
-              try { audio.playVillagerTrade(false); } catch (_) {}
-            }
-            self.showToast('Inventory full!');
-            return;
-          }
-
-          if (!creative) {
-            if (!self._consumePlayerItem(give.id, give.count)) return;
-          }
-          self._insertIntoRange(pSlots, 0, 36, reward);
-          trade.uses = (trade.uses || 0) + 1;
           awardPlayerXP(curCtx, 3);
           if (audio && typeof audio.playVillagerTrade === 'function') {
             try { audio.playVillagerTrade(true); } catch (_) {}
           }
           if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
             try { MC.Advancements.emit('trade'); } catch (_) {}
+          }
+          if (MC.Shop && typeof MC.Shop.recordEvent === 'function') {
+            try { MC.Shop.recordEvent('trade', 1); } catch (_) {}
+          }
+          if (typeof self._activeVillagerTradeCb === 'function') {
+            try { self._activeVillagerTradeCb(trade, { ok: true }); } catch (_) {}
+          }
+          if (self.cb && typeof self.cb.onTradeCompleted === 'function') {
+            try { self.cb.onTradeCompleted(trade); } catch (_) {}
           }
           self._afterSlotMutation();
         });
@@ -4455,8 +4694,13 @@
       this._renderSlotEl(this.el.craft3Out, this.craftOutput);
     } else if (this.activeModal === 'chest' || this.activeModal === 'ender_chest') {
       var beC = this._getBlockEntity();
+      var slotCap = (this.activeModal === 'chest' && beC && Array.isArray(beC.slots) && beC.slots.length > 0 && beC.slots.length < 27)
+        ? beC.slots.length
+        : 27;
       for (var ch = 0; ch < 27; ch++) {
-        this._renderSlotEl(this.chestEls[ch], beC && beC.slots ? beC.slots[ch] : null);
+        var cEl = this.chestEls[ch];
+        if (cEl) cEl.classList.toggle('hidden', ch >= slotCap);
+        this._renderSlotEl(cEl, (ch < slotCap && beC && beC.slots) ? beC.slots[ch] : null);
       }
     } else if (this.activeModal === 'furnace') {
       this.updateLiveFurnace();
@@ -5089,11 +5333,13 @@
     if (!this.el.bossBar) return;
     if (boss && boss.hp > 0) {
       var bType = String(boss.type || '').toLowerCase();
-      var bName = boss.name || (bType === 'wither' ? 'Wither' : 'Ender Dragon');
+      var bName = boss.name || (bType === 'wither' ? 'Wither' : (bType === 'warden' ? 'Warden' : 'Ender Dragon'));
       var isWither = bType === 'wither' || bName.toLowerCase().indexOf('wither') !== -1;
-      var maxHp = boss.maxHp || (isWither ? 300 : 200);
+      var isWarden = bType === 'warden' || bName.toLowerCase().indexOf('warden') !== -1;
+      var maxHp = boss.maxHp || (isWarden ? 500 : (isWither ? 300 : 200));
       this.el.bossBar.classList.remove('hidden');
       this.el.bossBar.classList.toggle('wither-boss', isWither);
+      this.el.bossBar.classList.toggle('warden-boss', isWarden);
       if (this.el.bossBarName) this.el.bossBarName.textContent = bName;
       if (this.el.bossBarFill) {
         var bossPct = Math.max(0, Math.min(100, (boss.hp / maxHp) * 100));
@@ -5101,7 +5347,7 @@
       }
     } else {
       this.el.bossBar.classList.add('hidden');
-      this.el.bossBar.classList.remove('wither-boss');
+      this.el.bossBar.classList.remove('wither-boss', 'warden-boss');
     }
   };
 
@@ -5510,7 +5756,7 @@
         var pitchDeg = (data.pitch || 0) * 180 / Math.PI;
 
         var leftLines = [
-          'OpenVoxel v3.0 (WebGL2)',
+          'OpenVoxel v4.0 (WebGL2)',
           'FPS: ' + Math.round(data.fps || 0) + ' | Chunks: ' + (data.chunksLoaded || 0),
           'XYZ: ' + pos[0].toFixed(2) + ' / ' + pos[1].toFixed(2) + ' / ' + pos[2].toFixed(2),
           'Block: ' + bx + ' ' + by + ' ' + bz + ' | Chunk: ' + cx + ', ' + cz,
@@ -5544,6 +5790,975 @@
         if (this.el.f3Right) this.el.f3Right.innerHTML = rHtml;
       }
     }
+  };
+
+  // ==================== OPENVOXEL v4 MENUS, MODALS & HUD ====================
+
+  function copyTextToClipboard(text) {
+    if (!text) return Promise.resolve(false);
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(String(text)).then(function () { return true; }).catch(function () { return false; });
+    }
+    try {
+      if (typeof document !== 'undefined') {
+        var ta = document.createElement('textarea');
+        ta.value = String(text);
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand && document.execCommand('copy');
+        document.body.removeChild(ta);
+        return Promise.resolve(!!ok);
+      }
+    } catch (_) {}
+    return Promise.resolve(false);
+  }
+
+  function formatVcBadge(coins) {
+    var n = Math.max(0, Math.floor(Number(coins) || 0));
+    return n.toLocaleString() + ' VC';
+  }
+
+  UI.prototype._releasePointerLockIfActive = function () {
+    if (this.cb && typeof this.cb.onReleasePointerLock === 'function') {
+      try { this.cb.onReleasePointerLock(); } catch (_) {}
+      return;
+    }
+    if (typeof document !== 'undefined' && document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      try { document.exitPointerLock(); } catch (_) {}
+    }
+  };
+
+  UI.prototype._ensureV4DOM = function () {
+    if (typeof document === 'undefined' || !document || !document.body) return;
+    var self = this;
+
+    // 1. Inject OpenVoxel v4 dark glassmorphic styles (zero external URLs)
+    if (!document.getElementById('openvoxel-v4-ui-styles')) {
+      var st = document.createElement('style');
+      st.id = 'openvoxel-v4-ui-styles';
+      st.textContent = [
+        '#boss-bar.warden-boss #boss-bar-name{color:#67e8f9;text-shadow:0 0 10px rgba(34,211,238,0.65),2px 2px 0 #042f2e;}',
+        '#boss-bar.warden-boss #boss-bar-fill{background:linear-gradient(180deg,#22d3ee 0%,#0e7490 55%,#164e63 100%);}',
+        '.ov-vc-badge{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 7px;border-radius:999px;background:rgba(250,204,21,0.18);border:1px solid rgba(250,204,21,0.55);color:#fde047;font-size:10px;font-weight:700;letter-spacing:0.3px;vertical-align:middle;}',
+        '.ov-world-modes-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:4px;}',
+        '.ov-mode-pill{padding:6px 8px;border-radius:6px;border:1px solid rgba(148,163,184,0.32);background:rgba(15,23,42,0.72);color:#cbd5e1;font-size:11px;font-weight:600;cursor:pointer;text-align:left;transition:background .15s,border-color .15s,transform .1s;}',
+        '.ov-mode-pill:hover{border-color:rgba(96,165,250,0.7);background:rgba(30,41,59,0.88);}',
+        '.ov-mode-pill.selected{border-color:#38bdf8;background:rgba(14,116,144,0.42);color:#f8fafc;box-shadow:0 0 0 1px rgba(56,189,248,0.45) inset;}',
+        '.ov-mode-pill small{display:block;font-size:9px;font-weight:400;color:#94a3b8;margin-top:2px;line-height:1.25;}',
+        '.ov-preset-group{display:flex;gap:6px;}',
+        '.ov-preset-btn{padding:4px 10px;border-radius:5px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.72);color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;}',
+        '.ov-preset-btn.selected{border-color:#38bdf8;background:rgba(14,116,144,0.5);color:#fff;}',
+        '.ov-v4-overlay{position:fixed;inset:0;z-index:9400;background:rgba(6,10,18,0.78);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e2e8f0;}',
+        '.ov-v4-overlay.hidden{display:none!important;}',
+        '.ov-v4-modal{width:min(1040px,96vw);max-height:min(780px,92vh);background:linear-gradient(160deg,rgba(15,23,42,0.96),rgba(9,13,24,0.98));border:1px solid rgba(148,163,184,0.28);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,0.68);display:flex;flex-direction:column;overflow:hidden;}',
+        '.ov-v4-modal.compact{width:min(520px,94vw);}',
+        '.ov-v4-modal-hdr{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid rgba(148,163,184,0.18);background:rgba(15,23,42,0.65);}',
+        '.ov-v4-modal-title{margin:0;font-size:15px;font-weight:800;letter-spacing:0.3px;color:#f8fafc;}',
+        '.ov-v4-close{width:30px;height:30px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.8);color:#e2e8f0;font-size:18px;line-height:1;cursor:pointer;}',
+        '.ov-v4-close:hover{background:rgba(239,68,68,0.35);border-color:rgba(248,113,113,0.6);}',
+        '.ov-v4-modal-body{flex:1;overflow:auto;padding:14px 16px;}',
+        '.ov-v4-modal-body .ov-shop{max-height:calc(min(780px,92vh) - 86px);max-width:none;}',
+        '.ov-v4-btn{padding:6px 11px;border-radius:7px;border:1px solid rgba(148,163,184,0.32);background:rgba(30,41,59,0.85);color:#f1f5f9;font-size:12px;font-weight:600;cursor:pointer;}',
+        '.ov-v4-btn:hover{border-color:#60a5fa;background:rgba(37,99,235,0.32);}',
+        '.ov-v4-btn.primary{border-color:#22c55e;background:rgba(22,163,74,0.35);color:#dcfce7;}',
+        '.ov-v4-btn.accent{border-color:#38bdf8;background:rgba(2,132,199,0.38);color:#e0f2fe;}',
+        '.ov-v4-btn.danger{border-color:#f87171;background:rgba(220,38,38,0.32);color:#fee2e2;}',
+        '.ov-v4-input{background:rgba(15,23,42,0.9);border:1px solid rgba(148,163,184,0.32);border-radius:7px;color:#f8fafc;padding:6px 9px;font-size:12px;outline:none;}',
+        '.ov-bp-grid{display:grid;grid-template-columns:1.15fr 0.85fr;gap:14px;}',
+        '@media(max-width:780px){.ov-bp-grid{grid-template-columns:1fr;}}',
+        '.ov-bp-card{background:rgba(15,23,42,0.62);border:1px solid rgba(148,163,184,0.2);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;}',
+        '.ov-bp-list{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow:auto;}',
+        '.ov-bp-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.2);background:rgba(30,41,59,0.55);}',
+        '.ov-bp-item.active{border-color:#38bdf8;background:rgba(14,116,144,0.28);}',
+        '.ov-emote-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:6px 0;}',
+        '.ov-emote-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:14px 8px;border-radius:12px;border:1px solid rgba(148,163,184,0.28);background:rgba(30,41,59,0.68);color:#f8fafc;cursor:pointer;transition:transform .12s,border-color .15s,background .15s;}',
+        '.ov-emote-tile:hover{transform:translateY(-2px);border-color:#38bdf8;background:rgba(14,116,144,0.36);}',
+        '.ov-emote-icon{font-size:22px;font-weight:800;}',
+        '.ov-emote-name{font-size:12px;font-weight:700;text-align:center;}',
+        '.ov-emote-key{font-size:10px;color:#94a3b8;}',
+        '#ov-room-hud-pill{position:fixed;top:10px;right:12px;z-index:420;display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;background:rgba(10,16,28,0.78);backdrop-filter:blur(6px);border:1px solid rgba(56,189,248,0.42);color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:11px;font-weight:600;pointer-events:auto;box-shadow:0 6px 20px rgba(0,0,0,0.4);}',
+        '#ov-room-hud-pill.hidden{display:none!important;}',
+        '.ov-room-code{color:#38bdf8;font-weight:800;letter-spacing:1.2px;}',
+        '.ov-room-btn{padding:2px 7px;border-radius:999px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.85);color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;}',
+        '.ov-room-btn:hover{border-color:#38bdf8;}',
+        '.ov-room-btn.live{border-color:#22c55e;background:rgba(22,163,74,0.38);color:#bbf7d0;}',
+        '.ov-room-btn.muted{border-color:#f59e0b;background:rgba(217,119,6,0.32);color:#fef3c7;}',
+        '.ov-room-btn.leave{border-color:#f87171;background:rgba(220,38,38,0.28);color:#fecaca;}',
+        '#ov-minigame-hud{position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:410;padding:6px 14px;border-radius:999px;background:rgba(10,16,28,0.82);backdrop-filter:blur(6px);border:1px solid rgba(250,204,21,0.5);color:#fef08a;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:12px;font-weight:700;letter-spacing:0.3px;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);}',
+        '#ov-minigame-hud.hidden{display:none!important;}'
+      ].join('');
+      document.head.appendChild(st);
+    }
+
+    // 2. Title Screen: World Mode selector pills inside Create World form
+    if (this.el.createForm && !document.getElementById('ov-world-modes-field')) {
+      var modes = (MC.WorldModes && typeof MC.WorldModes.getModes === 'function')
+        ? MC.WorldModes.getModes()
+        : [
+          { id: 'default', name: 'Default', description: 'Standard 19-biome world' },
+          { id: 'superflat', name: 'Superflat', description: 'Flat creative canvas' },
+          { id: 'skyblock', name: 'Skyblock', description: 'Floating island challenge' },
+          { id: 'amplified', name: 'Amplified', description: 'Extreme dramatic peaks' }
+        ];
+      var wmField = document.createElement('div');
+      wmField.id = 'ov-world-modes-field';
+      wmField.className = 'form-field';
+      var wmLabel = document.createElement('span');
+      wmLabel.className = 'form-label';
+      wmLabel.textContent = 'World Mode';
+      wmField.appendChild(wmLabel);
+      var wmGrid = document.createElement('div');
+      wmGrid.id = 'ov-world-modes-grid';
+      wmGrid.className = 'ov-world-modes-grid';
+      for (var mi = 0; mi < modes.length; mi++) {
+        (function (m) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'ov-mode-pill' + (m.id === self.worldMode ? ' selected' : '');
+          btn.dataset.worldMode = m.id;
+          btn.innerHTML = '<span>' + escapeHtml(m.name || m.id) + '</span><small>' + escapeHtml(m.description || '') + '</small>';
+          btn.addEventListener('click', function () {
+            self._playClick();
+            self.worldMode = m.id;
+            self._syncWorldModePills();
+          });
+          wmGrid.appendChild(btn);
+        })(modes[mi]);
+      }
+      wmField.appendChild(wmGrid);
+      var submitBtn = document.getElementById('btn-create-world');
+      if (submitBtn && submitBtn.parentNode === this.el.createForm) {
+        this.el.createForm.insertBefore(wmField, submitBtn);
+      } else {
+        this.el.createForm.appendChild(wmField);
+      }
+      this.el.worldModesGrid = wmGrid;
+    }
+
+    // 3. Title Screen Quick-Launch v4 Buttons (Online Hub, Skin Studio, Voxel Market)
+    var qpRow = this.el.titleScreen ? this.el.titleScreen.querySelector('.quick-play-row') : null;
+    if (qpRow && !document.getElementById('btn-title-online-hub')) {
+      var btnTitleHub = document.createElement('button');
+      btnTitleHub.id = 'btn-title-online-hub';
+      btnTitleHub.type = 'button';
+      btnTitleHub.className = 'mc-btn mc-btn-accent';
+      btnTitleHub.textContent = 'Online Hub';
+      btnTitleHub.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onOpenOnlineHub === 'function') self.cb.onOpenOnlineHub('play');
+        else self.openOnlineHub('play');
+      });
+
+      var btnTitleSkins = document.createElement('button');
+      btnTitleSkins.id = 'btn-title-skin-studio';
+      btnTitleSkins.type = 'button';
+      btnTitleSkins.className = 'mc-btn';
+      btnTitleSkins.textContent = 'Skin Studio';
+      btnTitleSkins.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onOpenSkinStudio === 'function') self.cb.onOpenSkinStudio();
+        else self.openSkinStudio();
+      });
+
+      var btnTitleShop = document.createElement('button');
+      btnTitleShop.id = 'btn-title-shop';
+      btnTitleShop.type = 'button';
+      btnTitleShop.className = 'mc-btn';
+      btnTitleShop.innerHTML = 'Voxel Market <span class="ov-vc-badge js-vc-badge">0 VC</span>';
+      btnTitleShop.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onOpenShop === 'function') self.cb.onOpenShop('featured');
+        else self.openShop('featured');
+      });
+
+      qpRow.appendChild(btnTitleHub);
+      qpRow.appendChild(btnTitleSkins);
+      qpRow.appendChild(btnTitleShop);
+      this.el.btnTitleOnlineHub = btnTitleHub;
+      this.el.btnTitleSkinStudio = btnTitleSkins;
+      this.el.btnTitleShop = btnTitleShop;
+    }
+
+    // 4. Pause Menu v4 Quick-Launch Buttons + Share World Seed
+    var pStack = this.el.pauseMain ? this.el.pauseMain.querySelector('.pause-stack') : null;
+    if (pStack && !document.getElementById('btn-pause-online-hub')) {
+      var insertBeforeNode = this.el.btnOpenSettings || this.el.btnQuitTitle || null;
+
+      var btnPauseHub = document.createElement('button');
+      btnPauseHub.id = 'btn-pause-online-hub';
+      btnPauseHub.type = 'button';
+      btnPauseHub.className = 'mc-btn mc-btn-accent';
+      btnPauseHub.textContent = 'Online Hub';
+      btnPauseHub.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onOpenOnlineHub === 'function') self.cb.onOpenOnlineHub('play');
+        else self.openOnlineHub('play');
+      });
+
+      var btnPauseSkins = document.createElement('button');
+      btnPauseSkins.id = 'btn-pause-skin-studio';
+      btnPauseSkins.type = 'button';
+      btnPauseSkins.className = 'mc-btn';
+      btnPauseSkins.textContent = 'Skin Studio';
+      btnPauseSkins.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onOpenSkinStudio === 'function') self.cb.onOpenSkinStudio();
+        else self.openSkinStudio();
+      });
+
+      var btnPauseShop = document.createElement('button');
+      btnPauseShop.id = 'btn-pause-shop';
+      btnPauseShop.type = 'button';
+      btnPauseShop.className = 'mc-btn';
+      btnPauseShop.innerHTML = 'Voxel Market <span class="ov-vc-badge js-vc-badge">0 VC</span>';
+      btnPauseShop.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onOpenShop === 'function') self.cb.onOpenShop('featured');
+        else self.openShop('featured');
+      });
+
+      var btnPauseBp = document.createElement('button');
+      btnPauseBp.id = 'btn-pause-blueprints';
+      btnPauseBp.type = 'button';
+      btnPauseBp.className = 'mc-btn';
+      btnPauseBp.textContent = 'Blueprints (B)';
+      btnPauseBp.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onOpenBlueprints === 'function') self.cb.onOpenBlueprints();
+        else self.openBlueprintsPanel();
+      });
+
+      var btnShareSeed = document.createElement('button');
+      btnShareSeed.id = 'btn-pause-share-seed';
+      btnShareSeed.type = 'button';
+      btnShareSeed.className = 'mc-btn';
+      btnShareSeed.textContent = 'Share World Seed Link';
+      btnShareSeed.addEventListener('click', function () {
+        self._playClick();
+        var ctx = self._getGameCtx();
+        var seedVal = (ctx.world && ctx.world.seed != null)
+          ? ctx.world.seed
+          : (ctx.game && ctx.game.currentWorldMeta ? ctx.game.currentWorldMeta.seed : '');
+        var modeVal = (ctx.world && ctx.world.worldMode) || 'default';
+        var url = (MC.WorldModes && typeof MC.WorldModes.buildShareUrl === 'function')
+          ? MC.WorldModes.buildShareUrl({ seed: seedVal, mode: modeVal })
+          : ('?seed=' + encodeURIComponent(String(seedVal)) + '&mode=' + encodeURIComponent(modeVal));
+        copyTextToClipboard(url).then(function (ok) {
+          self.showToast(ok ? ('Copied seed link: ' + modeVal + ' / ' + seedVal) : ('Share URL: ' + url));
+        });
+      });
+
+      var pauseAdditions = [btnPauseHub, btnPauseSkins, btnPauseShop, btnPauseBp, btnShareSeed];
+      for (var pi = 0; pi < pauseAdditions.length; pi++) {
+        if (insertBeforeNode && insertBeforeNode.parentNode === pStack) {
+          pStack.insertBefore(pauseAdditions[pi], insertBeforeNode);
+        } else {
+          pStack.appendChild(pauseAdditions[pi]);
+        }
+      }
+      this.el.btnPauseOnlineHub = btnPauseHub;
+      this.el.btnPauseSkinStudio = btnPauseSkins;
+      this.el.btnPauseShop = btnPauseShop;
+      this.el.btnPauseBlueprints = btnPauseBp;
+      this.el.btnPauseShareSeed = btnShareSeed;
+    }
+
+    // 5. Settings: Graphics Preset (Low / Medium / High) selector
+    var optGrid = this.el.pauseSettings ? this.el.pauseSettings.querySelector('.options-grid') : null;
+    if (optGrid && !document.getElementById('ov-graphics-preset-row')) {
+      var gpRow = document.createElement('div');
+      gpRow.id = 'ov-graphics-preset-row';
+      gpRow.className = 'setting-toggle-row';
+      gpRow.innerHTML = '<span>Graphics Preset</span>';
+      var gpGroup = document.createElement('div');
+      gpGroup.className = 'ov-preset-group';
+      var presets = ['low', 'medium', 'high'];
+      for (var gi = 0; gi < presets.length; gi++) {
+        (function (pName) {
+          var pBtn = document.createElement('button');
+          pBtn.type = 'button';
+          pBtn.className = 'ov-preset-btn' + (self.graphicsPreset === pName ? ' selected' : '');
+          pBtn.dataset.preset = pName;
+          pBtn.textContent = pName.charAt(0).toUpperCase() + pName.slice(1);
+          pBtn.addEventListener('click', function () {
+            self._playClick();
+            self.graphicsPreset = pName;
+            if (MC.Graphics && typeof MC.Graphics.setPreset === 'function') {
+              MC.Graphics.setPreset(pName);
+            }
+            var cfg = (MC.Graphics && typeof MC.Graphics.getConfig === 'function') ? MC.Graphics.getConfig(pName) : null;
+            if (cfg) {
+              if (typeof cfg.renderDist === 'number') self.settings.renderDist = cfg.renderDist;
+              if (typeof cfg.clouds === 'boolean') self.settings.clouds = cfg.clouds;
+              if (typeof cfg.smoothLighting === 'boolean') self.settings.smoothLighting = cfg.smoothLighting;
+              if (typeof cfg.particles === 'boolean') self.settings.particles = cfg.particles;
+              self._syncSettingsUI();
+              self._saveSettings();
+            }
+            self._syncGraphicsPresetUI();
+            if (self.cb && typeof self.cb.onGraphicsPresetChange === 'function') {
+              self.cb.onGraphicsPresetChange(pName, cfg);
+            }
+            self.showToast('Graphics Preset: ' + pBtn.textContent);
+          });
+          gpGroup.appendChild(pBtn);
+        })(presets[gi]);
+      }
+      gpRow.appendChild(gpGroup);
+      optGrid.insertBefore(gpRow, optGrid.firstChild);
+      this.el.graphicsPresetGroup = gpGroup;
+    }
+
+    // 6. Modal Host Overlays (Generic v4 Glassmorphic Modal + Online Hub Host)
+    if (!document.getElementById('ov-v4-modal-overlay')) {
+      var overlay = document.createElement('div');
+      overlay.id = 'ov-v4-modal-overlay';
+      overlay.className = 'ov-v4-overlay hidden';
+      overlay.innerHTML =
+        '<div id="ov-v4-modal-card" class="ov-v4-modal">' +
+          '<div class="ov-v4-modal-hdr">' +
+            '<h3 id="ov-v4-modal-title" class="ov-v4-modal-title">OpenVoxel</h3>' +
+            '<button id="ov-v4-modal-close" type="button" class="ov-v4-close" title="Close (Esc)">&times;</button>' +
+          '</div>' +
+          '<div id="ov-v4-modal-body" class="ov-v4-modal-body"></div>' +
+        '</div>';
+      overlay.addEventListener('mousedown', function (e) {
+        if (e.target === overlay) self.closeV4Modal();
+      });
+      document.body.appendChild(overlay);
+      this.el.v4Overlay = overlay;
+      this.el.v4ModalCard = document.getElementById('ov-v4-modal-card');
+      this.el.v4ModalTitle = document.getElementById('ov-v4-modal-title');
+      this.el.v4ModalBody = document.getElementById('ov-v4-modal-body');
+      this.el.v4ModalClose = document.getElementById('ov-v4-modal-close');
+      if (this.el.v4ModalClose) {
+        this.el.v4ModalClose.addEventListener('click', function () {
+          self._playClick();
+          self.closeV4Modal();
+        });
+      }
+    }
+
+    if (!document.getElementById('ov-online-hub-host')) {
+      var hubHost = document.createElement('div');
+      hubHost.id = 'ov-online-hub-host';
+      document.body.appendChild(hubHost);
+      this.el.onlineHubHost = hubHost;
+    }
+
+    // 7. In-Game Online Room HUD Pill & Mini-Game Banner
+    var hudParent = this.el.hud || document.body;
+    if (!document.getElementById('ov-room-hud-pill')) {
+      var pill = document.createElement('div');
+      pill.id = 'ov-room-hud-pill';
+      pill.className = 'hidden';
+      pill.innerHTML =
+        '<span class="ov-room-code" id="ov-room-hud-code">----</span>' +
+        '<span id="ov-room-hud-players">1p</span>' +
+        '<button type="button" class="ov-room-btn" id="ov-room-copy-invite" title="Copy Room Invite Link">Invite</button>' +
+        '<button type="button" class="ov-room-btn" id="ov-room-voice-toggle" title="Toggle Voice / PTT (V) / Mute (M)">Mic: Off</button>' +
+        '<button type="button" class="ov-room-btn leave" id="ov-room-leave-btn" title="Leave Online Room">Leave</button>';
+      hudParent.appendChild(pill);
+      this.el.roomHudPill = pill;
+      this.el.roomHudCode = document.getElementById('ov-room-hud-code');
+      this.el.roomHudPlayers = document.getElementById('ov-room-hud-players');
+      this.el.roomCopyInvite = document.getElementById('ov-room-copy-invite');
+      this.el.roomVoiceToggle = document.getElementById('ov-room-voice-toggle');
+      this.el.roomLeaveBtn = document.getElementById('ov-room-leave-btn');
+
+      if (this.el.roomCopyInvite) {
+        this.el.roomCopyInvite.addEventListener('click', function () {
+          self._playClick();
+          var st = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
+          var code = (st && (st.roomCode || st.room)) || '';
+          var ctx = self._getGameCtx();
+          var seedVal = ctx.world && ctx.world.seed != null ? ctx.world.seed : undefined;
+          var modeVal = (ctx.world && ctx.world.worldMode) || 'default';
+          var shareUrl = (MC.WorldModes && typeof MC.WorldModes.buildShareUrl === 'function')
+            ? MC.WorldModes.buildShareUrl({ room: code, seed: seedVal, mode: modeVal })
+            : ('?room=' + encodeURIComponent(code));
+          copyTextToClipboard(shareUrl).then(function (ok) {
+            self.showToast(ok ? ('Copied room invite link (' + code + ')!') : ('Invite link: ' + shareUrl));
+          });
+        });
+      }
+      if (this.el.roomVoiceToggle) {
+        this.el.roomVoiceToggle.addEventListener('click', function () {
+          self._playClick();
+          if (self.cb && typeof self.cb.onToggleVoice === 'function') {
+            self.cb.onToggleVoice();
+          } else if (MC.Voice) {
+            var vst = typeof MC.Voice.getState === 'function' ? MC.Voice.getState() : null;
+            if (!vst || !vst.enabled) {
+              if (typeof MC.Voice.enable === 'function') MC.Voice.enable({ mode: 'ptt' });
+            } else if (typeof MC.Voice.toggleMute === 'function') {
+              MC.Voice.toggleMute();
+            }
+          }
+        });
+      }
+      if (this.el.roomLeaveBtn) {
+        this.el.roomLeaveBtn.addEventListener('click', function () {
+          self._playClick();
+          if (self.cb && typeof self.cb.onLeaveRoom === 'function') {
+            self.cb.onLeaveRoom();
+          } else if (MC.Multiplayer && typeof MC.Multiplayer.leaveRoom === 'function') {
+            MC.Multiplayer.leaveRoom();
+          }
+        });
+      }
+    }
+
+    if (!document.getElementById('ov-minigame-hud')) {
+      var mgHud = document.createElement('div');
+      mgHud.id = 'ov-minigame-hud';
+      mgHud.className = 'hidden';
+      hudParent.appendChild(mgHud);
+      this.el.minigameHud = mgHud;
+    }
+
+    // 8. Live subscriptions for VC Coin badges & Voice HUD status
+    if (MC.Shop && typeof MC.Shop.subscribe === 'function' && !this._shopUnsub) {
+      this._shopUnsub = MC.Shop.subscribe(function () {
+        self._refreshV4Badges();
+      });
+    }
+    if (MC.Voice && typeof MC.Voice.onStateChange === 'function' && !this._voiceUnsub) {
+      this._voiceUnsub = MC.Voice.onStateChange(function (vst) {
+        var mpSt = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
+        self.updateRoomHud(mpSt, vst);
+      });
+    }
+    this._refreshV4Badges();
+    this._syncGraphicsPresetUI();
+  };
+
+  UI.prototype._syncWorldModePills = function () {
+    if (!this.el.worldModesGrid) return;
+    var btns = this.el.worldModesGrid.querySelectorAll('.ov-mode-pill');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('selected', btns[i].dataset.worldMode === this.worldMode);
+    }
+  };
+
+  UI.prototype._syncGraphicsPresetUI = function () {
+    if (!this.el.graphicsPresetGroup) return;
+    var cur = this.graphicsPreset || 'medium';
+    var btns = this.el.graphicsPresetGroup.querySelectorAll('.ov-preset-btn');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('selected', btns[i].dataset.preset === cur);
+    }
+  };
+
+  UI.prototype._refreshV4Badges = function () {
+    if (typeof document === 'undefined') return;
+    var bal = (MC.Shop && typeof MC.Shop.getBalance === 'function') ? MC.Shop.getBalance() : 0;
+    var label = formatVcBadge(bal);
+    var badges = document.querySelectorAll('.js-vc-badge');
+    for (var i = 0; i < badges.length; i++) {
+      badges[i].textContent = label;
+    }
+  };
+
+  UI.prototype.setCreateWorldParams = function (params) {
+    if (!params || typeof params !== 'object') return;
+    if (params.seed != null && this.el.newWorldSeed) {
+      this.el.newWorldSeed.value = String(params.seed);
+    }
+    if (params.mode) {
+      var norm = (MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function')
+        ? MC.WorldModes.normalizeMode(params.mode)
+        : String(params.mode).toLowerCase();
+      this.worldMode = norm;
+      this._syncWorldModePills();
+    }
+  };
+
+  UI.prototype.isV4ModalOpen = function () {
+    return !!this._v4ModalActive;
+  };
+
+  UI.prototype._prepareOpenV4Modal = function (name, title, compact) {
+    if (this._v4ModalActive) {
+      this._cleanupV4ModalMounts();
+    } else {
+      this._v4ModalReturnScreen = (this.screen === 'title' || this.screen === 'pause') ? this.screen : 'playing';
+    }
+    if (this.screen === 'modal') {
+      this._returnTempItemsToPlayer();
+      this.activeModal = null;
+      this.activeBlockPos = null;
+    }
+    this._releasePointerLockIfActive();
+    this._v4ModalActive = name;
+    if (this.el.crosshair) this.el.crosshair.classList.remove('visible');
+    if (name !== 'online_hub' && this.el.v4Overlay) {
+      if (this.el.v4ModalCard) this.el.v4ModalCard.classList.toggle('compact', !!compact);
+      if (this.el.v4ModalTitle) this.el.v4ModalTitle.textContent = title || 'OpenVoxel';
+      if (this.el.v4ModalBody) this.el.v4ModalBody.innerHTML = '';
+      this.el.v4Overlay.classList.remove('hidden');
+    } else if (this.el.v4Overlay) {
+      this.el.v4Overlay.classList.add('hidden');
+    }
+  };
+
+  UI.prototype._cleanupV4ModalMounts = function () {
+    if (this._skinStudioHandle && typeof this._skinStudioHandle.unmount === 'function') {
+      try { this._skinStudioHandle.unmount(); } catch (_) {}
+    }
+    this._skinStudioHandle = null;
+    if (this._shopHandle && typeof this._shopHandle.unmount === 'function') {
+      try { this._shopHandle.unmount(); } catch (_) {}
+    }
+    this._shopHandle = null;
+    if (this._hubController && this._v4ModalActive === 'online_hub') {
+      var el = typeof this._hubController.getElement === 'function' ? this._hubController.getElement() : null;
+      if (el) el.classList.remove('open');
+    }
+    if (this.el.v4ModalBody) this.el.v4ModalBody.innerHTML = '';
+    if (this.el.v4Overlay) this.el.v4Overlay.classList.add('hidden');
+  };
+
+  UI.prototype.closeV4Modal = function () {
+    if (!this._v4ModalActive) return;
+    this._cleanupV4ModalMounts();
+    var ret = this._v4ModalReturnScreen || 'playing';
+    this._v4ModalActive = null;
+    this._v4ModalReturnScreen = 'playing';
+    this.setScreen(ret);
+    if (ret === 'playing' && this.cb && typeof this.cb.onCloseOverlay === 'function') {
+      this.cb.onCloseOverlay();
+    }
+  };
+
+  UI.prototype.openOnlineHub = function (tab) {
+    if (!MC.Platform || typeof MC.Platform.mountHub !== 'function') {
+      this.showToast('Online Platform module unavailable.');
+      return;
+    }
+    var self = this;
+    this._prepareOpenV4Modal('online_hub', 'Online Hub', false);
+    if (!this._hubController) {
+      this._hubController = MC.Platform.mountHub(this.el.onlineHubHost || document.body, {
+        onJoinRoom: function (code, roomInfo) {
+          self._v4ModalActive = null;
+          if (self.cb && typeof self.cb.onJoinOnlineRoom === 'function') {
+            self.cb.onJoinOnlineRoom(code, roomInfo);
+          }
+        },
+        onHostRoom: function (opts) {
+          self._v4ModalActive = null;
+          if (self.cb && typeof self.cb.onHostOnlineRoom === 'function') {
+            self.cb.onHostOnlineRoom(opts);
+          }
+        },
+        onQuickMatch: function (roomInfo) {
+          self._v4ModalActive = null;
+          if (self.cb && typeof self.cb.onJoinOnlineRoom === 'function' && roomInfo && roomInfo.code) {
+            self.cb.onJoinOnlineRoom(roomInfo.code, roomInfo);
+          }
+        },
+        onStartMiniGame: function (modeId) {
+          self._v4ModalActive = null;
+          if (self.cb && typeof self.cb.onStartMiniGame === 'function') {
+            self.cb.onStartMiniGame(modeId);
+          }
+        },
+        onImportSkin: function (item) {
+          if (self.cb && typeof self.cb.onImportGallerySkin === 'function') {
+            self.cb.onImportGallerySkin(item);
+          }
+        },
+        onImportBlueprint: function (item) {
+          if (self.cb && typeof self.cb.onImportGalleryBlueprint === 'function') {
+            self.cb.onImportGalleryBlueprint(item);
+          }
+        },
+        onAuthChange: function (user) {
+          if (self.cb && typeof self.cb.onPlatformAuthChange === 'function') {
+            self.cb.onPlatformAuthChange(user);
+          }
+        },
+        onGetGuestData: function () {
+          if (self.cb && typeof self.cb.onGetPlatformGuestData === 'function') {
+            return self.cb.onGetPlatformGuestData();
+          }
+          return {
+            coins: (MC.Shop && typeof MC.Shop.getBalance === 'function') ? MC.Shop.getBalance() : 0,
+            shopState: (MC.Shop && typeof MC.Shop.serializeState === 'function') ? MC.Shop.serializeState() : null
+          };
+        },
+        onNotify: function (msg) {
+          if (msg) self.showToast(msg);
+        },
+        onClose: function () {
+          if (self._v4ModalActive === 'online_hub') {
+            self.closeV4Modal();
+          }
+        }
+      });
+    }
+    this._hubController.open(tab || 'play');
+  };
+
+  UI.prototype.openSkinStudio = function () {
+    if (!MC.SkinStudio || typeof MC.SkinStudio.mount !== 'function') {
+      this.showToast('Skin Studio module unavailable.');
+      return;
+    }
+    var self = this;
+    this._prepareOpenV4Modal('skin_studio', 'Skin Studio & Wardrobe', false);
+    this._skinStudioHandle = MC.SkinStudio.mount(this.el.v4ModalBody, {
+      onSave: function (skinObj) {
+        self.showToast('Saved skin "' + ((skinObj && skinObj.name) || 'Custom Skin') + '"!');
+        if (self.cb && typeof self.cb.onSkinStudioEquip === 'function') {
+          self.cb.onSkinStudioEquip(skinObj);
+        }
+      },
+      onEquip: function (skinObj) {
+        self.showToast('Equipped skin "' + ((skinObj && skinObj.name) || 'Custom Skin') + '"!');
+        if (self.cb && typeof self.cb.onSkinStudioEquip === 'function') {
+          self.cb.onSkinStudioEquip(skinObj);
+        }
+      },
+      onPublish: function (payload) {
+        if (self.cb && typeof self.cb.onPublishSkin === 'function') {
+          self.cb.onPublishSkin(payload);
+        } else if (MC.Platform && typeof MC.Platform.publishToGallery === 'function') {
+          MC.Platform.publishToGallery({
+            kind: 'skin',
+            title: (payload && payload.name) || 'Custom Skin',
+            data: payload && payload.compactJSON,
+            thumbnail: payload && payload.pngDataUrl
+          }).then(function (r) {
+            self.showToast(r && r.ok ? 'Published skin to Community Gallery!' : ((r && r.error) || 'Sign in via Online Hub to publish skins.'));
+          });
+        }
+      },
+      onClose: function () {
+        self.closeV4Modal();
+      }
+    });
+  };
+
+  UI.prototype.openShop = function (tab) {
+    if (!MC.Shop || typeof MC.Shop.mount !== 'function') {
+      this.showToast('Voxel Market module unavailable.');
+      return;
+    }
+    var self = this;
+    this._prepareOpenV4Modal('shop', 'Voxel Market \u2014 Cosmetics & Blueprints', false);
+    this._shopHandle = MC.Shop.mount(this.el.v4ModalBody, {
+      initialTab: tab || 'featured',
+      onClose: function () {
+        self.closeV4Modal();
+      },
+      onUseBlueprint: function (bpItem) {
+        self.closeV4Modal();
+        if (self.cb && typeof self.cb.onUseShopBlueprint === 'function') {
+          self.cb.onUseShopBlueprint(bpItem);
+        }
+      }
+    });
+  };
+
+  UI.prototype.openBlueprintsPanel = function (opts) {
+    if (!MC.Blueprints) {
+      this.showToast('Blueprints module unavailable.');
+      return;
+    }
+    var self = this;
+    var o = opts || {};
+    this._prepareOpenV4Modal('blueprints', 'Blueprints Studio (B)', false);
+    var body = this.el.v4ModalBody;
+    if (!body) return;
+
+    function renderPanel() {
+      var list = typeof MC.Blueprints.getAll === 'function' ? MC.Blueprints.getAll() : [];
+      var state = (typeof o.getState === 'function') ? o.getState() : (self.cb && typeof self.cb.getBlueprintState === 'function' ? self.cb.getBlueprintState() : {});
+      var activeId = state && state.activeBlueprint ? state.activeBlueprint.id : null;
+      var pos1 = state && state.pos1 ? state.pos1.join(', ') : 'Not set';
+      var pos2 = state && state.pos2 ? state.pos2.join(', ') : 'Not set';
+      var rotDeg = ((state && state.rotation) || 0) * 90;
+      var undoCount = (state && state.undoCount) || 0;
+
+      var itemsHtml = '';
+      for (var i = 0; i < list.length; i++) {
+        var bp = list[i];
+        var isAct = bp.id === activeId;
+        var dims = bp.size ? (bp.size[0] + 'x' + bp.size[1] + 'x' + bp.size[2]) : '?';
+        var bCount = Array.isArray(bp.blocks) ? bp.blocks.length : 0;
+        itemsHtml +=
+          '<div class="ov-bp-item' + (isAct ? ' active' : '') + '">' +
+            '<div>' +
+              '<strong>' + escapeHtml(bp.name || bp.id) + '</strong>' +
+              (bp.builtin ? ' <span style="font-size:10px;color:#38bdf8;">[Built-in]</span>' : ' <span style="font-size:10px;color:#a7f3d0;">[Saved]</span>') +
+              '<div style="font-size:11px;color:#94a3b8;">' + escapeHtml(dims + ' \u00B7 ' + bCount + ' blocks') + '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:5px;flex-wrap:wrap;">' +
+              '<button type="button" class="ov-v4-btn accent" data-bp-act="select" data-bp-id="' + escapeHtml(bp.id) + '">' + (isAct ? 'Selected' : 'Preview') + '</button>' +
+              '<button type="button" class="ov-v4-btn" data-bp-act="export" data-bp-id="' + escapeHtml(bp.id) + '">JSON</button>' +
+              '<button type="button" class="ov-v4-btn primary" data-bp-act="publish" data-bp-id="' + escapeHtml(bp.id) + '">Publish</button>' +
+              (!bp.builtin ? '<button type="button" class="ov-v4-btn danger" data-bp-act="delete" data-bp-id="' + escapeHtml(bp.id) + '">Del</button>' : '') +
+            '</div>' +
+          '</div>';
+      }
+
+      body.innerHTML =
+        '<div class="ov-bp-grid">' +
+          '<div class="ov-bp-card">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;">' +
+              '<strong>Blueprint Library (' + list.length + ')</strong>' +
+              '<div style="display:flex;gap:6px;">' +
+                '<button type="button" class="ov-v4-btn" data-bp-act="rotate">Rotate (R): ' + rotDeg + '&deg;</button>' +
+                '<button type="button" class="ov-v4-btn primary" data-bp-act="paste">Paste Now</button>' +
+                '<button type="button" class="ov-v4-btn danger" data-bp-act="undo">Undo (' + undoCount + ')</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="ov-bp-list">' + (itemsHtml || '<div style="color:#94a3b8;font-size:12px;">No blueprints available.</div>') + '</div>' +
+            '<div style="font-size:11px;color:#94a3b8;">Tip: Select a blueprint to preview a live hologram in-world. Press <strong>R</strong> to rotate, <strong>Right-Click / Enter</strong> to paste, <strong>Ctrl+Z</strong> to undo.</div>' +
+          '</div>' +
+          '<div class="ov-bp-card">' +
+            '<strong>Capture Region from World</strong>' +
+            '<div style="font-size:11px;color:#94a3b8;">Pos 1: <strong style="color:#e2e8f0;">' + escapeHtml(pos1) + '</strong> &middot; Pos 2: <strong style="color:#e2e8f0;">' + escapeHtml(pos2) + '</strong></div>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+              '<button type="button" class="ov-v4-btn" data-bp-act="set-pos1">Set Pos 1 (Here)</button>' +
+              '<button type="button" class="ov-v4-btn" data-bp-act="set-pos2">Set Pos 2 (Here)</button>' +
+            '</div>' +
+            '<div style="display:flex;gap:6px;">' +
+              '<input id="ov-bp-name-input" class="ov-v4-input" style="flex:1;" placeholder="Blueprint name" value="My Structure">' +
+              '<button type="button" class="ov-v4-btn primary" data-bp-act="capture">Capture</button>' +
+            '</div>' +
+            '<strong style="margin-top:6px;">JSON Import / Export</strong>' +
+            '<textarea id="ov-bp-json-box" class="ov-v4-input" rows="5" spellcheck="false" placeholder="Paste blueprint JSON here to import, or click JSON on any blueprint to export..."></textarea>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+              '<button type="button" class="ov-v4-btn accent" data-bp-act="import">Import JSON</button>' +
+              '<button type="button" class="ov-v4-btn" data-bp-act="clear-preview">Clear Preview</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+
+    body.onclick = function (e) {
+      var btn = e.target && e.target.closest ? e.target.closest('[data-bp-act]') : null;
+      if (!btn) return;
+      self._playClick();
+      var act = btn.getAttribute('data-bp-act');
+      var bpId = btn.getAttribute('data-bp-id');
+
+      if (act === 'select' && bpId) {
+        var chosen = MC.Blueprints.getById(bpId);
+        if (chosen && self.cb && typeof self.cb.onSelectBlueprint === 'function') {
+          self.cb.onSelectBlueprint(chosen);
+        }
+        self.closeV4Modal();
+        return;
+      }
+      if (act === 'rotate') {
+        if (self.cb && typeof self.cb.onRotateBlueprint === 'function') self.cb.onRotateBlueprint();
+        renderPanel();
+        return;
+      }
+      if (act === 'paste') {
+        if (self.cb && typeof self.cb.onPasteBlueprint === 'function') self.cb.onPasteBlueprint();
+        self.closeV4Modal();
+        return;
+      }
+      if (act === 'undo') {
+        if (self.cb && typeof self.cb.onUndoBlueprint === 'function') self.cb.onUndoBlueprint();
+        renderPanel();
+        return;
+      }
+      if (act === 'set-pos1') {
+        if (self.cb && typeof self.cb.onBlueprintSetPos === 'function') self.cb.onBlueprintSetPos(1);
+        renderPanel();
+        return;
+      }
+      if (act === 'set-pos2') {
+        if (self.cb && typeof self.cb.onBlueprintSetPos === 'function') self.cb.onBlueprintSetPos(2);
+        renderPanel();
+        return;
+      }
+      if (act === 'capture') {
+        var nameInput = document.getElementById('ov-bp-name-input');
+        var bpName = (nameInput && nameInput.value.trim()) || 'My Structure';
+        if (self.cb && typeof self.cb.onBlueprintCapture === 'function') {
+          self.cb.onBlueprintCapture(bpName);
+        }
+        renderPanel();
+        return;
+      }
+      if (act === 'export' && bpId) {
+        var expBp = MC.Blueprints.getById(bpId);
+        if (expBp) {
+          var str = MC.Blueprints.serialize(expBp);
+          var box = document.getElementById('ov-bp-json-box');
+          if (box) box.value = str;
+          copyTextToClipboard(str).then(function (ok) {
+            self.showToast(ok ? ('Copied "' + expBp.name + '" JSON to clipboard!') : 'Blueprint JSON exported below.');
+          });
+        }
+        return;
+      }
+      if (act === 'import') {
+        var impBox = document.getElementById('ov-bp-json-box');
+        var raw = impBox ? impBox.value.trim() : '';
+        if (!raw) { self.showToast('Paste blueprint JSON first.'); return; }
+        try {
+          var parsed = MC.Blueprints.deserialize(raw);
+          MC.Blueprints.saveUserBlueprint(parsed);
+          if (self.cb && typeof self.cb.onSelectBlueprint === 'function') {
+            self.cb.onSelectBlueprint(parsed);
+          }
+          self.showToast('Imported blueprint "' + parsed.name + '"!');
+          renderPanel();
+        } catch (err) {
+          self.showToast('Invalid blueprint JSON: ' + (err && err.message ? err.message : 'parse error'));
+        }
+        return;
+      }
+      if (act === 'publish' && bpId) {
+        var pubBp = MC.Blueprints.getById(bpId);
+        if (pubBp) {
+          if (self.cb && typeof self.cb.onPublishBlueprint === 'function') {
+            self.cb.onPublishBlueprint(pubBp);
+          } else if (MC.Platform && typeof MC.Platform.publishToGallery === 'function') {
+            MC.Platform.publishToGallery({
+              kind: 'blueprint',
+              title: pubBp.name || pubBp.id,
+              data: MC.Blueprints.serialize(pubBp)
+            }).then(function (r) {
+              if (r && r.ok) {
+                if (MC.Shop && typeof MC.Shop.recordEvent === 'function') MC.Shop.recordEvent('blueprint_publish', 1);
+                self.showToast('Published "' + pubBp.name + '" to Community Gallery!');
+              } else {
+                self.showToast((r && r.error) || 'Sign in via Online Hub to publish blueprints.');
+              }
+            });
+          }
+        }
+        return;
+      }
+      if (act === 'delete' && bpId) {
+        if (typeof MC.Blueprints.deleteUserBlueprint === 'function') {
+          MC.Blueprints.deleteUserBlueprint(bpId);
+          self.showToast('Deleted blueprint.');
+          renderPanel();
+        }
+        return;
+      }
+      if (act === 'clear-preview') {
+        if (self.cb && typeof self.cb.onSelectBlueprint === 'function') self.cb.onSelectBlueprint(null);
+        self.showToast('Cleared blueprint preview.');
+        renderPanel();
+      }
+    };
+
+    renderPanel();
+  };
+
+  UI.prototype.openEmoteWheel = function () {
+    var self = this;
+    this._prepareOpenV4Modal('emote_wheel', 'Emote Wheel (G)', true);
+    var body = this.el.v4ModalBody;
+    if (!body) return;
+
+    var emotes = [];
+    if (MC.Shop && typeof MC.Shop.getEquipped === 'function') {
+      var eq = MC.Shop.getEquipped();
+      if (eq && eq.specs && Array.isArray(eq.specs.emotes) && eq.specs.emotes.length > 0) {
+        emotes = eq.specs.emotes;
+      }
+    }
+    if (emotes.length === 0) {
+      emotes = [
+        { id: 'emote_wave', name: 'Wave', icon: 'W' },
+        { id: 'emote_cheer', name: 'Cheer', icon: 'C' },
+        { id: 'emote_dance', name: 'Dance', icon: 'D' },
+        { id: 'emote_salute', name: 'Salute', icon: 'S' },
+        { id: 'emote_backflip', name: 'Backflip', icon: 'B' },
+        { id: 'emote_sit', name: 'Sit', icon: 'R' }
+      ];
+    }
+
+    var grid = document.createElement('div');
+    grid.className = 'ov-emote-grid';
+    for (var i = 0; i < emotes.length; i++) {
+      (function (em, idx) {
+        var tile = document.createElement('button');
+        tile.type = 'button';
+        tile.className = 'ov-emote-tile';
+        var glyph = em.glyph || em.icon || (em.name ? em.name.charAt(0).toUpperCase() : '*');
+        tile.innerHTML =
+          '<span class="ov-emote-icon">' + escapeHtml(String(glyph)) + '</span>' +
+          '<span class="ov-emote-name">' + escapeHtml(em.name || em.id) + '</span>' +
+          '<span class="ov-emote-key">Press ' + (idx + 1) + '</span>';
+        tile.addEventListener('click', function () {
+          self._playClick();
+          self.closeV4Modal();
+          if (self.cb && typeof self.cb.onTriggerEmote === 'function') {
+            self.cb.onTriggerEmote(em.id, em);
+          }
+        });
+        grid.appendChild(tile);
+      })(emotes[i], i);
+    }
+    body.appendChild(grid);
+  };
+
+  UI.prototype.updateRoomHud = function (mpStatus, voiceState) {
+    if (!this.el.roomHudPill) return;
+    var connected = !!(mpStatus && mpStatus.connected && (mpStatus.roomCode || mpStatus.room));
+    this.el.roomHudPill.classList.toggle('hidden', !connected);
+    if (!connected) return;
+
+    var code = mpStatus.roomCode || mpStatus.room || 'ROOM';
+    var pCount = (Array.isArray(mpStatus.peers) ? mpStatus.peers.length : (mpStatus.peerCount || 0)) + 1;
+    if (this.el.roomHudCode) this.el.roomHudCode.textContent = String(code);
+    if (this.el.roomHudPlayers) this.el.roomHudPlayers.textContent = pCount + 'p';
+
+    if (this.el.roomVoiceToggle) {
+      var vst = voiceState || (MC.Voice && typeof MC.Voice.getState === 'function' ? MC.Voice.getState() : null);
+      this.el.roomVoiceToggle.classList.remove('live', 'muted');
+      if (!vst || !vst.enabled) {
+        this.el.roomVoiceToggle.textContent = 'Mic: Off';
+      } else if (vst.muted) {
+        this.el.roomVoiceToggle.textContent = 'Muted (M)';
+        this.el.roomVoiceToggle.classList.add('muted');
+      } else if (vst.transmitting) {
+        this.el.roomVoiceToggle.textContent = 'Speaking';
+        this.el.roomVoiceToggle.classList.add('live');
+      } else {
+        this.el.roomVoiceToggle.textContent = vst.mode === 'open' ? 'Mic: Open' : 'PTT (V)';
+        this.el.roomVoiceToggle.classList.add('live');
+      }
+    }
+  };
+
+  UI.prototype.updateMinigameHud = function (status) {
+    if (!this.el.minigameHud) return;
+    if (!status || !status.mode || status.phase === 'ended' || status.finished) {
+      if (status && status.winner) {
+        this.el.minigameHud.classList.remove('hidden');
+        this.el.minigameHud.textContent = String(status.mode || 'Match').toUpperCase() + ' \u2014 Winner: ' + status.winner + '!';
+        return;
+      }
+      this.el.minigameHud.classList.add('hidden');
+      return;
+    }
+    this.el.minigameHud.classList.remove('hidden');
+    var label = String(status.mode).replace(/_/g, ' ').toUpperCase();
+    var parts = [label];
+    if (status.theme) parts.push('Theme: ' + status.theme);
+    if (typeof status.timeRemaining === 'number' && isFinite(status.timeRemaining)) {
+      parts.push(formatDurationMSS(Math.max(0, status.timeRemaining)));
+    }
+    if (typeof status.aliveCount === 'number') {
+      parts.push('Alive: ' + status.aliveCount);
+    }
+    this.el.minigameHud.textContent = parts.join(' \u00B7 ');
   };
 
   UI.svgArmor = svgArmor;

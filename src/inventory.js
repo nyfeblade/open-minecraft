@@ -542,6 +542,60 @@
     return -1;
   };
 
+  Inventory.prototype.executeTrade = function(trade) {
+    if (!trade || typeof trade !== 'object' || !trade.give || !trade.receive) {
+      return { ok: false, reason: 'invalid_trade' };
+    }
+    var uses = typeof trade.uses === 'number' ? trade.uses : 0;
+    var maxUses = typeof trade.maxUses === 'number' ? trade.maxUses : Infinity;
+    if (uses >= maxUses) {
+      return { ok: false, reason: 'sold_out' };
+    }
+
+    var giveId = trade.give.id;
+    var giveCount = Math.floor(trade.give.count === undefined ? 1 : trade.give.count);
+    var recId = trade.receive.id;
+    var recCount = Math.floor(trade.receive.count === undefined ? 1 : trade.receive.count);
+    if (!giveId || !isFinite(giveCount) || giveCount <= 0 || !recId || !isFinite(recCount) || recCount <= 0) {
+      return { ok: false, reason: 'invalid_trade' };
+    }
+
+    if (!this.hasItem(giveId, giveCount)) {
+      return { ok: false, reason: 'insufficient_items' };
+    }
+
+    var recEnchants = trade.receive.enchants ? sanitizeEnchants(trade.receive.enchants) : undefined;
+    var recName = trade.receive.customName;
+
+    // Verify space after deducting trade.give (handles full inventory when trade.give frees a slot)
+    var tempSlots = new Array(this.size);
+    for (var i = 0; i < this.size; i++) {
+      tempSlots[i] = cloneSlot(this.slots[i]);
+    }
+    var rem = giveCount;
+    for (var j = 0; j < tempSlots.length && rem > 0; j++) {
+      var ts = tempSlots[j];
+      if (ts && matchesId(ts.id, giveId)) {
+        if (ts.count <= rem) {
+          rem -= ts.count;
+          tempSlots[j] = null;
+        } else {
+          ts.count -= rem;
+          rem = 0;
+        }
+      }
+    }
+    if (!canAddItemToSlots(tempSlots, recId, recCount, recEnchants, recName)) {
+      return { ok: false, reason: 'inventory_full' };
+    }
+
+    this.removeItem(giveId, giveCount);
+    this.addItem(recId, recCount, trade.receive.durability, recEnchants, recName);
+    trade.uses = uses + 1;
+    this.dirty = true;
+    return { ok: true };
+  };
+
   Inventory.prototype.getEnchantLevel = function(slot, enchantId) {
     if (!slot || !slot.enchants || !enchantId) return 0;
     var lvl = slot.enchants[String(enchantId).toLowerCase()];

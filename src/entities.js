@@ -25,7 +25,7 @@
     'pig', 'cow', 'sheep', 'chicken', 'wolf', 'horse', 'rabbit', 'squid', 'villager', 'iron_golem',
     'zombie', 'baby_zombie', 'chicken_jockey', 'skeleton', 'spider', 'creeper', 'enderman', 'slime', 'witch',
     'ghast', 'zombified_piglin', 'blaze', 'magma_cube', 'ender_dragon',
-    'wither_skeleton', 'wither'
+    'wither_skeleton', 'wither', 'warden'
   ];
 
   var MOB_SPECS = {
@@ -132,6 +132,10 @@
     wither: {
       passive: false, flying: true, fireImmune: true, isBoss: true, hw: 0.85, h: 3.50, maxHp: 300, speed: 6.5, fleeSpeed: 6.5,
       attackDmg: 8, chaseDist: 64, burnsInDay: false, knockbackResist: 0.9, xp: [50, 50]
+    },
+    warden: {
+      passive: false, isBoss: true, blind: true, hw: 0.62, h: 2.90, maxHp: 500, speed: 3.1, fleeSpeed: 4.5,
+      attackDmg: 16, chaseDist: 28, burnsInDay: false, knockbackResist: 1.0, xp: [80, 120]
     }
   };
 
@@ -305,17 +309,82 @@
     }
   }
 
-  function createVillagerTrades() {
+  var VILLAGER_PROFESSIONS = ['farmer', 'librarian', 'blacksmith', 'cleric', 'fletcher'];
+
+  function getVillagerTrades(villagerOrProf, seedOverride) {
     var I = getItems();
+    var B = getBlocks();
     var emerald = I.EMERALD || 176;
+    var prof = 'farmer';
+    var seed = 1;
+    if (typeof villagerOrProf === 'string') {
+      prof = villagerOrProf.toLowerCase();
+      seed = (typeof seedOverride === 'number' && isFinite(seedOverride)) ? Math.abs(seedOverride | 0) : 1;
+    } else if (villagerOrProf && typeof villagerOrProf === 'object') {
+      prof = String(villagerOrProf.profession || 'farmer').toLowerCase();
+      seed = Math.abs((villagerOrProf.tradeSeed || villagerOrProf.id || 1) | 0);
+    }
+    if (VILLAGER_PROFESSIONS.indexOf(prof) === -1) {
+      prof = VILLAGER_PROFESSIONS[seed % VILLAGER_PROFESSIONS.length];
+    }
+
+    if (prof === 'farmer') {
+      return [
+        { give: { id: I.WHEAT_ITEM || 178, count: 16 }, receive: { id: emerald, count: 1 }, maxUses: 16, uses: 0 },
+        { give: { id: I.CARROT || 180, count: 14 }, receive: { id: emerald, count: 1 }, maxUses: 16, uses: 0 },
+        { give: { id: emerald, count: 1 }, receive: { id: I.BREAD || 135, count: 6 }, maxUses: 16, uses: 0 },
+        { give: { id: emerald, count: 2 }, receive: { id: I.GLOW_BERRIES || 348, count: 4 }, maxUses: 12, uses: 0 },
+        { give: { id: emerald, count: 3 }, receive: { id: I.GOLDEN_CARROT || 305, count: 3 }, maxUses: 12, uses: 0 },
+        { give: { id: emerald, count: 5 }, receive: { id: I.GOLDEN_APPLE || 181, count: 1 }, maxUses: 6, uses: 0 }
+      ];
+    }
+    if (prof === 'librarian') {
+      var bookA = (seed % 2 === 0) ? { sharpness: 3 } : { efficiency: 3 };
+      var bookB = (seed % 3 === 0) ? { protection: 3 } : ((seed % 3 === 1) ? { fortune: 2 } : { unbreaking: 3 });
+      var libDisc = (seed % 2 === 0) ? (I.DISC_CAT || 342) : (I.DISC_MALL || 345);
+      return [
+        { give: { id: I.PAPER || 324, count: 18 }, receive: { id: emerald, count: 1 }, maxUses: 16, uses: 0 },
+        { give: { id: I.BOOK || 325, count: 3 }, receive: { id: emerald, count: 1 }, maxUses: 12, uses: 0 },
+        { give: { id: emerald, count: 8 }, receive: { id: I.ENCHANTED_BOOK || 326, count: 1, enchants: bookA }, maxUses: 6, uses: 0 },
+        { give: { id: emerald, count: 10 }, receive: { id: I.ENCHANTED_BOOK || 326, count: 1, enchants: bookB }, maxUses: 6, uses: 0 },
+        { give: { id: emerald, count: 4 }, receive: { id: B.BOOKSHELF || 57, count: 2 }, maxUses: 12, uses: 0 },
+        { give: { id: emerald, count: 7 }, receive: { id: libDisc, count: 1 }, maxUses: 3, uses: 0 }
+      ];
+    }
+    if (prof === 'blacksmith') {
+      return [
+        { give: { id: I.COAL || 101, count: 15 }, receive: { id: emerald, count: 1 }, maxUses: 16, uses: 0 },
+        { give: { id: I.IRON_INGOT || 102, count: 5 }, receive: { id: emerald, count: 1 }, maxUses: 12, uses: 0 },
+        { give: { id: emerald, count: 4 }, receive: { id: I.IRON_PICKAXE || 112, count: 1, enchants: { efficiency: 2 } }, maxUses: 6, uses: 0 },
+        { give: { id: emerald, count: 10 }, receive: { id: I.DIAMOND_SWORD || 125, count: 1, enchants: { sharpness: 2 } }, maxUses: 4, uses: 0 },
+        { give: { id: emerald, count: 12 }, receive: { id: I.DIAMOND_PICKAXE || 113, count: 1, enchants: { efficiency: 2, unbreaking: 1 } }, maxUses: 3, uses: 0 },
+        { give: { id: emerald, count: 11 }, receive: { id: I.DIAMOND_CHESTPLATE || 151, count: 1, enchants: { protection: 2 } }, maxUses: 3, uses: 0 }
+      ];
+    }
+    if (prof === 'cleric') {
+      return [
+        { give: { id: I.ROTTEN_FLESH || 163, count: 24 }, receive: { id: emerald, count: 1 }, maxUses: 16, uses: 0 },
+        { give: { id: I.GOLD_INGOT || 103, count: 4 }, receive: { id: emerald, count: 1 }, maxUses: 12, uses: 0 },
+        { give: { id: emerald, count: 2 }, receive: { id: I.REDSTONE || 105, count: 6 }, maxUses: 12, uses: 0 },
+        { give: { id: emerald, count: 3 }, receive: { id: I.AMETHYST_SHARD || 349, count: 4 }, maxUses: 10, uses: 0 },
+        { give: { id: emerald, count: 4 }, receive: { id: I.ENDER_PEARL || 167, count: 2 }, maxUses: 8, uses: 0 },
+        { give: { id: emerald, count: 6 }, receive: { id: I.EYE_OF_ENDER || 171, count: 1 }, maxUses: 6, uses: 0 }
+      ];
+    }
+    // fletcher
+    var fDisc = (seed % 2 === 0) ? (I.DISC_BLOCKS || 343) : (I.DISC_MELLOHI || 347);
     return [
-      { give: { id: I.WHEAT_ITEM || 178, count: 16 }, receive: { id: emerald, count: 1 }, maxUses: 12, uses: 0 },
-      { give: { id: I.COAL || 101, count: 15 }, receive: { id: emerald, count: 1 }, maxUses: 12, uses: 0 },
-      { give: { id: emerald, count: 4 }, receive: { id: I.IRON_PICKAXE || 112, count: 1, enchants: { efficiency: 2 } }, maxUses: 6, uses: 0 },
-      { give: { id: emerald, count: 6 }, receive: { id: I.EYE_OF_ENDER || 171, count: 1 }, maxUses: 8, uses: 0 },
-      { give: { id: emerald, count: 5 }, receive: { id: I.GOLDEN_APPLE || 181, count: 1 }, maxUses: 6, uses: 0 },
-      { give: { id: emerald, count: 10 }, receive: { id: I.DIAMOND_SWORD || 125, count: 1, enchants: { sharpness: 2 } }, maxUses: 3, uses: 0 }
+      { give: { id: I.STICK || 100, count: 28 }, receive: { id: emerald, count: 1 }, maxUses: 16, uses: 0 },
+      { give: { id: I.STRING || 165, count: 14 }, receive: { id: emerald, count: 1 }, maxUses: 12, uses: 0 },
+      { give: { id: emerald, count: 1 }, receive: { id: I.ARROW || 137, count: 16 }, maxUses: 16, uses: 0 },
+      { give: { id: emerald, count: 3 }, receive: { id: I.NETHER_QUARTZ || 351, count: 6 }, maxUses: 12, uses: 0 },
+      { give: { id: emerald, count: 6 }, receive: { id: I.BOW || 136, count: 1, enchants: { power: 2 } }, maxUses: 4, uses: 0 },
+      { give: { id: emerald, count: 7 }, receive: { id: fDisc, count: 1 }, maxUses: 3, uses: 0 }
     ];
+  }
+
+  function createVillagerTrades(profession, seed) {
+    return getVillagerTrades(profession || 'farmer', seed || 1);
   }
 
   var MEAT_ITEM_KEYS = [
@@ -794,6 +863,15 @@
     this._spawnTimer = 1.0;
     this._ambientTimer = 0.2;
     this._time = 0;
+    // v4 Deep Dark, Warden & Villager event state
+    this.playerDarknessTarget = 0;
+    this.playerDarknessTimer = 0;
+    this.shriekerWarnings = 0;
+    this.shriekerCooldown = 0;
+    this._shriekerDecayTimer = 0;
+    this._lastPlayerStepPos = null;
+    this._stepVibrationCooldown = 0;
+    this.recentEvents = [];
   }
 
   EntityManager.MAX_PASSIVE_MOBS = MAX_PASSIVE_MOBS;
@@ -801,6 +879,32 @@
   EntityManager.MAX_PARTICLES = MAX_PARTICLES;
   EntityManager.MOB_SPECS = MOB_SPECS;
   EntityManager.MOB_TYPES = ALL_MOB_TYPES;
+  EntityManager.VILLAGER_PROFESSIONS = VILLAGER_PROFESSIONS;
+  EntityManager.getVillagerTrades = getVillagerTrades;
+
+  EntityManager.prototype.getVillagerTrades = function (villager) {
+    if (villager && Array.isArray(villager.trades) && villager.trades.length > 0) {
+      return villager.trades;
+    }
+    var trades = getVillagerTrades(villager);
+    if (villager && typeof villager === 'object') {
+      villager.trades = trades;
+    }
+    return trades;
+  };
+
+  EntityManager.prototype._emitEntityEvent = function (type, payload) {
+    var ev = Object.assign({ type: type, time: this._time }, payload || {});
+    this.recentEvents.push(ev);
+    if (this.recentEvents.length > 32) this.recentEvents.shift();
+    if (typeof this.onEvent === 'function') {
+      try { this.onEvent(ev); } catch (_) {}
+    }
+    if (MC.Events && typeof MC.Events.emit === 'function') {
+      try { MC.Events.emit(type, ev); } catch (_) {}
+    }
+    return ev;
+  };
 
   EntityManager.prototype.getMobTypes = function () {
     return ALL_MOB_TYPES.slice();
@@ -868,7 +972,7 @@
     for (var i = 0; i < this.mobs.length; i++) {
       var m = this.mobs[i];
       if (!m.alive) continue;
-      if (m.type !== 'wither' && m.type !== 'ender_dragon') continue;
+      if (m.type !== 'wither' && m.type !== 'ender_dragon' && m.type !== 'warden') continue;
       var d = hasRef ? Math.hypot(m.x - rx, m.y - ry, m.z - rz) : i;
       if (d < bestDist) {
         bestDist = d;
@@ -877,12 +981,14 @@
     }
     if (!best) return null;
     return {
-      name: best.customName || (best.type === 'wither' ? 'Wither' : 'Ender Dragon'),
+      name: best.customName || (best.type === 'wither' ? 'Wither' : (best.type === 'warden' ? 'Warden' : 'Ender Dragon')),
       hp: Math.max(0, Math.ceil(best.hp)),
       maxHp: best.maxHp,
       type: best.type,
       invulnerable: !!best.invulnerable,
       witherArmor: !!best.witherArmor,
+      anger: best.type === 'warden' ? (best.anger || 0) : 0,
+      sonicCharge: best.type === 'warden' ? (best.sonicCharge || 0) : 0,
       mob: best
     };
   };
@@ -1094,9 +1200,23 @@
       mountType: key === 'chicken_jockey' ? 'chicken' : null,
       hasRider: key === 'chicken_jockey',
       hasMount: key === 'chicken_jockey',
-      // Villager trading
-      profession: key === 'villager' ? (o.profession || ['farmer', 'librarian', 'blacksmith', 'cleric'][Math.floor(Math.random() * 4)]) : null,
-      trades: key === 'villager' ? (Array.isArray(o.trades) ? o.trades : createVillagerTrades()) : null,
+      // Villager trading & home bell anchor
+      profession: key === 'villager' ? (o.profession || VILLAGER_PROFESSIONS[this._nextId % VILLAGER_PROFESSIONS.length]) : null,
+      tradeSeed: key === 'villager' ? (typeof o.tradeSeed === 'number' ? o.tradeSeed : this._nextId) : 0,
+      trades: null,
+      homeBell: o.homeBell ? { x: o.homeBell.x, y: o.homeBell.y, z: o.homeBell.z } : null,
+      hmmTimer: key === 'villager' ? randRange(3.5, 9.0) : 0,
+      // Warden Deep Dark boss state
+      anger: key === 'warden' ? (typeof o.anger === 'number' ? o.anger : 0) : 0,
+      investigatePos: null,
+      investigateTimer: 0,
+      sniffTimer: 0,
+      sniffCooldown: randRange(3.0, 6.0),
+      sonicCharge: 0,
+      sonicCooldown: 4.0,
+      sonicTarget: null,
+      heartbeatTimer: 1.0,
+      darknessPulseTimer: 1.5,
       // Ender Dragon boss state
       dragonPhase: 'orbit',
       orbitAngle: Math.random() * TWO_PI,
@@ -1105,7 +1225,7 @@
       stunTimer: 0,
       healingCrystal: null,
       dragonBreathCooldown: 4.0,
-      roarTimer: randRange(5.0, 10.0),
+      roarTimer: key === 'warden' ? (typeof o.roarTimer === 'number' ? o.roarTimer : 1.2) : randRange(5.0, 10.0),
       wingSoundTimer: 0.6,
       targetMob: null,
       // Persistent custom name (via Name Tag; prevents natural despawning)
@@ -1119,6 +1239,10 @@
       skullCooldown: 1.4,
       sideSkullCooldown: 2.2
     };
+
+    if (key === 'villager') {
+      mob.trades = Array.isArray(o.trades) ? o.trades : getVillagerTrades(mob);
+    }
 
     Object.defineProperty(mob, 'onFire', {
       enumerable: true,
@@ -2322,6 +2446,11 @@
       case 'wither':
         this.spawnDrop(mob.x, y, mob.z, I.NETHER_STAR || 320, 1);
         break;
+      case 'warden':
+        this.spawnDrop(mob.x, y, mob.z, B.SCULK_CATALYST || 189, 1);
+        this.spawnDrop(mob.x, y, mob.z, B.SCULK || 253, randInt(2, 4));
+        this.spawnDrop(mob.x, y, mob.z, I.ECHO_SHARD || 350, randInt(2, 4));
+        break;
       case 'ender_dragon':
         break;
       default:
@@ -2584,10 +2713,11 @@
     // 1. Villager trading
     if (mob.type === 'villager') {
       if (!Array.isArray(mob.trades) || mob.trades.length === 0) {
-        mob.trades = createVillagerTrades();
+        mob.trades = getVillagerTrades(mob);
       }
       playMobSfx(snd, 'villager', 'ambient', mob.x, mob.y + 1.5, mob.z);
-      return { action: 'trade', consumed: false, mob: mob, trades: mob.trades };
+      this._emitEntityEvent('villager_hmm', { mobId: mob.id, profession: mob.profession, x: mob.x, y: mob.y, z: mob.z, reason: 'trade' });
+      return { action: 'trade', consumed: false, mob: mob, profession: mob.profession, trades: mob.trades };
     }
 
     // 2. Wolf taming, healing/breeding, and sit toggle
@@ -3771,6 +3901,7 @@
     var isEnd = dim === 'end';
     var sunY = Math.sin((typeof dayTime === 'number' ? dayTime : 0.25) * TWO_PI);
     var isBrightDay = !isNether && !isEnd && sunY > 0.15;
+    var isNight = !isNether && !isEnd && sunY <= 0.05;
     var targetable = playerPos && isPlayerTargetable(player);
     var playerLook = targetable ? getPlayerLookDir(player) : null;
     var detectScale = getMobDetectScale(player);
@@ -4002,6 +4133,191 @@
             m.aiTimer = randRange(2.2, 5.0);
           }
           desiredSpeed = m.wanderMoving ? m.speed * 0.6 : 0;
+        }
+      } else if (m.type === 'villager') {
+        // v4 Villager AI: flee zombies/hostiles (especially at night), wander around village bell, emit villager_hmm
+        var threat = null;
+        var threatDist = 11.0;
+        for (var ti = 0; ti < this.mobs.length; ti++) {
+          var tm = this.mobs[ti];
+          if (!tm.alive || tm.passive) continue;
+          if (tm.type !== 'zombie' && tm.type !== 'baby_zombie' && tm.type !== 'chicken_jockey' && tm.type !== 'warden' && tm.type !== 'skeleton') continue;
+          var td = Math.hypot(tm.x - m.x, tm.y - m.y, tm.z - m.z);
+          if (td < threatDist) {
+            threatDist = td;
+            threat = tm;
+          }
+        }
+        m.hmmTimer = (m.hmmTimer || 0) - dt;
+        if (threat) {
+          // Sprint away from nearby undead/warden threat!
+          m.targetYaw = Math.atan2(m.x - threat.x, -(m.z - threat.z));
+          desiredSpeed = m.fleeSpeed;
+          m.panicTimer = Math.max(m.panicTimer, 1.5);
+          if (m.hmmTimer <= 0) {
+            m.hmmTimer = randRange(2.5, 4.5);
+            playMobSfx(audio, 'villager', 'hurt', m.x, m.y + 1.5, m.z);
+            this._emitEntityEvent('villager_hmm', { mobId: m.id, profession: m.profession, x: m.x, y: m.y, z: m.z, reason: 'flee' });
+          }
+        } else if (m.panicTimer > 0) {
+          desiredSpeed = m.fleeSpeed;
+          m.aiTimer -= dt;
+          if (m.aiTimer <= 0) {
+            m.aiTimer = randRange(0.4, 0.9);
+            m.targetYaw += randRange(-1.1, 1.1);
+          }
+        } else {
+          // Periodically emit friendly villager_hmm near player
+          if (m.hmmTimer <= 0) {
+            m.hmmTimer = randRange(6.0, 14.0);
+            if (playerPos && distToPlayer < 16) {
+              playMobSfx(audio, 'villager', 'ambient', m.x, m.y + 1.5, m.z);
+              this._emitEntityEvent('villager_hmm', { mobId: m.id, profession: m.profession, x: m.x, y: m.y, z: m.z, reason: 'ambient' });
+            }
+          }
+          // Anchor around village bell (if known, steer gently back when > 15 blocks away)
+          var bellDist = m.homeBell ? Math.hypot(m.homeBell.x - m.x, m.homeBell.z - m.z) : 0;
+          if (m.homeBell && bellDist > 15.0) {
+            m.targetYaw = Math.atan2(m.homeBell.x - m.x, -(m.homeBell.z - m.z));
+            desiredSpeed = m.speed * 0.85;
+          } else {
+            m.aiTimer -= dt;
+            if (m.aiTimer <= 0) {
+              if (playerPos && distToPlayer < 4.5) {
+                m.targetYaw = Math.atan2(pdx, -pdz);
+                m.wanderMoving = false;
+                m.aiTimer = randRange(1.5, 3.0);
+              } else {
+                m.wanderMoving = Math.random() < (isNight ? 0.35 : 0.70);
+                m.targetYaw = m.homeBell && Math.random() < 0.45
+                  ? Math.atan2(m.homeBell.x - m.x + randRange(-8, 8), -(m.homeBell.z - m.z + randRange(-8, 8)))
+                  : Math.random() * TWO_PI;
+                m.aiTimer = randRange(2.0, 4.8);
+              }
+            }
+            desiredSpeed = m.wanderMoving ? m.speed * 0.68 : 0;
+          }
+        }
+      } else if (m.type === 'warden') {
+        // v4 The Warden AI: blind vibration hunter, anger escalation, Darkness pulse, heartbeat, melee + piercing Sonic Boom!
+        m.anger = Math.max(0, (m.anger || 0) - dt * 2.2);
+        if (m.roarTimer > 0) m.roarTimer = Math.max(0, m.roarTimer - dt);
+        if (m.sniffTimer > 0) m.sniffTimer = Math.max(0, m.sniffTimer - dt);
+        if (m.investigateTimer > 0) m.investigateTimer = Math.max(0, m.investigateTimer - dt);
+        if (m.sonicCooldown > 0) m.sonicCooldown = Math.max(0, m.sonicCooldown - dt);
+        if (m.sniffCooldown > 0) m.sniffCooldown = Math.max(0, m.sniffCooldown - dt);
+
+        // Close-range proximity scent/touch detection even if silent
+        if (targetable && playerPos && distToPlayer <= 3.6) {
+          m.anger = Math.min(150, m.anger + dt * 55);
+          m.investigatePos = { x: playerPos[0], y: playerPos[1], z: playerPos[2] };
+          m.investigateTimer = 6.0;
+        }
+
+        // Darkness status pulse on nearby player (within 24 blocks)
+        m.darknessPulseTimer = (m.darknessPulseTimer || 0) - dt;
+        if (playerPos && distToPlayer <= 24 && m.darknessPulseTimer <= 0) {
+          m.darknessPulseTimer = 6.0;
+          this.playerDarknessTarget = 1.0;
+          this.playerDarknessTimer = Math.max(this.playerDarknessTimer || 0, 8.0);
+          if (player) {
+            player.darknessTarget = 1.0;
+            player.darknessTimer = Math.max(player.darknessTimer || 0, 8.0);
+          }
+          this._emitEntityEvent('warden_darkness', { mobId: m.id, x: m.x, y: m.y, z: m.z, intensity: 1.0 });
+        }
+
+        // Heartbeat audio cue & glowing sculk-heart particles (rate scales with anger!)
+        m.heartbeatTimer = (m.heartbeatTimer || 0) - dt;
+        if (m.heartbeatTimer <= 0) {
+          var angerFrac = clamp((m.anger || 0) / 150, 0, 1);
+          m.heartbeatTimer = 1.35 - angerFrac * 0.92;
+          if (playerPos && distToPlayer <= 32) {
+            if (audio && typeof audio.playWardenHeartbeat === 'function') {
+              try { audio.playWardenHeartbeat(m.x, m.y + 1.5, m.z, angerFrac); } catch (_) {}
+            } else {
+              playMobSfx(audio, 'warden', 'heartbeat', m.x, m.y + 1.5, m.z);
+            }
+            this._emitEntityEvent('warden_heartbeat', { mobId: m.id, anger: m.anger, x: m.x, y: m.y, z: m.z });
+            this._spawnWardenSculkPulse(m.x, m.y + 1.55, m.z, 3);
+          }
+        }
+
+        if (m.anger >= 80 && !m.angry) {
+          m.angry = true;
+          m.roarTimer = 1.5;
+          playMobSfx(audio, 'warden', 'roar', m.x, m.y + 2.4, m.z);
+          this._emitEntityEvent('warden_roar', { mobId: m.id, x: m.x, y: m.y, z: m.z });
+        } else if (m.anger < 35) {
+          m.angry = false;
+        }
+
+        // Sonic Boom charge & piercing beam execution
+        if (m.sonicCharge > 0) {
+          m.sonicCharge += dt * 0.62;
+          desiredSpeed = 0;
+          if (playerPos) m.targetYaw = Math.atan2(pdx, -pdz);
+          if (Math.random() < dt * 18) {
+            this._spawnWardenSculkPulse(m.x, m.y + 1.6, m.z, 2);
+          }
+          if (m.sonicCharge >= 1.0) {
+            m.sonicCharge = 0;
+            m.sonicCooldown = 5.5;
+            var stPos = m.sonicTarget || (playerPos ? [playerPos[0], playerPos[1] + 1.0, playerPos[2]] : null);
+            if (stPos) {
+              this._fireWardenSonicBoom(m, stPos, player, targetable, audio);
+            }
+            m.sonicTarget = null;
+          }
+        } else if (m.roarTimer > 0) {
+          desiredSpeed = 0;
+          if (playerPos) m.targetYaw = Math.atan2(pdx, -pdz);
+        } else if (m.angry && targetable && playerPos && distToPlayer <= m.chaseDist) {
+          m.targetYaw = Math.atan2(pdx, -pdz);
+          var verticalGap = Math.abs((playerPos[1] - m.y));
+          // Trigger Sonic Boom if target pillars up or kites at mid-range (3.8..18 blocks)
+          if (m.sonicCooldown <= 0 && distToPlayer <= 18.0 && (distToPlayer >= 3.8 || verticalGap >= 2.2)) {
+            m.sonicCharge = 0.05;
+            m.sonicTarget = [playerPos[0], playerPos[1] + 1.0, playerPos[2]];
+            desiredSpeed = 0;
+            playMobSfx(audio, 'warden', 'sonic_charge', m.x, m.y + 1.8, m.z);
+          } else {
+            desiredSpeed = distToPlayer > 2.1 ? m.fleeSpeed : 0;
+            if (distToPlayer <= 2.95 && m.attackCooldown <= 0) {
+              m.attackCooldown = 1.2;
+              m.attackAnim = 1.0;
+              var wInv = distToPlayer > 0.01 ? 1 / distToPlayer : 0;
+              applyPlayerDamage(player, m.attackDmg, [pdx * wInv, 1.4, pdz * wInv], audio, 'warden');
+              playMobSfx(audio, 'warden', 'attack', m.x, m.y + 1.8, m.z);
+            }
+          }
+        } else if (m.investigatePos && m.investigateTimer > 0) {
+          var idxX = m.investigatePos.x - m.x;
+          var idxZ = m.investigatePos.z - m.z;
+          var iDist = Math.hypot(idxX, idxZ);
+          m.targetYaw = Math.atan2(idxX, -idxZ);
+          desiredSpeed = iDist > 1.6 ? m.speed * 0.92 : 0;
+          if (iDist <= 1.8) {
+            m.sniffTimer = Math.max(m.sniffTimer, 1.1);
+          }
+        } else {
+          // Periodic blind sniffing toward nearby player/creatures within 20 blocks
+          if (m.sniffCooldown <= 0) {
+            m.sniffCooldown = randRange(4.5, 7.5);
+            m.sniffTimer = 1.4;
+            if (targetable && playerPos && distToPlayer <= 20) {
+              m.investigatePos = { x: playerPos[0], y: playerPos[1], z: playerPos[2] };
+              m.investigateTimer = 5.0;
+              m.anger = Math.min(150, m.anger + 20);
+            }
+          }
+          m.aiTimer -= dt;
+          if (m.aiTimer <= 0) {
+            m.wanderMoving = Math.random() < 0.55;
+            m.targetYaw = Math.random() * TWO_PI;
+            m.aiTimer = randRange(2.4, 5.2);
+          }
+          desiredSpeed = (m.sniffTimer > 0 || !m.wanderMoving) ? 0 : m.speed * 0.55;
         }
       } else if (m.passive) {
         // Breeding partner seek & baby birth!
@@ -4705,10 +5021,11 @@
           if (hitMob) break;
         }
 
-        // Hit solid block -> stick briefly
+        // Hit solid block -> stick briefly & emit vibration for Warden/Sculk
         if (isSolidBlock(world, nx, ny, nz)) {
           a.stuck = true;
           a.age = Math.max(a.age, a.maxAge - 3.0);
+          this.notifyVibration(nx, ny, nz, 1.15, 'arrow');
           break;
         }
 
@@ -5503,6 +5820,12 @@
       this._tryNaturalSpawning(activeWorld, playerPos, resolvedDayTime);
     }
 
+    // Drain village/structure pendingMobSpawns queued by newly generated chunks
+    this._drainPendingWorldSpawns(activeWorld, playerPos);
+
+    // Update Deep Dark Darkness pulse & Shrieker timers + player footstep vibrations
+    this._updateDeepDarkState(clampedDt, activeWorld, player, playerPos, activeAudio);
+
     this._updateMobs(clampedDt, activeWorld, player, playerPos, resolvedDayTime, activeAudio);
     this._updateDrops(clampedDt, activeWorld, player, playerPos, activeAudio);
     this._updateXPOrbs(clampedDt, activeWorld, player, playerPos, activeAudio);
@@ -5543,7 +5866,270 @@
     magma_cube: [[0.24, 0.10, 0.08, 1], [0.98, 0.44, 0.08, 1]],
     ender_dragon: [[0.10, 0.09, 0.12, 1], [0.80, 0.20, 0.95, 1]],
     wither_skeleton: [[0.14, 0.13, 0.15, 1], [0.24, 0.23, 0.26, 1]],
-    wither: [[0.10, 0.10, 0.12, 1], [0.35, 0.65, 0.98, 1]]
+    wither: [[0.10, 0.10, 0.12, 1], [0.35, 0.65, 0.98, 1]],
+    warden: [[0.06, 0.18, 0.22, 1], [0.18, 0.88, 0.90, 1]]
+  };
+
+  // =========================================================================
+  // v4 Vibration Detection, Sculk Shrieker Summoning & Warden Sonic Boom APIs
+  // =========================================================================
+  EntityManager.prototype._spawnWardenSculkPulse = function (x, y, z, count) {
+    var n = count || 4;
+    for (var i = 0; i < n; i++) {
+      if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+      this.particles.push({
+        x: x + randRange(-0.45, 0.45),
+        y: y + randRange(-0.35, 0.35),
+        z: z + randRange(-0.45, 0.45),
+        vx: randRange(-0.8, 0.8),
+        vy: randRange(0.4, 1.8),
+        vz: randRange(-0.8, 0.8),
+        gravity: 0,
+        drag: 1.4,
+        size: randRange(0.10, 0.20),
+        age: 0,
+        maxAge: randRange(0.45, 0.9),
+        color: [0.18, 0.90, 0.92, 0.95],
+        fullBright: true,
+        rotY: Math.random() * TWO_PI,
+        rotX: 0,
+        spin: randRange(-3, 3)
+      });
+    }
+  };
+
+  EntityManager.prototype._fireWardenSonicBoom = function (warden, targetPos, player, targetable, audio) {
+    var sx = warden.x;
+    var sy = warden.y + 1.65;
+    var sz = warden.z;
+    var tx = targetPos[0];
+    var ty = targetPos[1];
+    var tz = targetPos[2];
+    var dx = tx - sx;
+    var dy = ty - sy;
+    var dz = tz - sz;
+    var dist = Math.hypot(dx, dy, dz) || 1;
+    var nx = dx / dist, ny = dy / dist, nz = dz / dist;
+
+    // Emit glowing expanding cyan sonic-boom shockwave rings along piercing beam path
+    var steps = clamp(Math.ceil(dist * 1.4), 5, 22);
+    for (var s = 1; s <= steps; s++) {
+      var frac = s / steps;
+      var bx = sx + dx * frac;
+      var by = sy + dy * frac;
+      var bz = sz + dz * frac;
+      for (var r = 0; r < 2; r++) {
+        if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+        this.particles.push({
+          x: bx + randRange(-0.18, 0.18),
+          y: by + randRange(-0.18, 0.18),
+          z: bz + randRange(-0.18, 0.18),
+          vx: nx * 1.2 + randRange(-0.5, 0.5),
+          vy: ny * 1.2 + randRange(-0.5, 0.5),
+          vz: nz * 1.2 + randRange(-0.5, 0.5),
+          gravity: 0,
+          drag: 2.0,
+          size: 0.34 + frac * 0.22,
+          age: 0,
+          maxAge: 0.55 + frac * 0.25,
+          color: r === 0 ? [0.22, 0.95, 0.98, 0.98] : [0.78, 1.0, 1.0, 0.92],
+          fullBright: true,
+          rotY: Math.atan2(dx, dz),
+          rotX: 0,
+          spin: 6.0
+        });
+      }
+    }
+
+    if (audio && typeof audio.playSonicBoom === 'function') {
+      try { audio.playSonicBoom(sx, sy, sz); } catch (_) {}
+    } else {
+      playMobSfx(audio, 'warden', 'sonic_boom', sx, sy, sz);
+    }
+    this._emitEntityEvent('warden_sonic_boom', {
+      mobId: warden.id,
+      from: [sx, sy, sz],
+      to: [tx, ty, tz]
+    });
+
+    // Piercing sonic boom hits target through walls/pillars within beam corridor
+    if (targetable && player) {
+      var pPos = getPlayerPos(player);
+      if (pPos) {
+        var hitDist = Math.hypot(pPos[0] - tx, (pPos[1] + 1.0) - ty, pPos[2] - tz);
+        if (hitDist <= 3.2) {
+          applyPlayerDamage(player, 12, [nx * 1.4, 0.9, nz * 1.4], audio, 'warden_sonic_boom');
+        }
+      }
+    }
+  };
+
+  EntityManager.prototype.triggerSculkShrieker = function (x, y, z, world, audio) {
+    var activeWorld = world || this.world;
+    var activeAudio = getAudio(audio, this.audio);
+    this.shriekerWarnings = (this.shriekerWarnings || 0) + 1;
+    this.shriekerCooldown = 5.0;
+    this._shriekerDecayTimer = 180.0;
+    this.playerDarknessTarget = 0.92;
+    this.playerDarknessTimer = Math.max(this.playerDarknessTimer || 0, 7.0);
+    this._spawnWardenSculkPulse(x + 0.5, y + 0.7, z + 0.5, 10);
+
+    playMobSfx(activeAudio, 'warden', 'shriek', x, y + 0.8, z);
+    this._emitEntityEvent('shrieker_warning', {
+      x: x, y: y, z: z,
+      warningLevel: this.shriekerWarnings
+    });
+
+    if (this.shriekerWarnings >= 3) {
+      this.shriekerWarnings = 0;
+      // Avoid duplicate Wardens in the same cavern
+      for (var i = 0; i < this.mobs.length; i++) {
+        var ex = this.mobs[i];
+        if (ex.alive && ex.type === 'warden' && Math.hypot(ex.x - x, ex.y - y, ex.z - z) < 48) {
+          ex.anger = Math.min(150, (ex.anger || 0) + 60);
+          ex.investigatePos = { x: x, y: y, z: z };
+          ex.investigateTimer = 10.0;
+          return { summoned: false, warden: ex, warningLevel: 3 };
+        }
+      }
+      var sy = y + 0.2;
+      if (activeWorld && typeof activeWorld.getBlock === 'function') {
+        for (var dy = 0; dy <= 3; dy++) {
+          if (!isSolidBlock(activeWorld, x + 0.5, y + dy + 1, z + 0.5)) {
+            sy = y + dy + 0.1;
+            break;
+          }
+        }
+      }
+      var warden = this.spawnMob('warden', x + 0.5, sy, z + 0.5, { anger: 95, roarTimer: 1.8 });
+      warden.investigatePos = { x: x + 0.5, y: sy, z: z + 0.5 };
+      warden.investigateTimer = 12.0;
+      this._spawnWardenSculkPulse(warden.x, warden.y + 1.5, warden.z, 16);
+      this._emitEntityEvent('warden_summoned', { mobId: warden.id, x: warden.x, y: warden.y, z: warden.z });
+      return { summoned: true, warden: warden, warningLevel: 3 };
+    }
+    return { summoned: false, warden: null, warningLevel: this.shriekerWarnings };
+  };
+
+  EntityManager.prototype.notifyVibration = function (x, y, z, strength, source) {
+    var str = (typeof strength === 'number' && isFinite(strength)) ? clamp(strength, 0.25, 3.0) : 1.0;
+    var radius = 16.0 + str * 8.0;
+    var alerted = 0;
+
+    for (var i = 0; i < this.mobs.length; i++) {
+      var m = this.mobs[i];
+      if (!m.alive || m.type !== 'warden') continue;
+      var dist = Math.hypot(m.x - x, m.y - y, m.z - z);
+      if (dist <= radius) {
+        m.investigatePos = { x: x, y: y, z: z };
+        m.investigateTimer = 8.0;
+        var gain = Math.round((24 + (1 - dist / radius) * 18) * str);
+        m.anger = Math.min(150, (m.anger || 0) + gain);
+        alerted++;
+      }
+    }
+
+    // Check for nearby Sculk Sensor / Sculk Shrieker blocks within 7 blocks
+    var activeWorld = this.world;
+    var B = getBlocks();
+    var sensorId = B.SCULK_SENSOR || 107;
+    var shriekerId = B.SCULK_SHRIEKER || 108;
+    var triggeredShrieker = null;
+    if (activeWorld && typeof activeWorld.getBlock === 'function' && (this.shriekerCooldown || 0) <= 0) {
+      var ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+      var foundSensor = false;
+      var shriekerPos = null;
+      for (var dy = -3; dy <= 3; dy++) {
+        for (var dz = -6; dz <= 6; dz++) {
+          for (var dx = -6; dx <= 6; dx++) {
+            var bid = activeWorld.getBlock(ix + dx, iy + dy, iz + dz);
+            if (bid === sensorId) {
+              foundSensor = true;
+            } else if (bid === shriekerId && !shriekerPos) {
+              shriekerPos = [ix + dx, iy + dy, iz + dz];
+            }
+          }
+        }
+      }
+      if (foundSensor) {
+        this._spawnWardenSculkPulse(x, y + 0.5, z, 4);
+        this._emitEntityEvent('sculk_sensor_pulse', { x: x, y: y, z: z, strength: str, source: source || 'vibration' });
+      }
+      if (shriekerPos) {
+        triggeredShrieker = this.triggerSculkShrieker(shriekerPos[0], shriekerPos[1], shriekerPos[2], activeWorld, this.audio);
+      }
+    }
+
+    return { alertedWardens: alerted, shriek: triggeredShrieker };
+  };
+
+  EntityManager.prototype._drainPendingWorldSpawns = function (world, playerPos) {
+    if (!world || !Array.isArray(world._pendingMobSpawns) || world._pendingMobSpawns.length === 0) return;
+    var maxPerTick = 8;
+    var spawned = 0;
+    while (world._pendingMobSpawns.length > 0 && spawned < maxPerTick) {
+      var entry = world._pendingMobSpawns.shift();
+      if (!entry || !entry.type || typeof entry.wx !== 'number') continue;
+      if (playerPos && Math.hypot(entry.wx - playerPos[0], entry.wz - playerPos[2]) > 96) continue;
+      // Avoid spawning duplicates at the exact same spot
+      var dup = false;
+      for (var i = 0; i < this.mobs.length; i++) {
+        var m = this.mobs[i];
+        if (m.alive && m.type === entry.type && Math.hypot(m.x - entry.wx, m.z - entry.wz) < 1.5) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) continue;
+      this.spawnMob(entry.type, entry.wx, entry.wy, entry.wz, {
+        profession: entry.profession,
+        homeBell: entry.homeBell,
+        customName: entry.customName
+      });
+      spawned++;
+    }
+  };
+
+  EntityManager.prototype._updateDeepDarkState = function (dt, world, player, playerPos, audio) {
+    if (this.shriekerCooldown > 0) this.shriekerCooldown = Math.max(0, this.shriekerCooldown - dt);
+    if (this._shriekerDecayTimer > 0) {
+      this._shriekerDecayTimer -= dt;
+      if (this._shriekerDecayTimer <= 0 && this.shriekerWarnings > 0) {
+        this.shriekerWarnings = Math.max(0, this.shriekerWarnings - 1);
+        this._shriekerDecayTimer = this.shriekerWarnings > 0 ? 180.0 : 0;
+      }
+    }
+    if (this.playerDarknessTimer > 0) {
+      this.playerDarknessTimer = Math.max(0, this.playerDarknessTimer - dt);
+      if (this.playerDarknessTimer <= 0) {
+        this.playerDarknessTarget = 0;
+      }
+    } else if (this.playerDarknessTarget > 0) {
+      this.playerDarknessTarget = Math.max(0, this.playerDarknessTarget - dt * 0.5);
+    }
+    if (player) {
+      player.darknessTarget = this.playerDarknessTarget;
+    }
+
+    // Automatic non-crouching player footstep vibration emitter (when near a Warden or deep underground y <= 24)
+    if (this._stepVibrationCooldown > 0) this._stepVibrationCooldown = Math.max(0, this._stepVibrationCooldown - dt);
+    if (playerPos && player && !player.sneaking && !player.crouching) {
+      var prev = this._lastPlayerStepPos;
+      if (prev) {
+        var moved = Math.hypot(playerPos[0] - prev[0], playerPos[2] - prev[2]);
+        if (moved > 0.35 && this._stepVibrationCooldown <= 0) {
+          var hasWarden = false;
+          for (var i = 0; i < this.mobs.length; i++) {
+            if (this.mobs[i].alive && this.mobs[i].type === 'warden') { hasWarden = true; break; }
+          }
+          if (hasWarden || playerPos[1] <= 24) {
+            this._stepVibrationCooldown = 0.75;
+            this.notifyVibration(playerPos[0], playerPos[1], playerPos[2], player.sprinting ? 1.4 : 0.85, 'footstep');
+          }
+        }
+      }
+      this._lastPlayerStepPos = [playerPos[0], playerPos[1], playerPos[2]];
+    }
   };
 
   EntityManager.prototype._emitMobBoxes = function (out, m, world) {

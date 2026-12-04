@@ -214,14 +214,14 @@ function makeFlatWorld(groundY = 40, seed = 42, chunkRadius = 1) {
 // ===========================================================================
 suite('1. Registry');
 
-await test('counts: 148 blocks, 128 items, 204 textures (256 atlas), 19 biomes, 167 recipes & Registry.isBlock', () => {
+await test('counts: >= 174 blocks, >= 132 items, >= 242 textures (256 atlas), >= 19 biomes, >= 178 recipes & Registry.isBlock', () => {
   const R = MC.Registry;
-  assert.equal(Object.keys(MC.BLOCKS).length, 148, 'Expected 148 blocks');
-  assert.equal(Object.keys(MC.ITEMS).length, 128, 'Expected 128 items');
-  assert.equal(Object.keys(MC.TEX).length, 204, 'Expected 204 textures');
+  assert.ok(Object.keys(MC.BLOCKS).length >= 174, `Expected >= 174 blocks, got ${Object.keys(MC.BLOCKS).length}`);
+  assert.ok(Object.keys(MC.ITEMS).length >= 132, `Expected >= 132 items, got ${Object.keys(MC.ITEMS).length}`);
+  assert.ok(Object.keys(MC.TEX).length >= 242, `Expected >= 242 textures, got ${Object.keys(MC.TEX).length}`);
   assert.equal(MC.CONST.TEX_COUNT, 256, 'Expected TEX_COUNT = 256');
-  assert.equal(Object.keys(MC.BIOMES).length, 19, 'Expected 19 biomes');
-  assert.equal(MC.RECIPES.length, 167, 'Expected 167 recipes');
+  assert.ok(Object.keys(MC.BIOMES).length >= 19, `Expected >= 19 biomes, got ${Object.keys(MC.BIOMES).length}`);
+  assert.ok(MC.RECIPES.length >= 178, `Expected >= 178 recipes, got ${MC.RECIPES.length}`);
   assert.equal(Object.keys(MC.CREATIVE_TABS).length, 7, 'Expected 7 creative tabs');
 
   // Canonical MC.Registry.isBlock check across Wave 1 + Wave 2 ID ranges

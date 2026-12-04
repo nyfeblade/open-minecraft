@@ -88,6 +88,35 @@
     this._mpListenersBound = false;
     this.settings = this._loadSettings();
 
+    // OpenVoxel v4 runtime state
+    this._sfxPreloaded = false;
+    this._workerInFlight = new Map();
+    this._chunkMeshGen = new Map();
+    this._remoteCosmetics = Object.create(null);
+    this._remoteEmotes = Object.create(null);
+    this._bpPos1 = null;
+    this._bpPos2 = null;
+    this._activeBlueprint = null;
+    this._bpRotation = 0;
+    this._bpUndoStack = [];
+    this._platformSyncTimer = 0;
+    this._statsCounters = {
+      blocksMined: 0,
+      mobsKilled: 0,
+      bossesKilled: 0,
+      tradesCompleted: 0,
+      craftsCompleted: 0
+    };
+    this._lastAdvCount = 0;
+    this._lastStepKey = '';
+    this._stepCheckTimer = 0;
+    this._prevMiningTarget = null;
+    this._prevMiningBlockId = 0;
+    this._minigameRewardedId = null;
+    this._minigameBannerClearTimer = 0;
+    this._activeMinigameHud = null;
+    this._v4RoomHudAccum = 0;
+
     this.previewAngle = 0;
     this.previewCenter = { x: 0.5, y: 64, z: 0.5 };
 
@@ -156,14 +185,54 @@
       },
       onTradeCompleted: function () {
         self._audioCall('playVillagerTrade', true);
+        self._statsCounters.tradesCompleted++;
+        self._recordShopEvent('trade', 1);
         if (MC.Advancements && typeof MC.Advancements.emit === 'function') MC.Advancements.emit('trade_villager');
         if (self.ui && typeof self.ui.markInventoryDirty === 'function') self.ui.markInventoryDirty();
+      },
+      onCraftCompleted: function () {
+        self._statsCounters.craftsCompleted++;
+        self._recordShopEvent('craft_item', 1);
       },
       onAnvilApplied: function () {
         self._audioCall('playAnvilUse');
         if (MC.Advancements && typeof MC.Advancements.emit === 'function') MC.Advancements.emit('anvil');
         if (self.ui && typeof self.ui.markInventoryDirty === 'function') self.ui.markInventoryDirty();
       },
+      onReleasePointerLock: function () { self._releasePointerLock(); },
+      onGraphicsPresetChange: function (presetName) { self.applyGraphicsPreset(presetName); },
+      onOpenOnlineHub: function (tab) { self.openOnlineHub(tab); },
+      onOpenSkinStudio: function () { self.openSkinStudio(); },
+      onOpenShop: function (tab) { self.openShop(tab); },
+      onOpenBlueprints: function () { self.openBlueprintsPanel(); },
+      onHostOnlineRoom: function (opts) { self.hostOnlineRoom(opts); },
+      onJoinOnlineRoom: function (code, info) { self.joinOnlineRoom(code, info); },
+      onLeaveRoom: function () { self.leaveOnlineRoom(); },
+      onToggleVoice: function () { self.toggleVoiceChat(); },
+      onStartMiniGame: function (modeId) { self.startMiniGame(modeId); },
+      onSkinStudioEquip: function () { self._syncLocalCosmetics(true); },
+      onPublishSkin: function (payload) { self.publishSkinToGallery(payload); },
+      onImportGallerySkin: function (item) { self.importGallerySkin(item); },
+      onImportGalleryBlueprint: function (item) { self.importGalleryBlueprint(item); },
+      onPlatformAuthChange: function () { self._syncLocalCosmetics(false); },
+      onUseShopBlueprint: function (bpItem) { self.useShopBlueprint(bpItem); },
+      onSelectBlueprint: function (bp) { self.selectBlueprint(bp); },
+      onRotateBlueprint: function () { self.rotateActiveBlueprint(); },
+      onPasteBlueprint: function () { self.pasteActiveBlueprint(); },
+      onUndoBlueprint: function () { self.undoBlueprint(); },
+      onBlueprintSetPos: function (idx) { self.setBlueprintCapturePos(idx); },
+      onBlueprintCapture: function (name) { self.captureBlueprint(name); },
+      onPublishBlueprint: function (bp) { self.publishBlueprintToGallery(bp); },
+      getBlueprintState: function () {
+        return {
+          pos1: self._bpPos1,
+          pos2: self._bpPos2,
+          activeBlueprint: self._activeBlueprint,
+          rotation: self._bpRotation,
+          undoCount: self._bpUndoStack.length
+        };
+      },
+      onTriggerEmote: function (emoteId, spec) { self.triggerEmote(emoteId, spec); },
       getMultiplayerWorldState: function () { return self.getMultiplayerWorldState(); },
       onCloseOverlay: function () { self._requestPointerLockSafe(); },
       onSettingsChange: function (settings) { self._applySettings(settings, true); }
@@ -189,6 +258,7 @@
 
     this._bindGlobalEvents();
     this._initMultiplayer();
+    this._initV4Systems();
     this._exposeDebugAPI();
 
     // Load saved worlds list for Title Screen
@@ -197,6 +267,9 @@
     // Boot live animated 3D preview world behind the Title Screen
     this._startPreviewWorld();
     this.ui.setScreen('title');
+
+    // Handle URL query params (?seed=, ?mode=, ?bp=, ?room=)
+    this._applyStartupUrlParams();
 
     this._lastFrameMs = performance.now();
     this._rafId = requestAnimationFrame(this._loopBound);
@@ -390,20 +463,32 @@
     var curSettings = this._getSettings();
     var mode = (record.gameMode || record.mode) === 'creative' ? 'creative' : 'survival';
     var seed = record.seed != null ? record.seed : (Math.floor(Math.random() * 2147483646) + 1);
+    var rawWorldMode = record.worldMode || (record.worldState && record.worldState.worldMode) || 'default';
+    var worldMode = (MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function')
+      ? MC.WorldModes.normalizeMode(rawWorldMode)
+      : String(rawWorldMode || 'default');
 
     this.currentWorldMeta = {
       id: record.id || ('world_' + Date.now().toString(36)),
       name: record.name || 'New World',
       seed: seed,
       gameMode: mode,
+      worldMode: worldMode,
       createdAt: record.createdAt || Date.now()
     };
 
     if (this.renderer && typeof this.renderer.clearAllChunks === 'function') {
       this.renderer.clearAllChunks();
     }
+    this._workerInFlight.clear();
+    this._chunkMeshGen.clear();
 
     this.world = new MC.World(seed);
+    if (typeof this.world.setWorldMode === 'function') {
+      this.world.setWorldMode(worldMode);
+    } else {
+      this.world.worldMode = worldMode;
+    }
     this.world.smoothLighting = !!curSettings.smoothLighting;
     if (record.worldState && typeof this.world.importState === 'function') {
       this.world.importState(record.worldState);
@@ -454,7 +539,10 @@
     this.weatherTimer = 180 + Math.random() * 180;
 
     var inv = MC.Inventory ? new MC.Inventory() : null;
-    var sp = safeSpawnXYZ(this.world);
+    var sp = (MC.WorldModes && typeof MC.WorldModes.getSpawnPos === 'function')
+      ? MC.WorldModes.getSpawnPos(worldMode, function () { return safeSpawnXYZ(self.world); })
+      : safeSpawnXYZ(this.world);
+    if (!sp || typeof sp.x !== 'number') sp = safeSpawnXYZ(this.world);
     this.player = new MC.Player({
       x: sp.x,
       y: sp.y,
@@ -480,6 +568,13 @@
     this.player.viewBobbing = !!curSettings.viewBobbing;
     this.player.skin = curSettings.playerSkin || 'steve';
     this.player.playerSkin = curSettings.playerSkin || 'steve';
+    if (MC.Shop && typeof MC.Shop.getEquipped === 'function') {
+      var eqStart = MC.Shop.getEquipped();
+      if (eqStart && eqStart.netPayload) this.player.cosmetics = eqStart.netPayload;
+    }
+    this._lastAdvCount = (MC.Advancements && typeof MC.Advancements.getUnlockedCount === 'function')
+      ? MC.Advancements.getUnlockedCount()
+      : 0;
 
     this.player.onDimensionTravel = function (nextDim) {
       var target = (nextDim === 'nether' || nextDim === 'overworld' || nextDim === 'end')
@@ -558,25 +653,29 @@
     });
   };
 
-  Game.prototype.startQuickWorld = function (mode, seed) {
+  Game.prototype.startQuickWorld = function (mode, seed, worldMode) {
     var self = this;
     var gm = mode === 'creative' ? 'creative' : 'survival';
     var name = gm === 'creative' ? 'Creative World' : 'Survival World';
     var seedVal = seed != null ? seed : (Math.floor(Math.random() * 2147483646) + 1);
+    var wm = (MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function')
+      ? MC.WorldModes.normalizeMode(worldMode || (this.ui && this.ui.worldMode) || 'default')
+      : (worldMode || 'default');
 
     if (this.storage && typeof this.storage.createWorld === 'function') {
-      return Promise.resolve(this.storage.createWorld({ name: name, seed: seedVal, gameMode: gm }))
+      return Promise.resolve(this.storage.createWorld({ name: name, seed: seedVal, gameMode: gm, worldMode: wm }))
         .then(function (rec) {
+          if (rec && !rec.worldMode) rec.worldMode = wm;
           self._startWorldInternal(rec, true);
           return rec;
         })
         .catch(function () {
-          var fallback = { id: 'world_' + Date.now().toString(36), name: name, seed: seedVal, gameMode: gm };
+          var fallback = { id: 'world_' + Date.now().toString(36), name: name, seed: seedVal, gameMode: gm, worldMode: wm };
           self._startWorldInternal(fallback, true);
           return fallback;
         });
     }
-    var rec = { id: 'world_' + Date.now().toString(36), name: name, seed: seedVal, gameMode: gm };
+    var rec = { id: 'world_' + Date.now().toString(36), name: name, seed: seedVal, gameMode: gm, worldMode: wm };
     this._startWorldInternal(rec, true);
     return Promise.resolve(rec);
   };
@@ -586,15 +685,19 @@
     var gm = opts && (opts.mode === 'creative' || opts.gameMode === 'creative') ? 'creative' : 'survival';
     var name = (opts && opts.name) || 'New World';
     var seed = (opts && opts.seed != null) ? opts.seed : (Math.floor(Math.random() * 2147483646) + 1);
+    var wm = (MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function')
+      ? MC.WorldModes.normalizeMode((opts && opts.worldMode) || (this.ui && this.ui.worldMode) || 'default')
+      : ((opts && opts.worldMode) || 'default');
 
     if (this.storage && typeof this.storage.createWorld === 'function') {
-      return Promise.resolve(this.storage.createWorld({ name: name, seed: seed, gameMode: gm }))
+      return Promise.resolve(this.storage.createWorld({ name: name, seed: seed, gameMode: gm, worldMode: wm }))
         .then(function (rec) {
+          if (rec && !rec.worldMode) rec.worldMode = wm;
           self._startWorldInternal(rec, true);
           return rec;
         });
     }
-    var rec = { id: 'world_' + Date.now().toString(36), name: name, seed: seed, gameMode: gm };
+    var rec = { id: 'world_' + Date.now().toString(36), name: name, seed: seed, gameMode: gm, worldMode: wm };
     this._startWorldInternal(rec, true);
     return Promise.resolve(rec);
   };
@@ -662,6 +765,7 @@
       id: this.currentWorldMeta.id,
       name: this.currentWorldMeta.name,
       seed: this.world.seed,
+      worldMode: this.world.worldMode || this.currentWorldMeta.worldMode || 'default',
       dimension: this.world.dimension || 'overworld',
       dragonDefeated: !!this.world.dragonDefeated,
       playerSkin: curSettings.playerSkin || 'steve',
@@ -774,9 +878,19 @@
 
   Game.prototype.openTrading = function (villagerMob) {
     if (this.isPreview || !this.player || !this.ui || !villagerMob) return;
+    var self = this;
     this._clearInputs();
     this._releasePointerLock();
-    if (typeof this.ui.openTrading === 'function') {
+    var trades = (this.entities && typeof this.entities.getVillagerTrades === 'function')
+      ? this.entities.getVillagerTrades(villagerMob)
+      : (villagerMob.trades || null);
+    if (typeof this.ui.openVillagerTrade === 'function') {
+      this.ui.openVillagerTrade(villagerMob, trades, this.player.inventory, function (trade, res) {
+        if (res && res.ok) {
+          self._statsCounters.tradesCompleted++;
+        }
+      });
+    } else if (typeof this.ui.openTrading === 'function') {
       this.ui.openTrading(villagerMob);
     } else if (typeof this.ui.openModal === 'function') {
       this.ui.openModal('trading', villagerMob);
@@ -969,6 +1083,61 @@
 
         if (self.ui) {
           self.ui.addChatMessage('Connected to ' + hostName + "'s world!", 'sys');
+          if (typeof self.ui.updateRoomHud === 'function' && typeof MC.Multiplayer.getStatus === 'function') {
+            self.ui.updateRoomHud(MC.Multiplayer.getStatus());
+          }
+        }
+        self._syncLocalCosmetics(true);
+      });
+    }
+
+    if (typeof MC.Multiplayer.onCosmetics === 'function') {
+      MC.Multiplayer.onCosmetics(function (evt) {
+        if (!evt) return;
+        var pid = evt.peerId || evt.id;
+        if (!pid) return;
+        if (evt.cosmetics && typeof evt.cosmetics === 'object') {
+          self._remoteCosmetics[pid] = evt.cosmetics;
+        }
+        if (evt.skin && self.renderer && typeof self.renderer.setRemotePlayerSkin === 'function') {
+          var rawSkin = evt.skin;
+          if (rawSkin instanceof Uint8Array && rawSkin.length === 64 * 64 * 4) {
+            self.renderer.setRemotePlayerSkin(pid, rawSkin);
+          } else if (typeof rawSkin === 'string' && rawSkin.charAt(0) === '{' && MC.SkinStudio && typeof MC.SkinStudio.importCompactJSON === 'function') {
+            try {
+              var decoded = MC.SkinStudio.importCompactJSON(rawSkin);
+              var px = (decoded && decoded.pixels) ? decoded.pixels : decoded;
+              if (px instanceof Uint8Array && px.length === 64 * 64 * 4) {
+                self.renderer.setRemotePlayerSkin(pid, px);
+              }
+            } catch (_) {}
+          }
+        }
+      });
+    }
+
+    if (typeof MC.Multiplayer.onEmote === 'function') {
+      MC.Multiplayer.onEmote(function (evt) {
+        if (!evt) return;
+        var pid = evt.peerId || evt.id;
+        var emoteId = evt.emoteId || evt.emote;
+        if (!pid || !emoteId) return;
+        self._remoteEmotes[pid] = { id: String(emoteId), until: self.timeSec + 3.2 };
+        if (self.ui && evt.name) {
+          self.ui.addChatMessage('* ' + evt.name + ' performed ' + String(emoteId).replace(/^emote_/, ''), 'sys');
+        }
+      });
+    }
+
+    if (typeof MC.Multiplayer.onMinigame === 'function') {
+      MC.Multiplayer.onMinigame(function (evt) {
+        if (!evt) return;
+        var et = evt.eventType || evt.type;
+        var payload = evt.payload || {};
+        if (et === 'start' && payload.mode && self.ui) {
+          self.ui.showToast((evt.name || 'Host') + ' started ' + String(payload.mode).replace(/_/g, ' ') + '!');
+        } else if (et === 'finish' && payload.winner && self.ui) {
+          self.ui.showToast('Mini-game winner: ' + payload.winner + '!');
         }
       });
     }
@@ -1658,7 +1827,9 @@
     });
 
     this.canvas.addEventListener('mousedown', function (e) {
+      self._preloadSfxOnce();
       if (self.ui.screen !== 'playing') return;
+      if (self.ui.isV4ModalOpen && self.ui.isV4ModalOpen()) return;
       var curSettings = self._getSettings();
       self._audioCall('unlock');
       if (curSettings.musicEnabled) self._audioCall('startMusic');
@@ -1673,6 +1844,10 @@
         self.mouseButtons.left = true;
         self._pendingAttackPress = true;
       } else if (e.button === 2) {
+        if (self._activeBlueprint) {
+          self.pasteActiveBlueprint();
+          return;
+        }
         self.mouseButtons.right = true;
         self._pendingUsePress = true;
       }
@@ -1709,9 +1884,30 @@
 
     // Keyboard controls
     window.addEventListener('keydown', function (e) {
+      self._preloadSfxOnce();
       var code = e.code;
       var activeTag = document.activeElement ? document.activeElement.tagName : '';
       var typingInInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+
+      // Quick 1-6 selection while Emote Wheel is open
+      if (self.ui && self.ui._v4ModalActive === 'emote_wheel' && code >= 'Digit1' && code <= 'Digit6') {
+        e.preventDefault();
+        var eIdx = parseInt(code.charAt(5), 10) - 1;
+        var eqEmotes = (MC.Shop && typeof MC.Shop.getEquipped === 'function' && MC.Shop.getEquipped().specs)
+          ? MC.Shop.getEquipped().specs.emotes
+          : [];
+        var fallbackEmotes = [
+          { id: 'emote_wave', name: 'Wave' }, { id: 'emote_cheer', name: 'Cheer' },
+          { id: 'emote_dance', name: 'Dance' }, { id: 'emote_salute', name: 'Salute' },
+          { id: 'emote_backflip', name: 'Backflip' }, { id: 'emote_sit', name: 'Sit' }
+        ];
+        var emList = (eqEmotes && eqEmotes.length > 0) ? eqEmotes : fallbackEmotes;
+        if (emList[eIdx]) {
+          self.ui.closeV4Modal();
+          self.triggerEmote(emList[eIdx].id, emList[eIdx]);
+        }
+        return;
+      }
 
       // F3 Debug toggle works anywhere outside title/inputs
       if (code === 'F3' && self.ui.screen !== 'title') {
@@ -1731,6 +1927,11 @@
 
       // Escape handling across screens
       if (code === 'Escape') {
+        if (self.ui && typeof self.ui.isV4ModalOpen === 'function' && self.ui.isV4ModalOpen()) {
+          e.preventDefault();
+          self.ui.closeV4Modal();
+          return;
+        }
         if (self.ui.screen === 'modal') {
           e.preventDefault();
           self.ui.closeModal();
@@ -1749,6 +1950,12 @@
           return;
         }
         if (self.ui.screen === 'playing') {
+          if (self._activeBlueprint) {
+            e.preventDefault();
+            self.selectBlueprint(null);
+            if (self.ui) self.ui.showToast('Blueprint preview cleared.');
+            return;
+          }
           e.preventDefault();
           self.pauseGame();
           return;
@@ -1757,6 +1964,36 @@
       }
 
       if (typingInInput) return;
+
+      // B toggles Blueprints Panel
+      if (code === 'KeyB' && !self.isPreview) {
+        if (self.ui && self.ui._v4ModalActive === 'blueprints') {
+          e.preventDefault();
+          self.ui.closeV4Modal();
+          return;
+        }
+        if (self.ui.screen === 'playing' && (!self.ui.isV4ModalOpen || !self.ui.isV4ModalOpen())) {
+          e.preventDefault();
+          self.openBlueprintsPanel();
+          return;
+        }
+      }
+
+      // G toggles Emote Wheel
+      if (code === 'KeyG' && !self.isPreview) {
+        if (self.ui && self.ui._v4ModalActive === 'emote_wheel') {
+          e.preventDefault();
+          self.ui.closeV4Modal();
+          return;
+        }
+        if (self.ui.screen === 'playing' && (!self.ui.isV4ModalOpen || !self.ui.isV4ModalOpen())) {
+          e.preventDefault();
+          self.openEmoteWheel();
+          return;
+        }
+      }
+
+      if (self.ui && typeof self.ui.isV4ModalOpen === 'function' && self.ui.isV4ModalOpen()) return;
 
       // E toggles inventory / closes open modal
       if (code === 'KeyE') {
@@ -1792,10 +2029,44 @@
 
       if (self.ui.screen !== 'playing') return;
 
-      // V also cycles camera perspective (0 -> 1 -> 2 -> 0)
+      // Blueprint active preview controls: R rotate, Enter paste, Ctrl+Z or Z undo
+      if (code === 'KeyR' && self._activeBlueprint) {
+        e.preventDefault();
+        self.rotateActiveBlueprint();
+        return;
+      }
+      if (code === 'Enter' && self._activeBlueprint) {
+        e.preventDefault();
+        self.pasteActiveBlueprint();
+        return;
+      }
+      if (code === 'KeyZ' && (e.ctrlKey || e.metaKey || self._activeBlueprint)) {
+        if (self._bpUndoStack && self._bpUndoStack.length > 0) {
+          e.preventDefault();
+          self.undoBlueprint();
+          return;
+        }
+      }
+
+      // Voice Chat Mute (M)
+      if (code === 'KeyM' && MC.Voice && typeof MC.Voice.toggleMute === 'function') {
+        e.preventDefault();
+        MC.Voice.toggleMute();
+        var vstM = typeof MC.Voice.getState === 'function' ? MC.Voice.getState() : null;
+        if (self.ui) self.ui.showToast('Voice Mic: ' + (vstM && vstM.muted ? 'Muted' : 'Unmuted'));
+        return;
+      }
+
+      // V: Push-To-Talk when Voice Chat is enabled; otherwise cycles camera perspective
       if (code === 'KeyV' && self.player) {
         e.preventDefault();
-        self.cycleCameraMode();
+        if (MC.Voice && typeof MC.Voice.isEnabled === 'function' && MC.Voice.isEnabled()) {
+          if (typeof MC.Voice.setPushToTalkActive === 'function') {
+            MC.Voice.setPushToTalkActive(true);
+          }
+        } else {
+          self.cycleCameraMode();
+        }
         return;
       }
 
@@ -1835,6 +2106,9 @@
 
     window.addEventListener('keyup', function (e) {
       delete self.keys[e.code];
+      if (e.code === 'KeyV' && MC.Voice && typeof MC.Voice.setPushToTalkActive === 'function') {
+        MC.Voice.setPushToTalkActive(false);
+      }
     });
   };
 
@@ -2220,9 +2494,9 @@
     var isInteractive = this.ui.screen === 'playing';
     var rd = settings.renderDist;
 
-    // Stream chunks around player even while modals are open
+    // Stream chunks around player even while modals are open (async MeshWorker + sync fallback)
     if (this.world && this.player) {
-      this.world.updateAround(this.player.x, this.player.z, rd, 6, this._onMeshReady, this._onChunkUnload);
+      this._updateWorldChunksWithWorker(this.player.x, this.player.z, rd, 6);
     }
 
     if (!isPaused && this.world && this.player) {
@@ -2294,6 +2568,26 @@
           this.world.tickRedstone(rsDt, this.entities, this.audio);
         }
       }
+
+      // v4 Automation Redstone (Hoppers, Dispensers, Droppers, Observers, Comparators)
+      if (typeof this.world.tickAutomation === 'function') {
+        this.world.tickAutomation(dt, this.entities, this.audio);
+      }
+
+      // v4 Pre-player right-click intercepts (Bell, Hopper/Dispenser/Dropper containers)
+      if (input.useJustPressed && isInteractive && this._handleV4BlockInteract()) {
+        input.useJustPressed = false;
+        input.use = false;
+      }
+
+      // Track block being mined before player.update so we detect completion cleanly
+      var preMineTb = (this.player && this.player.targetBlock) ? this.player.targetBlock : null;
+      var preMineBid = (preMineTb && this.world && typeof this.world.getBlock === 'function')
+        ? this.world.getBlock(preMineTb[0], preMineTb[1], preMineTb[2])
+        : 0;
+
+      // Snapshot alive mobs before player/entity tick for mob_kill & boss_kill rewards
+      var preAliveMobs = this._snapshotAliveMobs();
 
       // Sync viewBobbing & skin onto player
       this.player.viewBobbing = !!settings.viewBobbing;
@@ -2430,6 +2724,9 @@
         MC.Multiplayer.tick(dt, this.player, this.world);
       }
 
+      // v4 Gameplay rewards, Sculk/Amethyst/Warden Darkness, Voice, Blueprints, MiniGames & Platform stats
+      this._tickV4Gameplay(dt, preMineTb, preMineBid, preAliveMobs);
+
       // Auto-save every 30s
       this.autoSaveTimer += dt;
       if (this.autoSaveTimer >= AUTO_SAVE_INTERVAL) {
@@ -2447,7 +2744,9 @@
     var boxes = this.entities ? (this.entities.boxes || this.entities.getRenderBoxes(this.world)) : [];
     var heldItem = this.player ? this.player.getHeldItemState(this.world) : null;
     var activeDim = (this.world && this.world.dimension) ? this.world.dimension : 'overworld';
-    var activeBoss = (this.entities && typeof this.entities.getActiveBoss === 'function') ? this.entities.getActiveBoss() : null;
+    var activeBoss = (this.entities && typeof this.entities.getActiveBoss === 'function')
+      ? this.entities.getActiveBoss(camPos)
+      : null;
     if (activeDim !== 'end' && activeBoss && activeBoss.name === 'Ender Dragon') {
       activeBoss = null;
     }
@@ -2500,6 +2799,42 @@
       : 0;
     var sleepAlpha = clamp(Math.max(this._sleepAlpha || 0, (this.player && this.player.sleepFade) || 0), 0, 1);
 
+    // Decorate remote players with Voice speaking indicator, cosmetics & active emotes
+    var remotePlayersV4 = null;
+    if (MC.Multiplayer && typeof MC.Multiplayer.getRemotePlayers === 'function') {
+      var rawRp = MC.Multiplayer.getRemotePlayers(activeDim);
+      if (Array.isArray(rawRp)) {
+        remotePlayersV4 = rawRp;
+        for (var rpi = 0; rpi < remotePlayersV4.length; rpi++) {
+          var rp = remotePlayersV4[rpi];
+          if (!rp) continue;
+          var rpid = rp.peerId || rp.id;
+          rp.speaking = !!(MC.Voice && typeof MC.Voice.isPeerSpeaking === 'function' && MC.Voice.isPeerSpeaking(rpid));
+          if (this._remoteCosmetics[rpid]) {
+            rp.cosmetics = Object.assign({}, rp.cosmetics || {}, this._remoteCosmetics[rpid]);
+          }
+          var rem = this._remoteEmotes[rpid];
+          if (rem && rem.until > this.timeSec) {
+            rp.activeEmote = rem.id;
+          } else if (rem) {
+            delete this._remoteEmotes[rpid];
+          }
+        }
+      }
+    }
+
+    // Dynamic Held Light (Torch, Lantern, Glowstone, Soul Torch, etc.)
+    if (this.renderer && typeof this.renderer.setDynamicLight === 'function' && MC.Graphics && typeof MC.Graphics.getHeldLightInfo === 'function') {
+      var heldIdNow = (heldItem && heldItem.id) ? heldItem.id : (this.player && this.player.inventory && this.player.inventory.getSelectedItem && this.player.inventory.getSelectedItem() ? this.player.inventory.getSelectedItem().id : 0);
+      var lightInfo = heldIdNow ? MC.Graphics.getHeldLightInfo(heldIdNow) : null;
+      if (lightInfo && lightInfo.radius > 0) {
+        var col = lightInfo.color || [lightInfo.r != null ? lightInfo.r : 1.0, lightInfo.g != null ? lightInfo.g : 0.85, lightInfo.b != null ? lightInfo.b : 0.55];
+        this.renderer.setDynamicLight(camPos[0], camPos[1] - 0.25, camPos[2], col[0], col[1], col[2], lightInfo.radius);
+      } else {
+        this.renderer.setDynamicLight(null);
+      }
+    }
+
     // Render 3D Frame
     if (this.renderer) {
       this.renderer.render({
@@ -2516,6 +2851,7 @@
         bowCharge: bowCharge,
         damageTilt: damageTilt,
         portalAlpha: portalAlpha,
+        darknessStrength: (this.player && typeof this.player.darknessStrength === 'number') ? this.player.darknessStrength : 0,
         sprinting: !!(this.player && this.player.sprinting),
         gliding: !!(this.player && this.player.gliding),
         nightVision: !!(this.player && typeof this.player.hasEffect === 'function' && this.player.hasEffect('night_vision')),
@@ -2523,6 +2859,7 @@
         cameraMode: this.player ? (this.player.cameraMode || 0) : 0,
         player: this.player,
         playerSkin: settings.playerSkin || 'steve',
+        remotePlayers: remotePlayersV4,
         entities: this.entities,
         world: this.world,
         targetBlock: this.player ? this.player.targetBlock : null,
@@ -2605,6 +2942,990 @@
     }
   };
 
+  // ==================== OPENVOXEL v4 RUNTIME SYSTEMS ====================
+
+  Game.prototype._initV4Systems = function () {
+    var self = this;
+
+    // 1. Platform (Accounts, Friends, Gallery, Leaderboards, Mini-Games)
+    if (MC.Platform && typeof MC.Platform.init === 'function') {
+      try { MC.Platform.init(); } catch (_) {}
+    }
+    if (MC.Platform && typeof MC.Platform.onAuthChange === 'function') {
+      MC.Platform.onAuthChange(function () {
+        self._syncLocalCosmetics(false);
+      });
+    }
+
+    // 2. 3D Proximity Voice Chat
+    if (MC.Voice && typeof MC.Voice.init === 'function') {
+      try { MC.Voice.init(); } catch (_) {}
+    }
+
+    // 3. Background Chunk Mesh Web Worker Pool
+    if (MC.MeshWorker && typeof MC.MeshWorker.init === 'function') {
+      try { MC.MeshWorker.init(MC.BLOCK_DEFS || MC.BLOCK_DATA || null); } catch (_) {}
+    }
+
+    // 4. Graphics Preset sync to Renderer
+    if (MC.Graphics && typeof MC.Graphics.getPreset === 'function') {
+      this.applyGraphicsPreset(MC.Graphics.getPreset());
+    }
+
+    // 5. Skin Studio & Voxel Market Cosmetics Subscriptions
+    if (MC.SkinStudio && typeof MC.SkinStudio.onSkinChange === 'function') {
+      MC.SkinStudio.onSkinChange(function () {
+        self._syncLocalCosmetics(true);
+      });
+    }
+    if (MC.Shop && typeof MC.Shop.subscribe === 'function') {
+      MC.Shop.subscribe(function () {
+        self._syncLocalCosmetics(true);
+      });
+    }
+
+    // Initial upload of local custom skin & cosmetics
+    this._syncLocalCosmetics(false);
+  };
+
+  Game.prototype._preloadSfxOnce = function () {
+    if (this._sfxPreloaded) return;
+    this._sfxPreloaded = true;
+    if (MC.Audio && typeof MC.Audio.preloadSfx === 'function') {
+      try { MC.Audio.preloadSfx(); } catch (_) {}
+    }
+  };
+
+  Game.prototype._applyStartupUrlParams = function () {
+    if (!MC.WorldModes || typeof MC.WorldModes.parseUrlParams !== 'function') return;
+    var params = null;
+    try { params = MC.WorldModes.parseUrlParams(); } catch (_) {}
+    if (!params || !params.hasParams) return;
+
+    if (this.ui && typeof this.ui.setCreateWorldParams === 'function') {
+      this.ui.setCreateWorldParams({ seed: params.seed, mode: params.mode });
+    }
+    if (params.bp && MC.Blueprints && typeof MC.Blueprints.deserialize === 'function') {
+      try {
+        var bp = MC.Blueprints.deserialize(params.bp);
+        if (bp && typeof MC.Blueprints.saveUserBlueprint === 'function') {
+          MC.Blueprints.saveUserBlueprint(bp);
+        }
+        this._activeBlueprint = bp;
+        if (this.ui) this.ui.showToast('Imported shared blueprint "' + (bp.name || bp.id) + '"!');
+      } catch (_) {}
+    }
+    if (params.room) {
+      var self = this;
+      if (this.ui) this.ui.showToast('Joining online room ' + params.room + '...');
+      setTimeout(function () {
+        self.joinOnlineRoom(params.room);
+      }, 250);
+    }
+  };
+
+  Game.prototype._updateWorldChunksWithWorker = function (px, pz, renderDist, budgetMs) {
+    if (!this.world) return;
+    var self = this;
+    var useWorker = !!(MC.MeshWorker && typeof MC.MeshWorker.isAvailable === 'function' && MC.MeshWorker.isAvailable() && typeof MC.MeshWorker.requestMesh === 'function');
+
+    if (useWorker && this.world.chunks && typeof this.world.chunks.forEach === 'function') {
+      var pcx = Math.floor(px) >> 4;
+      var pcz = Math.floor(pz) >> 4;
+      var queued = [];
+      this.world.chunks.forEach(function (chunk, key) {
+        if (!chunk || !chunk.generated || !chunk.lit) return;
+        if (chunk.urgent) {
+          // Urgent edits bump generation so any in-flight worker mesh is discarded
+          self._chunkMeshGen.set(key, (self._chunkMeshGen.get(key) || 0) + 1);
+          return;
+        }
+        if (chunk.dirty && !self._workerInFlight.has(key)) {
+          var dx = chunk.cx - pcx;
+          var dz = chunk.cz - pcz;
+          if (Math.abs(dx) <= renderDist && Math.abs(dz) <= renderDist) {
+            queued.push({ chunk: chunk, key: key, d2: dx * dx + dz * dz });
+          }
+        }
+      });
+
+      if (queued.length > 0) {
+        queued.sort(function (a, b) { return a.d2 - b.d2; });
+        var maxDispatch = Math.min(queued.length, 4);
+        for (var i = 0; i < maxDispatch; i++) {
+          (function (item) {
+            var ch = item.chunk;
+            var key = item.key;
+            var gen = (self._chunkMeshGen.get(key) || 0) + 1;
+            self._chunkMeshGen.set(key, gen);
+            ch.dirty = false;
+            self._workerInFlight.set(key, gen);
+            var priority = Math.max(0, 100 - item.d2);
+            MC.MeshWorker.requestMesh(
+              { chunk: ch, world: self.world, smoothLighting: !!self.world.smoothLighting },
+              priority
+            ).then(function (mesh) {
+              if (self._workerInFlight.get(key) === gen) {
+                self._workerInFlight.delete(key);
+              }
+              if (!mesh || !self.world || !self.world.chunks || !self.world.chunks.has(key)) return;
+              if (self._chunkMeshGen.get(key) !== gen) return;
+              self._handleMeshReady(key, mesh);
+            }).catch(function () {
+              if (self._workerInFlight.get(key) === gen) {
+                self._workerInFlight.delete(key);
+              }
+              if (ch && self.world && self.world.chunks && self.world.chunks.has(key)) {
+                ch.dirty = true;
+              }
+            });
+          })(queued[i]);
+        }
+      }
+    }
+
+    // Standard chunk unloading, urgent sync remesh, generation, lighting & sync fallback
+    this.world.updateAround(px, pz, renderDist, budgetMs, this._onMeshReady, this._onChunkUnload);
+  };
+
+  Game.prototype._syncLocalCosmetics = function (broadcast) {
+    var pixels = null;
+    if (MC.SkinStudio && typeof MC.SkinStudio.getActivePixels === 'function') {
+      try { pixels = MC.SkinStudio.getActivePixels(); } catch (_) {}
+    }
+    if (pixels && this.renderer && typeof this.renderer.setPlayerSkinPixels === 'function') {
+      try { this.renderer.setPlayerSkinPixels(pixels); } catch (_) {}
+    }
+
+    var netCosmetics = null;
+    if (MC.Shop && typeof MC.Shop.getEquipped === 'function') {
+      try {
+        var eq = MC.Shop.getEquipped();
+        netCosmetics = eq && eq.netPayload ? eq.netPayload : null;
+      } catch (_) {}
+    }
+    if (this.player && netCosmetics) {
+      this.player.cosmetics = netCosmetics;
+    }
+
+    if (broadcast) {
+      var skinPayload = null;
+      if (MC.SkinStudio && typeof MC.SkinStudio.exportCompactJSON === 'function') {
+        try { skinPayload = MC.SkinStudio.exportCompactJSON(); } catch (_) {}
+      }
+      if (MC.Multiplayer && typeof MC.Multiplayer.broadcastCosmetics === 'function') {
+        try {
+          MC.Multiplayer.broadcastCosmetics(skinPayload || (this.settings && this.settings.playerSkin) || 'steve', netCosmetics || {});
+        } catch (_) {}
+      }
+      if (MC.Platform && typeof MC.Platform.getUser === 'function' && MC.Platform.getUser() && typeof MC.Platform.syncProfile === 'function') {
+        try {
+          var patch = { cosmetics: netCosmetics || {} };
+          if (MC.Shop && typeof MC.Shop.getBalance === 'function') patch.coins = MC.Shop.getBalance();
+          MC.Platform.syncProfile(patch);
+        } catch (_) {}
+      }
+    }
+  };
+
+  Game.prototype._recordShopEvent = function (type, amount) {
+    if (!MC.Shop || typeof MC.Shop.recordEvent !== 'function') return;
+    try { MC.Shop.recordEvent(type, amount != null ? amount : 1); } catch (_) {}
+  };
+
+  Game.prototype._snapshotAliveMobs = function () {
+    if (!this.entities || !Array.isArray(this.entities.mobs)) return null;
+    var snap = Object.create(null);
+    for (var i = 0; i < this.entities.mobs.length; i++) {
+      var m = this.entities.mobs[i];
+      if (m && !m.dead && m.hp > 0 && m.id != null) {
+        snap[m.id] = m.type || 'mob';
+      }
+    }
+    return snap;
+  };
+
+  Game.prototype._handleV4BlockInteract = function () {
+    if (!this.player || !this.world || !this.player.targetBlock) return false;
+    var tb = this.player.targetBlock;
+    var bx = tb[0], by = tb[1], bz = tb[2];
+    var bid = typeof this.world.getBlock === 'function' ? this.world.getBlock(bx, by, bz) : 0;
+    var B = MC.BLOCKS || {};
+
+    // Bell ring + village alert
+    if (bid && bid === B.BELL) {
+      this._audioCall('playBellRing');
+      if (this.entities) {
+        if (typeof this.entities.alertVillage === 'function') {
+          this.entities.alertVillage(bx, by, bz, this.world);
+        } else if (Array.isArray(this.entities.mobs)) {
+          for (var i = 0; i < this.entities.mobs.length; i++) {
+            var m = this.entities.mobs[i];
+            if (!m || m.dead) continue;
+            var d = Math.hypot((m.x || 0) - bx, (m.z || 0) - bz);
+            if (d <= 48 && (m.type === 'iron_golem' || m.type === 'villager')) {
+              m.alertTimer = 12;
+              if (m.type === 'iron_golem') {
+                m.goalX = bx + 0.5;
+                m.goalZ = bz + 0.5;
+              }
+            }
+          }
+        }
+        if (typeof this.entities.notifyVibration === 'function') {
+          this.entities.notifyVibration(bx + 0.5, by + 0.5, bz + 0.5, 2.0, 'bell');
+        }
+      }
+      if (this.ui && typeof this.ui.showActionbar === 'function') {
+        this.ui.showActionbar('The village bell tolls across the settlement!');
+      }
+      return true;
+    }
+
+    // Automation Containers: Hopper, Dispenser, Dropper (when not sneaking with a block)
+    if (!this.player.sneaking && bid && (bid === B.HOPPER || bid === B.DISPENSER || bid === B.DROPPER)) {
+      var cType = bid === B.HOPPER ? 'hopper' : (bid === B.DISPENSER ? 'dispenser' : 'dropper');
+      if (typeof this.world.ensureContainer === 'function') {
+        this.world.ensureContainer(bx, by, bz, cType);
+      }
+      this.openModal('chest', [bx, by, bz]);
+      return true;
+    }
+
+    return false;
+  };
+
+  Game.prototype._isAmethystBlock = function (bid) {
+    if (!bid || !MC.BLOCKS) return false;
+    var B = MC.BLOCKS;
+    return bid === B.AMETHYST_BLOCK || bid === B.BUDDING_AMETHYST || bid === B.AMETHYST_CLUSTER;
+  };
+
+  Game.prototype._isSculkBlock = function (bid) {
+    if (!bid || !MC.BLOCKS) return false;
+    var B = MC.BLOCKS;
+    return bid === B.SCULK || bid === B.SCULK_VEIN || bid === B.SCULK_SENSOR || bid === B.SCULK_SHRIEKER;
+  };
+
+  Game.prototype._checkNearbySculkTrigger = function (wx, wy, wz, strength, source) {
+    if (!this.world || !this.entities || !MC.BLOCKS) return;
+    if (this.player && this.player.sneaking && source === 'footstep') return;
+    var B = MC.BLOCKS;
+    if (typeof this.entities.notifyVibration === 'function') {
+      this.entities.notifyVibration(wx, wy, wz, strength, source);
+    }
+    if (typeof this.world.getBlock !== 'function') return;
+    var ix = Math.floor(wx), iy = Math.floor(wy), iz = Math.floor(wz);
+    for (var dy = -2; dy <= 2; dy++) {
+      for (var dx = -4; dx <= 4; dx++) {
+        for (var dz = -4; dz <= 4; dz++) {
+          var nb = this.world.getBlock(ix + dx, iy + dy, iz + dz);
+          if (nb === B.SCULK_SHRIEKER && typeof this.entities.triggerSculkShrieker === 'function') {
+            this.entities.triggerSculkShrieker(ix + dx, iy + dy, iz + dz, this.world, this.audio);
+            return;
+          }
+          if (nb === B.SCULK_SENSOR) {
+            this._audioCall('playSculkSensor');
+            return;
+          }
+        }
+      }
+    }
+  };
+
+  Game.prototype._tickV4Gameplay = function (dt, preMineTb, preMineBid, preAliveMobs) {
+    var B = MC.BLOCKS || {};
+
+    // 1. Detect completed block break for block_mine VC reward + Amethyst/Sculk audio & vibration
+    if (preMineTb && preMineBid > 0 && this.world && typeof this.world.getBlock === 'function') {
+      var afterBid = this.world.getBlock(preMineTb[0], preMineTb[1], preMineTb[2]);
+      if (afterBid === 0) {
+        this._statsCounters.blocksMined++;
+        this._recordShopEvent('block_mine', 1);
+        if (this._isAmethystBlock(preMineBid)) {
+          this._audioCall('playAmethystChime');
+        } else if (this._isSculkBlock(preMineBid)) {
+          this._audioCall('playSculkStep');
+        }
+        if (!(this.player && this.player.sneaking)) {
+          this._checkNearbySculkTrigger(preMineTb[0] + 0.5, preMineTb[1] + 0.5, preMineTb[2] + 0.5, 1.35, 'block_break');
+        }
+      }
+    }
+
+    // 2. Detect mob kills & boss kills for VC rewards
+    if (preAliveMobs && this.entities && Array.isArray(this.entities.mobs)) {
+      var curAlive = Object.create(null);
+      for (var mi = 0; mi < this.entities.mobs.length; mi++) {
+        var mm = this.entities.mobs[mi];
+        if (mm && !mm.dead && mm.hp > 0 && mm.id != null) {
+          curAlive[mm.id] = true;
+        }
+      }
+      var ids = Object.keys(preAliveMobs);
+      for (var ki = 0; ki < ids.length; ki++) {
+        var mid = ids[ki];
+        if (!curAlive[mid]) {
+          var mType = preAliveMobs[mid];
+          this._statsCounters.mobsKilled++;
+          this._recordShopEvent('mob_kill', 1);
+          if (mType === 'ender_dragon' || mType === 'wither' || mType === 'warden') {
+            this._statsCounters.bossesKilled++;
+            this._recordShopEvent('boss_kill', 1);
+          }
+        }
+      }
+    }
+
+    // 3. Detect newly unlocked advancements for VC rewards
+    if (MC.Advancements && typeof MC.Advancements.getUnlockedCount === 'function') {
+      var curAdv = MC.Advancements.getUnlockedCount();
+      if (curAdv > this._lastAdvCount) {
+        this._recordShopEvent('advancement', curAdv - this._lastAdvCount);
+        this._lastAdvCount = curAdv;
+      }
+    }
+
+    // 4. Walking on Amethyst / Sculk footsteps
+    if (this.player && this.player.onGround && this.world && typeof this.world.getBlock === 'function') {
+      var speedH = Math.hypot(this.player.vx || 0, this.player.vz || 0);
+      this._stepCheckTimer += dt;
+      if (speedH > 0.6 && this._stepCheckTimer >= 0.42) {
+        this._stepCheckTimer = 0;
+        var fx = Math.floor(this.player.x);
+        var fy = Math.floor(this.player.y - 0.15);
+        var fz = Math.floor(this.player.z);
+        var underId = this.world.getBlock(fx, fy, fz);
+        if (this._isAmethystBlock(underId)) {
+          this._audioCall('playAmethystChime');
+        } else if (this._isSculkBlock(underId)) {
+          if (!this.player.sneaking) {
+            this._audioCall('playSculkStep');
+            this._checkNearbySculkTrigger(this.player.x, this.player.y, this.player.z, this.player.sprinting ? 1.4 : 0.9, 'footstep');
+          }
+        }
+      }
+    }
+
+    // 5. Sync Warden / Sculk Darkness effect -> player -> renderer
+    if (this.player) {
+      var darkTarget = (this.entities && typeof this.entities.playerDarknessTarget === 'number')
+        ? this.entities.playerDarknessTarget
+        : (typeof this.player.darknessTarget === 'number' ? this.player.darknessTarget : 0);
+      this.player.darknessTarget = darkTarget;
+      if (typeof this.player.darknessStrength !== 'number' || !isFinite(this.player.darknessStrength)) {
+        this.player.darknessStrength = 0;
+      }
+      var lerpRate = darkTarget > this.player.darknessStrength ? 3.5 : 1.4;
+      this.player.darknessStrength += (darkTarget - this.player.darknessStrength) * Math.min(1, dt * lerpRate);
+      if (this.player.darknessStrength < 0.005) this.player.darknessStrength = 0;
+      if (this.renderer && typeof this.renderer.setDarknessStrength === 'function') {
+        this.renderer.setDarknessStrength(this.player.darknessStrength);
+      }
+    }
+
+    // 6. Live Blueprint Hologram Preview
+    if (this.renderer && typeof this.renderer.setBlueprintPreview === 'function') {
+      if (this._activeBlueprint && this.player) {
+        var anchor = this._getBlueprintAnchor();
+        var rotated = (MC.Blueprints && typeof MC.Blueprints.rotate === 'function')
+          ? MC.Blueprints.rotate(this._activeBlueprint, this._bpRotation)
+          : this._activeBlueprint;
+        var previewBlocks = this._resolveBlueprintPreviewBlocks(rotated);
+        this.renderer.setBlueprintPreview(previewBlocks, anchor.x, anchor.y, anchor.z);
+      } else {
+        this.renderer.setBlueprintPreview(null, 0, 0, 0);
+      }
+    }
+
+    // 7. 3D Proximity Voice Spatial Update + Room HUD refresh
+    if (MC.Voice && typeof MC.Voice.isEnabled === 'function' && MC.Voice.isEnabled() && this.player) {
+      var activeDimV = (this.world && this.world.dimension) || 'overworld';
+      var eyeV = typeof this.player.getEyePosition === 'function'
+        ? this.player.getEyePosition()
+        : [this.player.x, this.player.y + 1.62, this.player.z];
+      var rpList = (MC.Multiplayer && typeof MC.Multiplayer.getRemotePlayers === 'function')
+        ? MC.Multiplayer.getRemotePlayers(activeDimV)
+        : [];
+      var peersMap = new Map();
+      if (Array.isArray(rpList)) {
+        for (var vi = 0; vi < rpList.length; vi++) {
+          var vp = rpList[vi];
+          if (vp && (vp.peerId || vp.id)) {
+            peersMap.set(vp.peerId || vp.id, { x: vp.x, y: vp.y, z: vp.z, dimension: vp.dimension || activeDimV });
+          }
+        }
+      }
+      if (typeof MC.Voice.updateSpatial === 'function') {
+        MC.Voice.updateSpatial(
+          { x: eyeV[0], y: eyeV[1], z: eyeV[2], dimension: activeDimV },
+          this.player.yaw || 0,
+          this.player.pitch || 0,
+          peersMap,
+          activeDimV
+        );
+      }
+    }
+
+    this._v4RoomHudAccum += dt;
+    if (this._v4RoomHudAccum >= 0.4) {
+      this._v4RoomHudAccum = 0;
+      if (this.ui && typeof this.ui.updateRoomHud === 'function' && MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') {
+        var mpSt = MC.Multiplayer.getStatus();
+        var vSt = (MC.Voice && typeof MC.Voice.getState === 'function') ? MC.Voice.getState() : null;
+        this.ui.updateRoomHud(mpSt, vSt);
+      }
+    }
+
+    // 8. Tick active Mini-Game match (Spleef / Build Battle / Skywars)
+    if (MC.Platform && MC.Platform.MiniGames && typeof MC.Platform.MiniGames.getActiveMatch === 'function') {
+      var activeMatch = MC.Platform.MiniGames.getActiveMatch();
+      if (activeMatch && this.player) {
+        var localId = this._getLocalPlayerName();
+        var positions = [{ id: localId, name: localId, x: this.player.x, y: this.player.y, z: this.player.z }];
+        if (MC.Multiplayer && typeof MC.Multiplayer.getRemotePlayers === 'function') {
+          var rps = MC.Multiplayer.getRemotePlayers(this.world ? this.world.dimension : 'overworld') || [];
+          for (var gi = 0; gi < rps.length; gi++) {
+            if (rps[gi]) {
+              positions.push({ id: rps[gi].peerId || rps[gi].name, name: rps[gi].name || 'Player', x: rps[gi].x, y: rps[gi].y, z: rps[gi].z });
+            }
+          }
+        }
+        var mgStatus = MC.Platform.MiniGames.tick(dt, positions);
+        if (this.ui && typeof this.ui.updateMinigameHud === 'function') {
+          this.ui.updateMinigameHud(mgStatus);
+        }
+        if (mgStatus && (mgStatus.phase === 'ended' || mgStatus.finished)) {
+          var matchKey = String(activeMatch.id || mgStatus.mode || 'match');
+          if (this._minigameRewardedId !== matchKey) {
+            this._minigameRewardedId = matchKey;
+            if (!mgStatus.winner || mgStatus.winner === localId) {
+              this._recordShopEvent('minigame_win', 1);
+              if (this.ui) this.ui.showToast('Mini-game complete! +VC Coins awarded!');
+            }
+            if (MC.Multiplayer && typeof MC.Multiplayer.broadcastMinigame === 'function') {
+              MC.Multiplayer.broadcastMinigame('finish', { mode: mgStatus.mode, winner: mgStatus.winner || localId });
+            }
+            this._minigameBannerClearTimer = 6.0;
+          }
+        }
+      } else if (this._minigameBannerClearTimer > 0) {
+        this._minigameBannerClearTimer -= dt;
+        if (this._minigameBannerClearTimer <= 0 && this.ui && typeof this.ui.updateMinigameHud === 'function') {
+          this.ui.updateMinigameHud(null);
+        }
+      }
+    }
+
+    // 9. Periodic Platform Stats & Heartbeat sync (every 25s when signed in)
+    this._platformSyncTimer += dt;
+    if (this._platformSyncTimer >= 25) {
+      this._platformSyncTimer = 0;
+      if (MC.Platform && typeof MC.Platform.getUser === 'function' && MC.Platform.getUser()) {
+        if (typeof MC.Platform.submitStats === 'function') {
+          try { MC.Platform.submitStats(Object.assign({}, this._statsCounters)); } catch (_) {}
+        }
+        if (typeof MC.Platform.heartbeat === 'function') {
+          var mpNow = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
+          var rCode = (mpNow && mpNow.connected) ? (mpNow.roomCode || mpNow.room || '') : '';
+          try { MC.Platform.heartbeat(rCode); } catch (_) {}
+        }
+      }
+    }
+  };
+
+  Game.prototype._getLocalPlayerName = function () {
+    if (MC.Platform && typeof MC.Platform.getUser === 'function') {
+      var u = MC.Platform.getUser();
+      if (u && u.username) return u.username;
+    }
+    if (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') {
+      var st = MC.Multiplayer.getStatus();
+      if (st && st.playerName) return st.playerName;
+    }
+    return 'Player';
+  };
+
+  Game.prototype.applyGraphicsPreset = function (presetName) {
+    var norm = presetName || 'medium';
+    if (MC.Graphics && typeof MC.Graphics.setPreset === 'function') {
+      MC.Graphics.setPreset(norm);
+      norm = MC.Graphics.getPreset();
+    }
+    if (this.renderer && typeof this.renderer.applyGraphicsPreset === 'function') {
+      try { this.renderer.applyGraphicsPreset(norm); } catch (_) {}
+    }
+    var cfg = (MC.Graphics && typeof MC.Graphics.getConfig === 'function') ? MC.Graphics.getConfig(norm) : null;
+    if (cfg) {
+      this._applySettings({
+        renderDist: typeof cfg.renderDist === 'number' ? cfg.renderDist : this.settings.renderDist,
+        clouds: typeof cfg.clouds === 'boolean' ? cfg.clouds : this.settings.clouds,
+        smoothLighting: typeof cfg.smoothLighting === 'boolean' ? cfg.smoothLighting : this.settings.smoothLighting,
+        particles: typeof cfg.particles === 'boolean' ? cfg.particles : this.settings.particles
+      }, true);
+    }
+    if (this.ui) {
+      this.ui.graphicsPreset = norm;
+      if (typeof this.ui._syncGraphicsPresetUI === 'function') this.ui._syncGraphicsPresetUI();
+    }
+  };
+
+  Game.prototype.setWorldMode = function (mode) {
+    var norm = (MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function')
+      ? MC.WorldModes.normalizeMode(mode)
+      : String(mode || 'default').toLowerCase();
+    if (this.world) {
+      if (typeof this.world.setWorldMode === 'function') {
+        this.world.setWorldMode(norm);
+      } else {
+        this.world.worldMode = norm;
+      }
+    }
+    if (this.currentWorldMeta) this.currentWorldMeta.worldMode = norm;
+    if (this.ui) {
+      this.ui.worldMode = norm;
+      if (typeof this.ui._syncWorldModePills === 'function') this.ui._syncWorldModePills();
+    }
+    return norm;
+  };
+
+  Game.prototype.openOnlineHub = function (tab) {
+    this._clearInputs();
+    this._releasePointerLock();
+    if (this.ui && typeof this.ui.openOnlineHub === 'function') {
+      this.ui.openOnlineHub(tab || 'play');
+    }
+  };
+
+  Game.prototype.openSkinStudio = function () {
+    this._clearInputs();
+    this._releasePointerLock();
+    if (this.ui && typeof this.ui.openSkinStudio === 'function') {
+      this.ui.openSkinStudio();
+    }
+  };
+
+  Game.prototype.openShop = function (tab) {
+    this._clearInputs();
+    this._releasePointerLock();
+    if (this.ui && typeof this.ui.openShop === 'function') {
+      this.ui.openShop(tab || 'featured');
+    }
+  };
+
+  Game.prototype.openBlueprintsPanel = function () {
+    if (this.isPreview) return;
+    this._clearInputs();
+    this._releasePointerLock();
+    if (this.ui && typeof this.ui.openBlueprintsPanel === 'function') {
+      this.ui.openBlueprintsPanel();
+    }
+  };
+
+  Game.prototype.openEmoteWheel = function () {
+    if (this.isPreview) return;
+    this._clearInputs();
+    this._releasePointerLock();
+    if (this.ui && typeof this.ui.openEmoteWheel === 'function') {
+      this.ui.openEmoteWheel();
+    }
+  };
+
+  Game.prototype.triggerEmote = function (emoteId, spec) {
+    if (!emoteId) return;
+    if (this.player) {
+      if (typeof this.player.triggerEmote === 'function') {
+        this.player.triggerEmote(emoteId);
+      } else {
+        this.player.activeEmote = { id: emoteId, timer: 2.8, startedAt: this.timeSec };
+      }
+    }
+    if (MC.Multiplayer && typeof MC.Multiplayer.broadcastEmote === 'function') {
+      try { MC.Multiplayer.broadcastEmote(emoteId); } catch (_) {}
+    }
+    var label = (spec && spec.name) || String(emoteId).replace(/^emote_/, '');
+    if (this.ui && typeof this.ui.showActionbar === 'function') {
+      this.ui.showActionbar('* ' + this._getLocalPlayerName() + ' used ' + label + '!');
+    }
+  };
+
+  Game.prototype.hostOnlineRoom = function (opts) {
+    var self = this;
+    var o = opts && typeof opts === 'object' ? opts : {};
+    var ensureWorld = this.isPreview
+      ? this.startQuickWorld(o.worldMode === 'build_battle' ? 'creative' : 'survival')
+      : Promise.resolve();
+
+    return ensureWorld.then(function () {
+      if (!MC.Multiplayer || typeof MC.Multiplayer.hostOnlineRoom !== 'function') {
+        if (self.ui) self.ui.showToast('Online multiplayer module unavailable.');
+        return null;
+      }
+      var hostOpts = {
+        playerName: self._getLocalPlayerName(),
+        worldName: o.worldName || (self.currentWorldMeta ? self.currentWorldMeta.name : 'OpenVoxel Room'),
+        worldMode: o.worldMode || (self.world && self.world.worldMode) || 'default',
+        isPublic: o.isPublic !== false,
+        skin: (self.settings && self.settings.playerSkin) || 'steve'
+      };
+      return Promise.resolve(MC.Multiplayer.hostOnlineRoom(hostOpts, function () {
+        return self.getMultiplayerWorldState();
+      })).then(function (res) {
+        if (res && (res.ok || res.code || res.roomCode)) {
+          var code = res.code || res.roomCode || (MC.Multiplayer.getStatus && MC.Multiplayer.getStatus().roomCode) || 'ROOM';
+          self._recordShopEvent('online_room', 1);
+          self._syncLocalCosmetics(true);
+          if (self.ui) {
+            self.ui.showToast('Hosting Online Room ' + code + '!');
+            if (typeof self.ui.updateRoomHud === 'function' && typeof MC.Multiplayer.getStatus === 'function') {
+              self.ui.updateRoomHud(MC.Multiplayer.getStatus());
+            }
+          }
+          if (o.worldMode === 'spleef' || o.worldMode === 'build_battle' || o.worldMode === 'skywars') {
+            self.startMiniGame(o.worldMode);
+          }
+        } else if (self.ui) {
+          self.ui.showToast((res && res.error) || 'Could not host online room.');
+        }
+        return res;
+      }).catch(function (err) {
+        if (self.ui) self.ui.showToast('Host room failed: ' + (err && err.message ? err.message : 'offline'));
+        return null;
+      });
+    });
+  };
+
+  Game.prototype.joinOnlineRoom = function (code, roomInfo) {
+    var self = this;
+    var cleanCode = String(code || '').trim().toUpperCase();
+    if (!cleanCode) return Promise.resolve(null);
+    if (!MC.Multiplayer || typeof MC.Multiplayer.joinOnlineRoom !== 'function') {
+      if (this.ui) this.ui.showToast('Online multiplayer module unavailable.');
+      return Promise.resolve(null);
+    }
+    var ensureWorld = this.isPreview ? this.startQuickWorld('survival') : Promise.resolve();
+    return ensureWorld.then(function () {
+      return Promise.resolve(MC.Multiplayer.joinOnlineRoom(cleanCode, {
+        playerName: self._getLocalPlayerName(),
+        skin: (self.settings && self.settings.playerSkin) || 'steve'
+      })).then(function (res) {
+        if (res && (res.ok || res.connected || res.code)) {
+          self._recordShopEvent('online_room', 1);
+          self._syncLocalCosmetics(true);
+          if (self.ui) {
+            self.ui.showToast('Joined Online Room ' + cleanCode + '!');
+            if (typeof self.ui.updateRoomHud === 'function' && typeof MC.Multiplayer.getStatus === 'function') {
+              self.ui.updateRoomHud(MC.Multiplayer.getStatus());
+            }
+          }
+        } else if (self.ui) {
+          self.ui.showToast((res && res.error) || ('Could not join room ' + cleanCode));
+        }
+        return res;
+      }).catch(function (err) {
+        if (self.ui) self.ui.showToast('Join failed: ' + (err && err.message ? err.message : 'offline'));
+        return null;
+      });
+    });
+  };
+
+  Game.prototype.leaveOnlineRoom = function () {
+    if (MC.Voice && typeof MC.Voice.disable === 'function') {
+      try { MC.Voice.disable(); } catch (_) {}
+    }
+    if (MC.Multiplayer) {
+      if (typeof MC.Multiplayer.leaveRoom === 'function') {
+        try { MC.Multiplayer.leaveRoom(); } catch (_) {}
+      } else if (typeof MC.Multiplayer.disconnect === 'function') {
+        try { MC.Multiplayer.disconnect(); } catch (_) {}
+      }
+    }
+    if (this.ui) {
+      if (typeof this.ui.updateRoomHud === 'function') this.ui.updateRoomHud(null);
+      this.ui.showToast('Left multiplayer room.');
+    }
+  };
+
+  Game.prototype.toggleVoiceChat = function (forceEnable) {
+    var self = this;
+    if (!MC.Voice) {
+      if (this.ui) this.ui.showToast('Voice chat module unavailable.');
+      return;
+    }
+    var st = typeof MC.Voice.getState === 'function' ? MC.Voice.getState() : null;
+    if (forceEnable === true || !st || !st.enabled) {
+      if (typeof MC.Voice.enable === 'function') {
+        Promise.resolve(MC.Voice.enable({ mode: 'ptt' })).then(function (r) {
+          if (self.ui) {
+            self.ui.showToast(r && r.ok === false ? (r.error || 'Microphone unavailable.') : 'Voice Chat ON (Hold V to talk, M to mute)');
+          }
+        }).catch(function () {
+          if (self.ui) self.ui.showToast('Microphone permission denied or unavailable.');
+        });
+      }
+    } else if (typeof MC.Voice.toggleMute === 'function') {
+      MC.Voice.toggleMute();
+      var nextSt = typeof MC.Voice.getState === 'function' ? MC.Voice.getState() : null;
+      if (this.ui) this.ui.showToast('Voice Mic: ' + (nextSt && nextSt.muted ? 'Muted' : 'Unmuted'));
+    }
+  };
+
+  // --- Blueprints Studio Runtime ---
+
+  Game.prototype._getBlueprintAnchor = function () {
+    if (this.player && this.player.targetBlock) {
+      var tb = this.player.targetBlock;
+      return { x: tb[0], y: tb[1] + 1, z: tb[2] };
+    }
+    var px = this.player ? this.player.x : 0;
+    var py = this.player ? this.player.y : 64;
+    var pz = this.player ? this.player.z : 0;
+    var yaw = this.player ? (this.player.yaw || 0) : 0;
+    return {
+      x: Math.floor(px + Math.sin(yaw) * 6),
+      y: Math.floor(py),
+      z: Math.floor(pz - Math.cos(yaw) * 6)
+    };
+  };
+
+  Game.prototype._resolveBlueprintPreviewBlocks = function (bp) {
+    if (!bp || !Array.isArray(bp.blocks)) return null;
+    var palette = Array.isArray(bp.palette) ? bp.palette : [];
+    var B = MC.BLOCKS || {};
+    var out = [];
+    for (var i = 0; i < bp.blocks.length; i++) {
+      var entry = bp.blocks[i];
+      if (!entry) continue;
+      var bx = Array.isArray(entry) ? entry[0] : entry.x;
+      var by = Array.isArray(entry) ? entry[1] : entry.y;
+      var bz = Array.isArray(entry) ? entry[2] : entry.z;
+      var pIdx = Array.isArray(entry) ? entry[3] : entry.p;
+      var meta = Array.isArray(entry) ? (entry[4] || 0) : (entry.meta || 0);
+      var bName = typeof pIdx === 'number' ? palette[pIdx] : pIdx;
+      var bid = (typeof bName === 'number') ? bName : (B[String(bName || '').toUpperCase()] || B.STONE || 1);
+      if (bid > 0) out.push({ x: bx, y: by, z: bz, id: bid, meta: meta });
+    }
+    return out;
+  };
+
+  Game.prototype.selectBlueprint = function (bp) {
+    this._activeBlueprint = bp || null;
+    this._bpRotation = 0;
+    if (this.ui && bp) {
+      this.ui.showToast('Previewing "' + (bp.name || bp.id) + '" — R: Rotate, Right-Click/Enter: Paste, Esc: Cancel');
+    }
+  };
+
+  Game.prototype.rotateActiveBlueprint = function () {
+    this._bpRotation = (this._bpRotation + 1) % 4;
+    if (this.ui) this.ui.showToast('Blueprint rotated to ' + (this._bpRotation * 90) + '\u00B0');
+  };
+
+  Game.prototype.pasteActiveBlueprint = function () {
+    if (!this._activeBlueprint || !this.world || !MC.Blueprints || typeof MC.Blueprints.paste !== 'function') return false;
+    var anchor = this._getBlueprintAnchor();
+    var res = MC.Blueprints.paste(this.world, this._activeBlueprint, anchor.x, anchor.y, anchor.z, this._bpRotation);
+    var snap = (res && res.undoSnapshot) ? res.undoSnapshot : res;
+    if (snap) {
+      this._bpUndoStack.push(snap);
+      if (this._bpUndoStack.length > 20) this._bpUndoStack.shift();
+    }
+    this._audioCall('playPlace');
+    if (this.ui) {
+      this.ui.showToast('Pasted "' + (this._activeBlueprint.name || 'Blueprint') + '" at ' + anchor.x + ', ' + anchor.y + ', ' + anchor.z + ' (Ctrl+Z to undo)');
+    }
+    this._activeBlueprint = null;
+    if (this.renderer && typeof this.renderer.setBlueprintPreview === 'function') {
+      this.renderer.setBlueprintPreview(null, 0, 0, 0);
+    }
+    return true;
+  };
+
+  Game.prototype.undoBlueprint = function () {
+    if (!this.world || !MC.Blueprints || typeof MC.Blueprints.undo !== 'function') return false;
+    if (!this._bpUndoStack || this._bpUndoStack.length === 0) return false;
+    var snap = this._bpUndoStack.pop();
+    MC.Blueprints.undo(this.world, snap);
+    this._audioCall('playBreak');
+    if (this.ui) this.ui.showToast('Undid last blueprint paste.');
+    return true;
+  };
+
+  Game.prototype.setBlueprintCapturePos = function (which) {
+    if (!this.player) return;
+    var p = [Math.floor(this.player.x), Math.floor(this.player.y), Math.floor(this.player.z)];
+    if (which === 1) this._bpPos1 = p;
+    else this._bpPos2 = p;
+    if (this.ui) this.ui.showToast('Blueprint Pos ' + which + ' set to ' + p.join(', '));
+  };
+
+  Game.prototype.captureBlueprint = function (name) {
+    if (!this.world || !MC.Blueprints || typeof MC.Blueprints.capture !== 'function') return null;
+    if (!this._bpPos1 || !this._bpPos2) {
+      if (this.ui) this.ui.showToast('Set Pos 1 and Pos 2 first!');
+      return null;
+    }
+    try {
+      var bp = MC.Blueprints.capture(
+        this.world,
+        this._bpPos1[0], this._bpPos1[1], this._bpPos1[2],
+        this._bpPos2[0], this._bpPos2[1], this._bpPos2[2],
+        name || 'Captured Build',
+        this._getLocalPlayerName()
+      );
+      if (typeof MC.Blueprints.saveUserBlueprint === 'function') {
+        MC.Blueprints.saveUserBlueprint(bp);
+      }
+      this._activeBlueprint = bp;
+      if (this.ui) this.ui.showToast('Captured "' + bp.name + '" (' + (bp.blocks ? bp.blocks.length : 0) + ' blocks)!');
+      return bp;
+    } catch (err) {
+      if (this.ui) this.ui.showToast('Capture failed: ' + (err && err.message ? err.message : 'invalid region'));
+      return null;
+    }
+  };
+
+  Game.prototype.publishBlueprintToGallery = function (bp) {
+    var self = this;
+    if (!bp || !MC.Blueprints || !MC.Platform || typeof MC.Platform.publishToGallery !== 'function') {
+      if (this.ui) this.ui.showToast('Sign in via Online Hub to publish blueprints.');
+      return;
+    }
+    MC.Platform.publishToGallery({
+      kind: 'blueprint',
+      title: bp.name || bp.id,
+      description: bp.description || '',
+      data: MC.Blueprints.serialize(bp)
+    }).then(function (r) {
+      if (r && r.ok) {
+        self._recordShopEvent('blueprint_publish', 1);
+        if (self.ui) self.ui.showToast('Published "' + bp.name + '" to Community Gallery! +VC Coins!');
+      } else if (self.ui) {
+        self.ui.showToast((r && r.error) || 'Sign in via Online Hub to publish.');
+      }
+    });
+  };
+
+  Game.prototype.publishSkinToGallery = function (payload) {
+    var self = this;
+    if (!payload || !MC.Platform || typeof MC.Platform.publishToGallery !== 'function') {
+      if (this.ui) this.ui.showToast('Sign in via Online Hub to publish skins.');
+      return;
+    }
+    MC.Platform.publishToGallery({
+      kind: 'skin',
+      title: payload.name || 'Custom Skin',
+      data: payload.compactJSON,
+      thumbnail: payload.pngDataUrl
+    }).then(function (r) {
+      if (r && r.ok) {
+        if (self.ui) self.ui.showToast('Published skin "' + (payload.name || 'Custom Skin') + '" to Gallery!');
+      } else if (self.ui) {
+        self.ui.showToast((r && r.error) || 'Sign in via Online Hub to publish skins.');
+      }
+    });
+  };
+
+  Game.prototype.importGallerySkin = function (item) {
+    if (!item || !item.data || !MC.SkinStudio || typeof MC.SkinStudio.importCompactJSON !== 'function') return;
+    try {
+      var res = MC.SkinStudio.importCompactJSON(item.data);
+      var px = (res && res.pixels) ? res.pixels : res;
+      if (px && typeof MC.SkinStudio.setSkin === 'function') {
+        MC.SkinStudio.setSkin({ pixels: px, name: item.title || 'Gallery Skin' });
+      }
+      this._syncLocalCosmetics(true);
+      if (this.ui) this.ui.showToast('Equipped gallery skin "' + (item.title || 'Skin') + '"!');
+    } catch (_) {
+      if (this.ui) this.ui.showToast('Could not import skin.');
+    }
+  };
+
+  Game.prototype.importGalleryBlueprint = function (item) {
+    if (!item || !item.data || !MC.Blueprints || typeof MC.Blueprints.deserialize !== 'function') return;
+    try {
+      var bp = MC.Blueprints.deserialize(typeof item.data === 'string' ? item.data : JSON.stringify(item.data));
+      if (typeof MC.Blueprints.saveUserBlueprint === 'function') MC.Blueprints.saveUserBlueprint(bp);
+      this.selectBlueprint(bp);
+      if (this.ui) this.ui.showToast('Imported blueprint "' + (bp.name || item.title || 'Blueprint') + '"!');
+    } catch (_) {
+      if (this.ui) this.ui.showToast('Could not import blueprint.');
+    }
+  };
+
+  Game.prototype.useShopBlueprint = function (bpItem) {
+    if (!bpItem || !MC.Blueprints) return;
+    var bp = null;
+    if (bpItem.blueprintId && typeof MC.Blueprints.getById === 'function') {
+      bp = MC.Blueprints.getById(bpItem.blueprintId);
+    }
+    if (!bp && typeof MC.Blueprints.getAll === 'function') {
+      var all = MC.Blueprints.getAll();
+      if (all && all.length > 0) bp = all[0];
+    }
+    if (bp) {
+      this.selectBlueprint(bp);
+    } else if (this.ui) {
+      this.ui.showToast('Unlocked "' + (bpItem.name || 'Blueprint') + '" in Blueprint Library (B)!');
+    }
+  };
+
+  Game.prototype.startMiniGame = function (modeId) {
+    var self = this;
+    var mode = String(modeId || 'spleef').toLowerCase();
+    if (!MC.Platform || !MC.Platform.MiniGames) {
+      if (this.ui) this.ui.showToast('Mini-Games engine unavailable.');
+      return Promise.resolve(null);
+    }
+    var ensureWorld = this.isPreview
+      ? this.startQuickWorld(mode === 'build_battle' ? 'creative' : 'survival', undefined, mode === 'build_battle' ? 'superflat' : 'default')
+      : Promise.resolve();
+
+    return ensureWorld.then(function () {
+      if (!self.world || !self.player) return null;
+      var ox = Math.floor(self.player.x / 16) * 16;
+      var oy = 86;
+      var oz = Math.floor(self.player.z / 16) * 16;
+      var match = null;
+      var localName = self._getLocalPlayerName();
+
+      if (mode === 'spleef' && typeof MC.Platform.MiniGames.buildSpleefArena === 'function') {
+        match = MC.Platform.MiniGames.buildSpleefArena(self.world, ox, oy, oz, { players: [localName] });
+        if (self.player.inventory && MC.ITEMS && MC.ITEMS.DIAMOND_SHOVEL) {
+          self.player.inventory.setSlot(0, { id: MC.ITEMS.DIAMOND_SHOVEL, count: 1, enchants: { efficiency: 3 } });
+          self.player.inventory.setSelectedSlot(0);
+        }
+        self.setGameMode('survival');
+      } else if (mode === 'build_battle' && typeof MC.Platform.MiniGames.startBuildBattle === 'function') {
+        match = MC.Platform.MiniGames.startBuildBattle(self.world, ox, oy, oz, [localName], {});
+        self.setGameMode('creative');
+      } else if (mode === 'skywars' && typeof MC.Platform.MiniGames.buildSkywarsArena === 'function') {
+        match = MC.Platform.MiniGames.buildSkywarsArena(self.world, ox, oy, oz, 4, { players: [localName] });
+        self.setGameMode('survival');
+      } else {
+        if (self.ui) self.ui.showToast('Started Survival session!');
+        return null;
+      }
+
+      self._minigameRewardedId = null;
+      var spawn = (match && match.spawns && match.spawns[0])
+        ? match.spawns[0]
+        : (match && match.spawn ? match.spawn : { x: ox + 0.5, y: oy + 2, z: oz + 0.5 });
+      self.teleport(spawn.x, spawn.y, spawn.z);
+
+      if (MC.Multiplayer && typeof MC.Multiplayer.broadcastMinigame === 'function') {
+        MC.Multiplayer.broadcastMinigame('start', { mode: mode, origin: [ox, oy, oz] });
+      }
+      if (self.ui) {
+        self.ui.showToast('Started ' + mode.replace(/_/g, ' ').toUpperCase() + ' Mini-Game!');
+        if (typeof self.ui.updateMinigameHud === 'function' && match && typeof match.getStatus === 'function') {
+          self.ui.updateMinigameHud(match.getStatus());
+        }
+      }
+      return match;
+    });
+  };
+
   // ==================== AUTOMATED TESTING & DEBUG HOOKS ====================
   Game.prototype.getStats = function () {
     var pos = this.player ? [this.player.x, this.player.y, this.player.z] : [this.previewCenter.x, this.previewCenter.y, this.previewCenter.z];
@@ -2652,7 +3973,7 @@
   Game.prototype._exposeDebugAPI = function () {
     var self = this;
     var debug = {
-      startQuickWorld: function (mode, seed) { return self.startQuickWorld(mode, seed); },
+      startQuickWorld: function (mode, seed, worldMode) { return self.startQuickWorld(mode, seed, worldMode); },
       teleport: function (x, y, z) { return self.teleport(x, y, z); },
       setDayTime: function (t) { return self.setDayTime(t); },
       setWeather: function (w) { return self.setWeather(w); },
@@ -2666,6 +3987,15 @@
       openSignEditor: function (wx, wy, wz) { return self.openSignEditor(wx, wy, wz); },
       openAdvancements: function () { return self.openAdvancements(); },
       openMultiplayer: function () { return self.openMultiplayer(); },
+      openOnlineHub: function (tab) { return self.openOnlineHub(tab); },
+      openSkinStudio: function () { return self.openSkinStudio(); },
+      openShop: function (tab) { return self.openShop(tab); },
+      openBlueprintsPanel: function () { return self.openBlueprintsPanel(); },
+      openEmoteWheel: function () { return self.openEmoteWheel(); },
+      startMiniGame: function (mode) { return self.startMiniGame(mode); },
+      setWorldMode: function (mode) { return self.setWorldMode(mode); },
+      applyGraphicsPreset: function (preset) { return self.applyGraphicsPreset(preset); },
+      triggerEmote: function (id) { return self.triggerEmote(id); },
       cycleCameraMode: function () { return self.cycleCameraMode(); },
       setCameraMode: function (mode) { return self.setCameraMode(mode); },
       execCommand: function (cmd) { return self.execCommand(cmd); },

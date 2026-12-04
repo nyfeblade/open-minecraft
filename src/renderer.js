@@ -847,6 +847,7 @@
     'out float vBlk;',
     'out vec3 vTint;',
     'out vec3 vWorldPos;',
+    'out float vUpFactor;',
     'void main() {',
     '  gl_Position = uViewProj * vec4(aPos, 1.0);',
     '  vWorldPos = aPos;',
@@ -868,13 +869,15 @@
     '  }',
     '  int nid = int(floor(aNormalId + 0.5));',
     '  float sh = 0.82;',
-    '  if (nid == 0) sh = 1.00;',
-    '  else if (nid == 1) sh = 0.56;',
+    '  float upF = 0.45;',
+    '  if (nid == 0) { sh = 1.00; upF = 1.00; }',
+    '  else if (nid == 1) { sh = 0.56; upF = 0.06; }',
     '  else if (nid == 2) sh = 0.82;',
     '  else if (nid == 3) sh = 0.78;',
     '  else if (nid == 4) sh = 0.88;',
     '  else if (nid == 5) sh = 0.72;',
     '  vShade = sh;',
+    '  vUpFactor = upF;',
     '}'
   ].join('\n');
 
@@ -891,6 +894,7 @@
     'in float vBlk;',
     'in vec3 vTint;',
     'in vec3 vWorldPos;',
+    'in float vUpFactor;',
     'out vec4 fragColor;',
     'uniform highp sampler2DArray uTexArray;',
     'uniform float uAlphaTest;',
@@ -903,6 +907,35 @@
     'uniform vec3 uFogCol;',
     'uniform float uFogStart;',
     'uniform float uFogEnd;',
+    'uniform vec3 uDynLightPos;',
+    'uniform vec3 uDynLightColor;',
+    'uniform float uDynLightRadius;',
+    'uniform float uWaterCaustics;',
+    'uniform float uWaterLevel;',
+    'uniform float uDayFactor;',
+    'uniform float uUnderwater;',
+    'float causticHash(vec2 p) {',
+    '  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);',
+    '}',
+    'float causticVoronoi(vec2 p, float t) {',
+    '  vec2 n = floor(p);',
+    '  vec2 f = fract(p);',
+    '  float md = 8.0;',
+    '  float md2 = 8.0;',
+    '  for (int j = -1; j <= 1; j++) {',
+    '    for (int i = -1; i <= 1; i++) {',
+    '      vec2 g = vec2(float(i), float(j));',
+    '      float h = causticHash(n + g);',
+    '      vec2 o = 0.5 + 0.38 * sin(t * 1.15 + 6.2831 * vec2(h, fract(h * 17.3)));',
+    '      vec2 r = g + o - f;',
+    '      float d = dot(r, r);',
+    '      if (d < md) { md2 = md; md = d; }',
+    '      else if (d < md2) { md2 = d; }',
+    '    }',
+    '  }',
+    '  float edge = sqrt(md2) - sqrt(md);',
+    '  return smoothstep(0.24, 0.0, edge);',
+    '}',
     'void main() {',
     '  float maxLayer = float(textureSize(uTexArray, 0).z - 1);',
     '  float layer = clamp(floor(vTexLayer + 0.5), 0.0, maxLayer);',
@@ -922,6 +955,34 @@
     '  vec3 skyL = uSkyLightCol * pow(max(vSky, 0.0), 1.12);',
     '  vec3 blkL = vec3(1.0, 0.78, 0.52) * pow(max(vBlk, 0.0), 1.3) * (1.12 * uBlockFlicker);',
     '  vec3 lightCol = max(skyL, blkL) + min(skyL, blkL) * 0.25 + uAmbientCol;',
+    '  if (uDynLightRadius > 0.01) {',
+    '    vec3 dVec = vWorldPos - uDynLightPos;',
+    '    float dDist = length(dVec);',
+    '    if (dDist < uDynLightRadius) {',
+    '      float normD = dDist / uDynLightRadius;',
+    '      float smoothEdge = clamp(1.0 - normD * normD, 0.0, 1.0);',
+    '      float invSq = 1.0 / (1.0 + 0.18 * dDist * dDist);',
+    '      float dynFlick = 1.0 + sin(uTime * 7.3) * 0.03 + sin(uTime * 13.7) * 0.014;',
+    '      float atten = smoothEdge * smoothEdge * invSq * dynFlick;',
+    '      vec3 dynL = uDynLightColor * (atten * 1.22);',
+    '      lightCol = max(lightCol, dynL) + min(lightCol, dynL) * 0.16;',
+    '    }',
+    '  }',
+    '  if (uWaterCaustics > 0.5 && !isFire && !isSoulFire && vWorldPos.y < uWaterLevel && vSky > 0.04 && uDayFactor > 0.04) {',
+    '    float depth = uWaterLevel - vWorldPos.y;',
+    '    float skyWaterMask = (uUnderwater > 0.5)',
+    '      ? smoothstep(0.03, 0.18, vSky)',
+    '      : (smoothstep(0.04, 0.20, vSky) * smoothstep(0.98, 0.89, vSky));',
+    '    float depthFade = smoothstep(0.0, 0.35, depth) * exp(-depth * 0.055);',
+    '    float cStrength = skyWaterMask * depthFade * uDayFactor * vUpFactor;',
+    '    if (cStrength > 0.005) {',
+    '      vec2 cuv = vWorldPos.xz * 0.52 + vec2(vWorldPos.y * 0.14, -vWorldPos.y * 0.11);',
+    '      float vRidge = causticVoronoi(cuv + vec2(uTime * 0.16, uTime * 0.11), uTime);',
+    '      float waveInterf = 0.5 + 0.5 * sin(cuv.x * 5.2 + uTime * 1.9 + cos(cuv.y * 4.6 - uTime * 1.4));',
+    '      float caustic = clamp(vRidge * 0.78 + vRidge * waveInterf * 0.38, 0.0, 1.0);',
+    '      lightCol += vec3(0.46, 0.86, 1.0) * (caustic * 0.44 * cStrength);',
+    '    }',
+    '  }',
     '  if (uNightVision > 0.001) {',
     '    vec3 nvFloor = vec3(0.88, 0.92, 1.02);',
     '    lightCol = mix(lightCol, max(lightCol, nvFloor), clamp(uNightVision, 0.0, 1.0));',
@@ -1011,8 +1072,12 @@
     'uniform vec3 uSkyLightCol;',
     'uniform vec3 uAmbientCol;',
     'uniform vec3 uSkyReflectCol;',
+    'uniform vec3 uZenithCol;',
+    'uniform vec3 uCloudCol;',
     'uniform vec3 uSunDir;',
     'uniform float uDayFactor;',
+    'uniform float uTwilight;',
+    'uniform float uRain;',
     'uniform float uBlockFlicker;',
     'uniform float uNightVision;',
     'uniform vec3 uCamPos;',
@@ -1020,12 +1085,29 @@
     'uniform float uFogStart;',
     'uniform float uFogEnd;',
     'uniform float uUnderwater;',
+    'uniform float uWaterReflections;',
+    'uniform vec3 uDynLightPos;',
+    'uniform vec3 uDynLightColor;',
+    'uniform float uDynLightRadius;',
     'void main() {',
     '  float maxLayer = float(textureSize(uTexArray, 0).z - 1);',
     '  float layer = clamp(floor(vTexLayer + 0.5), 0.0, maxLayer);',
     '  vec3 skyL = uSkyLightCol * pow(max(vSky, 0.0), 1.12);',
     '  vec3 blkL = vec3(1.0, 0.78, 0.52) * pow(max(vBlk, 0.0), 1.3) * (1.12 * uBlockFlicker);',
     '  vec3 lightCol = max(skyL, blkL) + min(skyL, blkL) * 0.25 + uAmbientCol;',
+    '  if (uDynLightRadius > 0.01) {',
+    '    vec3 dVec = vWorldPos - uDynLightPos;',
+    '    float dDist = length(dVec);',
+    '    if (dDist < uDynLightRadius) {',
+    '      float normD = dDist / uDynLightRadius;',
+    '      float smoothEdge = clamp(1.0 - normD * normD, 0.0, 1.0);',
+    '      float invSq = 1.0 / (1.0 + 0.18 * dDist * dDist);',
+    '      float dynFlick = 1.0 + sin(uTime * 7.3) * 0.03 + sin(uTime * 13.7) * 0.014;',
+    '      float atten = smoothEdge * smoothEdge * invSq * dynFlick;',
+    '      vec3 dynL = uDynLightColor * (atten * 1.18);',
+    '      lightCol = max(lightCol, dynL) + min(lightCol, dynL) * 0.16;',
+    '    }',
+    '  }',
     '  if (uNightVision > 0.001) {',
     '    lightCol = mix(lightCol, max(lightCol, vec3(0.88, 0.92, 1.02)), clamp(uNightVision, 0.0, 1.0));',
     '  }',
@@ -1045,20 +1127,62 @@
     '    float shade = (vTopFlag > 0.5) ? 1.0 : 0.82;',
     '    col = waterBase * shade;',
     '    if (vTopFlag > 0.5) {',
-    '      float nx = cos(vWorldPos.x * 2.7 + vWorldPos.z * 1.4 + uTime * 2.6) * 0.095',
-    '               + cos(vWorldPos.x * 1.5 - vWorldPos.z * 3.1 + uTime * 2.1) * 0.075;',
-    '      float nz = sin(vWorldPos.x * 1.9 - vWorldPos.z * 2.6 + uTime * 2.3) * 0.095',
-    '               + sin(vWorldPos.x * 3.2 + vWorldPos.z * 1.2 - uTime * 1.8) * 0.075;',
-    '      vec3 N = normalize(vec3(nx, 1.0, nz));',
-    '      float ndotv = abs(dot(N, V));',
-    '      float fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.0);',
-    '      col = mix(col, uSkyReflectCol, fresnel * 0.58 * (1.0 - uUnderwater * 0.7));',
-    '      vec3 sunDir = normalize(uSunDir + vec3(0.0, 1e-6, 0.0));',
-    '      vec3 H = normalize(sunDir + V + vec3(0.0, 1e-6, 0.0));',
-    '      float spec = pow(max(dot(N, H), 0.0), 56.0) * uDayFactor * (1.0 - uUnderwater);',
-    '      col += vec3(1.0, 0.96, 0.86) * spec * 0.65;',
-    '      alpha = clamp(0.68 + fresnel * 0.24, 0.64, 0.90);',
+    '      if (uWaterReflections > 0.5) {',
+    '        vec2 wp = vWorldPos.xz;',
+    '        // Dual-octave animated wave normals (broad swells + crisp cross-ripples)',
+    '        float nx1 = cos(wp.x * 1.45 + wp.y * 0.85 + uTime * 1.95) * 0.075',
+    '                  + cos(wp.x * 0.95 - wp.y * 1.65 + uTime * 1.55) * 0.055;',
+    '        float nz1 = sin(wp.x * 1.10 - wp.y * 1.45 + uTime * 1.75) * 0.075',
+    '                  + sin(wp.x * 1.55 + wp.y * 0.80 - uTime * 1.35) * 0.055;',
+    '        float nx2 = cos(wp.x * 3.85 - wp.y * 2.40 + uTime * 3.25) * 0.048',
+    '                  + cos(wp.x * 2.75 + wp.y * 4.10 - uTime * 2.85) * 0.036;',
+    '        float nz2 = sin(wp.x * 2.65 + wp.y * 3.70 + uTime * 3.05) * 0.048',
+    '                  + sin(wp.x * 4.25 - wp.y * 2.15 - uTime * 2.55) * 0.036;',
+    '        vec3 N = normalize(vec3(nx1 + nx2, 1.0, nz1 + nz2));',
+    '        float ndotv = abs(dot(N, V));',
+    '        float fresnel = clamp(0.04 + 0.96 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.4), 0.0, 1.0);',
+    '        // Depth absorption shift: richer ocean depth looking straight down, lighter turquoise at shallow angles',
+    '        vec3 deepWater = waterBase * vec3(0.76, 0.89, 1.06);',
+    '        vec3 shallowWater = waterBase * vec3(0.95, 1.05, 1.04);',
+    '        col = mix(shallowWater, deepWater, clamp(ndotv * 0.85, 0.0, 1.0));',
+    '        // Fresnel sky + procedural cloud reflection tinting',
+    '        vec3 R = reflect(-V, N);',
+    '        float ry = clamp(R.y, 0.0, 1.0);',
+    '        vec3 reflSky = mix(uSkyReflectCol, uZenithCol, pow(ry, 0.58));',
+    '        vec2 cloudProj = R.xz / max(ry + 0.22, 0.22) * 0.55 + vec2(uTime * 0.035, 0.0);',
+    '        float cWaveA = sin(cloudProj.x * 1.8 + cos(cloudProj.y * 1.4));',
+    '        float cWaveB = cos(cloudProj.y * 2.3 - sin(cloudProj.x * 1.6));',
+    '        float cloudMask = smoothstep(0.32, 0.78, 0.5 + 0.5 * (cWaveA * 0.55 + cWaveB * 0.45));',
+    '        float cloudVis = (1.0 - uUnderwater) * (1.0 - uRain * 0.65) * smoothstep(0.02, 0.25, ry);',
+    '        reflSky = mix(reflSky, uCloudCol, cloudMask * 0.34 * cloudVis);',
+    '        col = mix(col, reflSky, fresnel * 0.68 * (1.0 - uUnderwater * 0.72));',
+    '        // Shimmering sun path & wave-crest specular highlights',
+    '        vec3 sunDir = normalize(uSunDir + vec3(0.0, 1e-6, 0.0));',
+    '        vec3 H = normalize(sunDir + V + vec3(0.0, 1e-6, 0.0));',
+    '        float ndoth = max(dot(N, H), 0.0);',
+    '        float specTight = pow(ndoth, 88.0);',
+    '        float rippleSpark = 0.65 + 0.35 * sin(wp.x * 6.5 - wp.y * 5.2 + uTime * 4.4);',
+    '        float specPath = pow(ndoth, 18.0) * 0.24 * rippleSpark;',
+    '        vec3 sunTint = mix(vec3(1.0, 0.96, 0.86), vec3(1.0, 0.68, 0.38), uTwilight);',
+    '        float sunVis = uDayFactor * (1.0 - uUnderwater) * (1.0 - uRain * 0.82);',
+    '        col += sunTint * (specTight * 0.78 + specPath) * sunVis;',
+    '        // Subtle shoreline / wave-crest foam',
+    '        float crest = smoothstep(0.11, 0.20, abs(nx1 + nx2) + abs(nz1 + nz2));',
+    '        float foamNoise = 0.5 + 0.5 * sin(wp.x * 5.3 + wp.y * 4.7 + uTime * 2.2);',
+    '        float edgeFoam = crest * foamNoise * 0.14 * (0.45 + 0.55 * uDayFactor) * (1.0 - uUnderwater);',
+    '        col = mix(col, vec3(0.92, 0.97, 1.0) * max(lightCol, vec3(0.35)), edgeFoam);',
+    '        alpha = clamp(0.62 + fresnel * 0.30 + edgeFoam * 0.25, 0.60, 0.92);',
+    '      } else {',
+    '        float ndotv = abs(V.y);',
+    '        float fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.0);',
+    '        col = mix(col, uSkyReflectCol, fresnel * 0.35 * (1.0 - uUnderwater * 0.7));',
+    '        alpha = clamp(0.68 + fresnel * 0.18, 0.64, 0.88);',
+    '      }',
     '    } else {',
+    '      if (uWaterReflections > 0.5) {',
+    '        float lipFoam = smoothstep(0.74, 0.94, fract(vWorldPos.y)) * (0.45 + 0.55 * sin(vWorldPos.x * 4.2 + vWorldPos.z * 4.2 + uTime * 3.1));',
+    '        col = mix(col, vec3(0.90, 0.96, 1.0) * max(lightCol, vec3(0.35)), clamp(lipFoam * 0.22, 0.0, 0.24));',
+    '      }',
     '      alpha = 0.72;',
     '    }',
     '  } else if (abs(layer - 14.0) < 0.5) {',
@@ -1169,6 +1293,10 @@
     'uniform vec3 uFogCol;',
     'uniform float uFogStart;',
     'uniform float uFogEnd;',
+    'uniform float uTime;',
+    'uniform vec3 uDynLightPos;',
+    'uniform vec3 uDynLightColor;',
+    'uniform float uDynLightRadius;',
     'void main() {',
     '  int nid = int(floor(vNormalId + 0.5));',
     '  float layer = uFaceLayersA.x;',
@@ -1200,6 +1328,19 @@
     '  vec3 skyL = uSkyLightCol * pow(max(sky, 0.0), 1.12);',
     '  vec3 blkL = vec3(1.0, 0.78, 0.52) * pow(max(blk, 0.0), 1.3) * (1.12 * uBlockFlicker);',
     '  vec3 lightCol = max(skyL, blkL) + min(skyL, blkL) * 0.25 + max(uAmbientCol, vec3(0.06, 0.065, 0.075));',
+    '  if (uDynLightRadius > 0.01) {',
+    '    vec3 dVec = vWorldPos - uDynLightPos;',
+    '    float dDist = length(dVec);',
+    '    if (dDist < uDynLightRadius) {',
+    '      float normD = dDist / uDynLightRadius;',
+    '      float smoothEdge = clamp(1.0 - normD * normD, 0.0, 1.0);',
+    '      float invSq = 1.0 / (1.0 + 0.18 * dDist * dDist);',
+    '      float dynFlick = 1.0 + sin(uTime * 7.3) * 0.03 + sin(uTime * 13.7) * 0.014;',
+    '      float atten = smoothEdge * smoothEdge * invSq * dynFlick;',
+    '      vec3 dynL = uDynLightColor * (atten * 1.22);',
+    '      lightCol = max(lightCol, dynL) + min(lightCol, dynL) * 0.16;',
+    '    }',
+    '  }',
     '  if (uNightVision > 0.001) {',
     '    lightCol = mix(lightCol, max(lightCol, vec3(0.88, 0.92, 1.02)), clamp(uNightVision, 0.0, 1.0));',
     '  }',
@@ -1346,6 +1487,9 @@
     'uniform vec3 uFogCol;',
     'uniform float uFogStart;',
     'uniform float uFogEnd;',
+    'uniform vec3 uDynLightPos;',
+    'uniform vec3 uDynLightColor;',
+    'uniform float uDynLightRadius;',
     'void main() {',
     '  vec4 tex = vec4(1.0);',
     '  if (uSkinLayer >= -0.25) {',
@@ -1379,10 +1523,25 @@
     '  vec3 skyL = uSkyLightCol * pow(max(sky, 0.0), 1.12);',
     '  vec3 blkL = vec3(1.0, 0.78, 0.52) * pow(max(blk, 0.0), 1.3) * (1.12 * uBlockFlicker);',
     '  vec3 lightCol = max(skyL, blkL) + min(skyL, blkL) * 0.25 + max(uAmbientCol, vec3(0.08, 0.085, 0.095));',
+    '  vec3 n = normalize(vWorldNormal + vec3(0.0, 1e-6, 0.0));',
+    '  if (uDynLightRadius > 0.01) {',
+    '    vec3 dVec = vWorldPos - uDynLightPos;',
+    '    float dDist = length(dVec);',
+    '    if (dDist < uDynLightRadius) {',
+    '      float normD = dDist / uDynLightRadius;',
+    '      float smoothEdge = clamp(1.0 - normD * normD, 0.0, 1.0);',
+    '      float invSq = 1.0 / (1.0 + 0.18 * dDist * dDist);',
+    '      float dynFlick = 1.0 + sin(uTime * 7.3) * 0.03 + sin(uTime * 13.7) * 0.014;',
+    '      vec3 toLight = normalize(uDynLightPos - vWorldPos + vec3(0.0, 1e-5, 0.0));',
+    '      float ndl = 0.68 + 0.32 * max(dot(n, toLight), 0.0);',
+    '      float atten = smoothEdge * smoothEdge * invSq * dynFlick * ndl;',
+    '      vec3 dynL = uDynLightColor * (atten * 1.24);',
+    '      lightCol = max(lightCol, dynL) + min(lightCol, dynL) * 0.18;',
+    '    }',
+    '  }',
     '  if (uNightVision > 0.001) {',
     '    lightCol = mix(lightCol, max(lightCol, vec3(0.88, 0.92, 1.02)), clamp(uNightVision, 0.0, 1.0));',
     '  }',
-    '  vec3 n = normalize(vWorldNormal + vec3(0.0, 1e-6, 0.0));',
     '  float dirShade = 0.74 + 0.26 * max(n.y, 0.0) - 0.16 * max(-n.y, 0.0) + 0.07 * abs(n.z);',
     '  vec3 effLight = mix(lightCol * dirShade, vec3(1.16, 1.12, 1.16), clamp(uEmissive, 0.0, 1.0));',
     '  vec3 col = tex.rgb * uTint.rgb * effLight;',
@@ -1433,11 +1592,19 @@
     'in vec2 vLocal;',
     'out vec4 fragColor;',
     'uniform float uAlpha;',
+    'uniform float uShadowSoftness;',
     'void main() {',
     '  float r2 = dot(vLocal, vLocal);',
     '  if (r2 > 1.0) discard;',
     '  float fall = 1.0 - r2;',
-    '  float a = fall * fall * uAlpha;',
+    '  float a;',
+    '  if (uShadowSoftness < 0.5) {',
+    '    a = fall * uAlpha * 0.92;',
+    '  } else if (uShadowSoftness > 1.5) {',
+    '    a = smoothstep(1.0, 0.0, r2) * fall * uAlpha * 1.04;',
+    '  } else {',
+    '    a = fall * fall * uAlpha;',
+    '  }',
     '  fragColor = vec4(0.02, 0.02, 0.04, a);',
     '}'
   ].join('\n');
@@ -1498,6 +1665,65 @@
     '  vec3 col = mix(tA.rgb, tB.rgb, 0.45) * vec3(1.15, 0.75, 1.35);',
     '  float vig = smoothstep(0.15, 0.95, r) * 0.45 + 0.55;',
     '  fragColor = vec4(col, clamp(uAlpha * vig * 0.72, 0.0, 0.78));',
+    '}'
+  ].join('\n');
+
+  var SUN_SHAFT_FS = [
+    '#version 300 es',
+    'precision highp float;',
+    'precision highp int;',
+    'in vec2 vNDC;',
+    'out vec4 fragColor;',
+    'uniform vec2 uSunScreenPos;',
+    'uniform float uAspect;',
+    'uniform float uTime;',
+    'uniform float uIntensity;',
+    'uniform vec3 uSunColor;',
+    'uniform float uUnderwater;',
+    'void main() {',
+    '  vec2 uv = vNDC * 0.5 + 0.5;',
+    '  vec2 delta = (uv - uSunScreenPos) * vec2(uAspect, 1.0);',
+    '  float r = length(delta);',
+    '  float ang = atan(delta.y, delta.x);',
+    '  float ray1 = 0.5 + 0.5 * sin(ang * 8.0 + uTime * 0.18);',
+    '  float ray2 = 0.5 + 0.5 * sin(ang * 15.0 - uTime * 0.13 + 1.6);',
+    '  float ray3 = 0.5 + 0.5 * sin(ang * 23.0 + uTime * 0.09 + 3.1);',
+    '  float shafts = pow(clamp(ray1 * 0.48 + ray2 * 0.34 + ray3 * 0.18, 0.0, 1.0), 2.1);',
+    '  float coreGlow = exp(-r * 3.8) * 0.34;',
+    '  float beamGlow = exp(-r * 1.55) * shafts * 0.46;',
+    '  float outerScatter = exp(-r * 0.95) * 0.10;',
+    '  float total = (coreGlow + beamGlow + outerScatter) * uIntensity;',
+    '  vec3 tint = (uUnderwater > 0.5) ? mix(uSunColor, vec3(0.42, 0.86, 1.0), 0.75) : uSunColor;',
+    '  vec3 col = min(tint * total, vec3(0.30, 0.26, 0.22));',
+    '  float a = clamp(max(col.r, max(col.g, col.b)), 0.0, 0.32);',
+    '  if (a < 0.002) discard;',
+    '  fragColor = vec4(col, 1.0);',
+    '}'
+  ].join('\n');
+
+  var DARKNESS_OVERLAY_FS = [
+    '#version 300 es',
+    'precision highp float;',
+    'precision highp int;',
+    'in vec2 vNDC;',
+    'out vec4 fragColor;',
+    'uniform float uTime;',
+    'uniform float uDarkness;',
+    'uniform float uAspect;',
+    'void main() {',
+    '  vec2 p = vec2(vNDC.x * min(uAspect, 1.8) * 0.72, vNDC.y);',
+    '  float r = length(p);',
+    '  float ang = atan(p.y, p.x);',
+    '  float pulse = 0.5 + 0.5 * sin(uTime * 1.35);',
+    '  float tendril = sin(ang * 5.0 + uTime * 0.65) * 0.045 + cos(ang * 9.0 - uTime * 1.05) * 0.025;',
+    '  float innerEdge = mix(0.54, 0.22, pulse) * (1.0 - 0.18 * uDarkness);',
+    '  float outerEdge = mix(1.22, 0.86, pulse);',
+    '  float vig = smoothstep(innerEdge, outerEdge, r + tendril);',
+    '  float baseVeil = (0.10 + 0.20 * pulse) * uDarkness;',
+    '  float alpha = clamp(baseVeil + vig * (0.72 + 0.20 * pulse) * uDarkness, 0.0, 0.94);',
+    '  if (alpha < 0.002) discard;',
+    '  vec3 col = mix(vec3(0.036, 0.014, 0.072), vec3(0.008, 0.004, 0.016), smoothstep(0.15, 0.95, vig));',
+    '  fragColor = vec4(col, alpha);',
     '}'
   ].join('\n');
 
@@ -1990,27 +2216,33 @@
     this.terrainProg = createProgram(gl, TERRAIN_VS, TERRAIN_FS, [
       'uViewProj', 'uSmoothLight', 'uTexArray', 'uAlphaTest', 'uTime',
       'uSkyLightCol', 'uAmbientCol', 'uBlockFlicker', 'uNightVision', 'uCamPos',
-      'uFogCol', 'uFogStart', 'uFogEnd'
+      'uFogCol', 'uFogStart', 'uFogEnd',
+      'uDynLightPos', 'uDynLightColor', 'uDynLightRadius',
+      'uWaterCaustics', 'uWaterLevel', 'uDayFactor', 'uUnderwater'
     ]);
 
     this.transProg = createProgram(gl, TRANS_VS, TRANS_FS, [
       'uViewProj', 'uTime', 'uTexArray', 'uSkyLightCol', 'uAmbientCol',
-      'uSkyReflectCol', 'uSunDir', 'uDayFactor', 'uBlockFlicker', 'uNightVision',
-      'uCamPos', 'uFogCol', 'uFogStart', 'uFogEnd', 'uUnderwater'
+      'uSkyReflectCol', 'uZenithCol', 'uCloudCol', 'uSunDir', 'uDayFactor',
+      'uTwilight', 'uRain', 'uBlockFlicker', 'uNightVision',
+      'uCamPos', 'uFogCol', 'uFogStart', 'uFogEnd', 'uUnderwater',
+      'uWaterReflections', 'uDynLightPos', 'uDynLightColor', 'uDynLightRadius'
     ]);
 
     this.boxProg = createProgram(gl, BOX_VS, BOX_FS, [
       'uMVP', 'uModel', 'uTexArray', 'uFaceLayersA', 'uFaceLayersB', 'uColor',
       'uSkyLightCol', 'uAmbientCol', 'uLight', 'uBlockFlicker', 'uNightVision', 'uFlash',
       'uIsCrack', 'uSharpTex', 'uApplyFog', 'uCamPos', 'uFogCol',
-      'uFogStart', 'uFogEnd'
+      'uFogStart', 'uFogEnd', 'uTime',
+      'uDynLightPos', 'uDynLightColor', 'uDynLightRadius'
     ]);
 
     this.mobProg = createProgram(gl, MOB_VS, MOB_FS, [
       'uMVP', 'uModel', 'uSkinAtlas', 'uSkinLayer', 'uUvBoxA', 'uUvBoxD',
       'uTint', 'uFlash', 'uFlashColor', 'uEmissive', 'uGlint', 'uTime',
       'uSkyLightCol', 'uAmbientCol', 'uLight', 'uBlockFlicker', 'uNightVision', 'uUvScroll',
-      'uApplyFog', 'uCamPos', 'uFogCol', 'uFogStart', 'uFogEnd'
+      'uApplyFog', 'uCamPos', 'uFogCol', 'uFogStart', 'uFogEnd',
+      'uDynLightPos', 'uDynLightColor', 'uDynLightRadius'
     ]);
 
     this.itemProg = createProgram(gl, ITEM_VS, ITEM_FS, [
@@ -2019,7 +2251,7 @@
     ]);
 
     this.shadowProg = createProgram(gl, SHADOW_VS, SHADOW_FS, [
-      'uViewProj', 'uCenter', 'uRadius', 'uAlpha'
+      'uViewProj', 'uCenter', 'uRadius', 'uAlpha', 'uShadowSoftness'
     ]);
 
     this.beamProg = createProgram(gl, BEAM_VS, BEAM_FS, [
@@ -2034,6 +2266,14 @@
 
     this.portalOverlayProg = createProgram(gl, SKY_VS, PORTAL_OVERLAY_FS, [
       'uTexArray', 'uTime', 'uAlpha'
+    ]);
+
+    this.sunShaftProg = createProgram(gl, SKY_VS, SUN_SHAFT_FS, [
+      'uSunScreenPos', 'uAspect', 'uTime', 'uIntensity', 'uSunColor', 'uUnderwater'
+    ]);
+
+    this.darknessProg = createProgram(gl, SKY_VS, DARKNESS_OVERLAY_FS, [
+      'uTime', 'uDarkness', 'uAspect'
     ]);
 
     // Static geometry VAOs
@@ -2076,6 +2316,42 @@
     this._nightVision = 0.0;
     this._lastRenderTimeSec = null;
 
+    // v4 Graphics preset, handheld dynamic light & Warden Darkness state
+    this._baseCanvasWidth = canvas.clientWidth || canvas.width || 1280;
+    this._baseCanvasHeight = canvas.clientHeight || canvas.height || 720;
+    this._graphicsPreset = 'medium';
+    this._graphicsConfig = this._resolveGraphicsConfig(
+      (MC.Graphics && typeof MC.Graphics.getPreset === 'function') ? MC.Graphics.getPreset() : 'medium'
+    );
+    this._graphicsPreset = this._graphicsConfig.preset;
+    this._unsubscribeGraphics = null;
+    if (MC.Graphics && typeof MC.Graphics.onChange === 'function') {
+      var selfRenderer = this;
+      this._unsubscribeGraphics = MC.Graphics.onChange(function (presetName, cfg) {
+        selfRenderer._syncGraphicsConfig(presetName, cfg);
+      });
+    }
+
+    this._dynLightManual = false;
+    this._dynLightPos = new Float32Array([0.0, 0.0, 0.0]);
+    this._dynLightColor = new Float32Array([0.0, 0.0, 0.0]);
+    this._dynLightRadius = 0.0;
+    this._activeDynLightPos = new Float32Array([0.0, 0.0, 0.0]);
+    this._activeDynLightColor = new Float32Array([0.0, 0.0, 0.0]);
+    this._activeDynLightRadius = 0.0;
+
+    this._darknessManual = false;
+    this._darknessStrength = 0.0;
+
+    // v4 Custom Skins (layers 50..63), 3D Cosmetics/Trails & Blueprint Ghost Preview
+    this._hasCustomPlayerSkin = false;
+    this._customPlayerSkinLayer = 50;
+    this._customPlayerSkinPixels = null;
+    this._remoteSkinLayers = new Map(); // peerId -> { layer, lastUsed }
+    this._remoteSkinUseSeq = 0;
+    this._cosmeticTrailState = new Map(); // key -> { x, y, z, acc }
+    this._blueprintPreview = null;
+
     // Scratch matrices (zero per-frame GC churn)
     this._proj = new Float32Array(16);
     this._view = new Float32Array(16);
@@ -2091,10 +2367,14 @@
       ambientCol: [0.036, 0.040, 0.050],
       blockFlicker: 1.0,
       nightVision: 0.0,
+      timeSec: 0.0,
       camPos: [0, 70, 0],
       fogCol: [0.70, 0.85, 0.99],
       fogStart: 48.0,
-      fogEnd: 96.0
+      fogEnd: 96.0,
+      dynLightPos: this._activeDynLightPos,
+      dynLightColor: this._activeDynLightColor,
+      dynLightRadius: 0.0
     };
 
     gl.clearColor(0.55, 0.78, 0.98, 1.0);
@@ -2103,6 +2383,720 @@
     gl.frontFace(gl.CCW);
     this.resize();
   }
+
+  Renderer.prototype._resolveGraphicsConfig = function (presetName) {
+    if (MC.Graphics && typeof MC.Graphics.getConfig === 'function') {
+      return MC.Graphics.getConfig(presetName);
+    }
+    var p = typeof presetName === 'string' ? presetName.trim().toLowerCase() : 'medium';
+    if (p === 'low') {
+      return {
+        preset: 'low',
+        dynamicLight: false,
+        waterReflections: false,
+        waterCaustics: false,
+        sunShafts: false,
+        shadowSoftness: 0,
+        renderScale: 0.85,
+        maxParticles: 120
+      };
+    }
+    if (p === 'high') {
+      var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+      return {
+        preset: 'high',
+        dynamicLight: true,
+        waterReflections: true,
+        waterCaustics: true,
+        sunShafts: true,
+        shadowSoftness: 2,
+        renderScale: Math.min(dpr, 2),
+        maxParticles: 600
+      };
+    }
+    return {
+      preset: 'medium',
+      dynamicLight: true,
+      waterReflections: true,
+      waterCaustics: true,
+      sunShafts: true,
+      shadowSoftness: 1,
+      renderScale: 1.0,
+      maxParticles: 300
+    };
+  };
+
+  Renderer.prototype._syncGraphicsConfig = function (presetName, cfg) {
+    var resolved = cfg ? Object.assign({}, cfg) : this._resolveGraphicsConfig(presetName);
+    this._graphicsConfig = resolved;
+    this._graphicsPreset = resolved.preset || presetName || this._graphicsPreset;
+    if (this.particles && resolved.maxParticles && this.particles.length > resolved.maxParticles) {
+      this.particles.splice(0, this.particles.length - resolved.maxParticles);
+    }
+    this.resize();
+    return this._graphicsConfig;
+  };
+
+  Renderer.prototype.applyGraphicsPreset = function (presetName) {
+    var norm = typeof presetName === 'string' ? presetName.trim().toLowerCase() : null;
+    if (MC.Graphics && typeof MC.Graphics.setPreset === 'function' && norm) {
+      var prev = MC.Graphics.getPreset();
+      MC.Graphics.setPreset(norm);
+      if (MC.Graphics.getPreset() !== prev && this._unsubscribeGraphics) {
+        return this._graphicsConfig;
+      }
+      return this._syncGraphicsConfig(MC.Graphics.getPreset(), MC.Graphics.getConfig());
+    }
+    return this._syncGraphicsConfig(norm || this._graphicsPreset, null);
+  };
+
+  Renderer.prototype.getGraphicsConfig = function () {
+    return Object.assign({}, this._graphicsConfig);
+  };
+
+  Renderer.prototype.setDynamicLight = function (x, y, z, r, g, b, radius) {
+    if (x === null || x === undefined) {
+      this._dynLightManual = false;
+      this._dynLightRadius = 0.0;
+      this._dynLightColor[0] = 0.0;
+      this._dynLightColor[1] = 0.0;
+      this._dynLightColor[2] = 0.0;
+      return;
+    }
+    this._dynLightManual = true;
+    this._dynLightPos[0] = Number(x) || 0.0;
+    this._dynLightPos[1] = Number(y) || 0.0;
+    this._dynLightPos[2] = Number(z) || 0.0;
+    this._dynLightColor[0] = clamp(Number(r) || 0.0, 0.0, 2.0);
+    this._dynLightColor[1] = clamp(Number(g) || 0.0, 0.0, 2.0);
+    this._dynLightColor[2] = clamp(Number(b) || 0.0, 0.0, 2.0);
+    this._dynLightRadius = Math.max(0.0, Number(radius) || 0.0);
+  };
+
+  Renderer.prototype.clearDynamicLight = function () {
+    this.setDynamicLight(null);
+  };
+
+  Renderer.prototype.setDarknessStrength = function (val) {
+    if (val === null || val === undefined) {
+      this._darknessManual = false;
+      this._darknessStrength = 0.0;
+      return;
+    }
+    this._darknessManual = true;
+    this._darknessStrength = clamp(Number(val) || 0.0, 0.0, 1.0);
+  };
+
+  Renderer.prototype.getDarknessStrength = function () {
+    return this._darknessStrength;
+  };
+
+  function normalizeSkinPixels64(rgba) {
+    if (!rgba) return null;
+    var expected = 64 * 64 * 4;
+    if (rgba instanceof Uint8Array && rgba.byteLength === expected) {
+      return rgba;
+    }
+    if (typeof Uint8ClampedArray !== 'undefined' && rgba instanceof Uint8ClampedArray && rgba.byteLength === expected) {
+      return new Uint8Array(rgba.buffer, rgba.byteOffset, expected);
+    }
+    if (Array.isArray(rgba) || (typeof rgba.length === 'number' && rgba.length >= expected)) {
+      var out = new Uint8Array(expected);
+      for (var i = 0; i < expected; i++) {
+        out[i] = rgba[i] & 255;
+      }
+      return out;
+    }
+    return null;
+  }
+
+  function parseCosmeticHexColor(hex, alpha) {
+    var a = typeof alpha === 'number' ? alpha : 1.0;
+    if (typeof hex !== 'string') return [1.0, 1.0, 1.0, a];
+    var s = hex.trim();
+    if (s.charAt(0) === '#') s = s.slice(1);
+    if (s.length === 3) {
+      var r3 = parseInt(s.charAt(0) + s.charAt(0), 16);
+      var g3 = parseInt(s.charAt(1) + s.charAt(1), 16);
+      var b3 = parseInt(s.charAt(2) + s.charAt(2), 16);
+      if (!isNaN(r3) && !isNaN(g3) && !isNaN(b3)) return [r3 / 255, g3 / 255, b3 / 255, a];
+    } else if (s.length >= 6) {
+      var r6 = parseInt(s.slice(0, 2), 16);
+      var g6 = parseInt(s.slice(2, 4), 16);
+      var b6 = parseInt(s.slice(4, 6), 16);
+      if (!isNaN(r6) && !isNaN(g6) && !isNaN(b6)) return [r6 / 255, g6 / 255, b6 / 255, a];
+    }
+    return [1.0, 1.0, 1.0, a];
+  }
+
+  function resolveCosmeticSpec(val) {
+    if (!val) return null;
+    if (typeof val === 'object') return val;
+    if (typeof val === 'string') {
+      if (MC.Shop && typeof MC.Shop.getVisualSpec === 'function') {
+        var spec = MC.Shop.getVisualSpec(val);
+        if (spec) return spec;
+      }
+      return { id: val };
+    }
+    return null;
+  }
+
+  function normalizeEmoteKey(raw) {
+    if (!raw) return null;
+    var s = String(raw).trim().toLowerCase();
+    if (!s) return null;
+    if (s.indexOf('emote_') === 0) return s.slice(6);
+    return s;
+  }
+
+  function makeBoxPart(pos, size, rotX, rotY, rotZ, pivot, tint, lightPair, emissive) {
+    var m = new Float32Array(16);
+    mat4BoxModel(m, pos, size, rotX || 0, rotY || 0, rotZ || 0, pivot || null);
+    var part = {
+      mat: m,
+      skinLayer: -1,
+      tint: tint || [1, 1, 1, 1],
+      light: lightPair || [15, 0]
+    };
+    if (emissive && emissive > 0) part.emissive = emissive;
+    if (tint && tint.length > 3 && tint[3] < 0.99) part.translucent = true;
+    return part;
+  }
+
+  function mat4Translate(out, x, y, z) {
+    mat4Identity(out);
+    out[12] = x;
+    out[13] = y;
+    out[14] = z;
+    return out;
+  }
+
+  function mat4RotX(out, rad) {
+    mat4Identity(out);
+    var c = Math.cos(rad);
+    var s = Math.sin(rad);
+    out[5] = c;  out[6] = s;
+    out[9] = -s; out[10] = c;
+    return out;
+  }
+
+  function mat4RotY(out, rad) {
+    mat4Identity(out);
+    var c = Math.cos(rad);
+    var s = Math.sin(rad);
+    out[0] = c;  out[2] = -s;
+    out[8] = s;  out[10] = c;
+    return out;
+  }
+
+  Renderer.prototype._ensureSkinAtlas = function () {
+    if (this.skinAtlas) return this.skinAtlas;
+    var gl = this.gl;
+    if (!gl) return null;
+    if (MC.Textures && typeof MC.Textures.buildSkinAtlas === 'function') {
+      this.skinAtlas = MC.Textures.buildSkinAtlas(gl);
+      if (this.skinAtlas) return this.skinAtlas;
+    }
+    var tex = gl.createTexture();
+    var layerCount = (MC.Textures && typeof MC.Textures.SKIN_COUNT === 'number')
+      ? Math.max(64, MC.Textures.SKIN_COUNT)
+      : 64;
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 64, 64, layerCount);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    this.skinAtlas = tex;
+    return tex;
+  };
+
+  Renderer.prototype._uploadSkinLayer = function (layerIndex, rgba64x64) {
+    var pixels = normalizeSkinPixels64(rgba64x64);
+    if (!pixels) return false;
+    var tex = this._ensureSkinAtlas();
+    if (!tex || !this.gl) return false;
+    var gl = this.gl;
+    var layer = Math.max(0, Math.min(63, layerIndex | 0));
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage3D(
+      gl.TEXTURE_2D_ARRAY,
+      0,
+      0,
+      0,
+      layer,
+      64,
+      64,
+      1,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      pixels
+    );
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    return true;
+  };
+
+  Renderer.prototype.setPlayerSkinPixels = function (rgba64x64) {
+    if (!rgba64x64) {
+      this._hasCustomPlayerSkin = false;
+      this._customPlayerSkinPixels = null;
+      return false;
+    }
+    var pixels = normalizeSkinPixels64(rgba64x64);
+    if (!pixels) return false;
+    this._customPlayerSkinPixels = pixels;
+    var ok = this._uploadSkinLayer(this._customPlayerSkinLayer, pixels);
+    this._hasCustomPlayerSkin = ok;
+    return ok;
+  };
+
+  Renderer.prototype.setRemotePlayerSkin = function (peerId, rgba64x64) {
+    if (!peerId) return -1;
+    var key = String(peerId);
+    if (!rgba64x64) {
+      this._remoteSkinLayers.delete(key);
+      return -1;
+    }
+    var pixels = normalizeSkinPixels64(rgba64x64);
+    if (!pixels) return -1;
+
+    var MIN_LAYER = 51;
+    var MAX_LAYER = 63;
+    var entry = this._remoteSkinLayers.get(key);
+    var layer = -1;
+
+    if (entry) {
+      layer = entry.layer;
+      entry.lastUsed = ++this._remoteSkinUseSeq;
+    } else {
+      var used = {};
+      this._remoteSkinLayers.forEach(function (v) { used[v.layer] = true; });
+      for (var cand = MIN_LAYER; cand <= MAX_LAYER; cand++) {
+        if (!used[cand]) {
+          layer = cand;
+          break;
+        }
+      }
+      if (layer === -1) {
+        var oldestKey = null;
+        var oldestSeq = Infinity;
+        this._remoteSkinLayers.forEach(function (v, k) {
+          if (v.lastUsed < oldestSeq) {
+            oldestSeq = v.lastUsed;
+            oldestKey = k;
+          }
+        });
+        if (oldestKey !== null) {
+          layer = this._remoteSkinLayers.get(oldestKey).layer;
+          this._remoteSkinLayers.delete(oldestKey);
+        } else {
+          layer = MIN_LAYER;
+        }
+      }
+      this._remoteSkinLayers.set(key, { layer: layer, lastUsed: ++this._remoteSkinUseSeq });
+    }
+
+    if (!this._uploadSkinLayer(layer, pixels)) {
+      return -1;
+    }
+    return layer;
+  };
+
+  Renderer.prototype.setBlueprintPreview = function (previewBlocks, ox, oy, oz) {
+    if (!previewBlocks || !Array.isArray(previewBlocks) || previewBlocks.length === 0) {
+      this._blueprintPreview = null;
+      return;
+    }
+    this._blueprintPreview = {
+      blocks: previewBlocks,
+      ox: Math.floor(ox || 0),
+      oy: Math.floor(oy || 0),
+      oz: Math.floor(oz || 0)
+    };
+  };
+
+  Renderer.prototype._renderBlueprintPreview = function (viewProj, timeSec) {
+    var bp = this._blueprintPreview;
+    if (!bp || !bp.blocks || bp.blocks.length === 0) return;
+
+    var gl = this.gl;
+    var blocks = bp.blocks;
+    var ox = bp.ox;
+    var oy = bp.oy;
+    var oz = bp.oz;
+    var pulse = 0.05 * Math.sin((timeSec || 0) * 4.5);
+    var lt = this._lastLighting;
+
+    // 1. Translucent cyan ghost boxes
+    var boxP = this.boxProg;
+    var bu = boxP.u;
+    gl.useProgram(boxP.program);
+    gl.bindVertexArray(this.unitCube.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
+    gl.uniform1i(bu.uTexArray, 0);
+    gl.uniform3fv(bu.uSkyLightCol, lt.skyLightCol);
+    gl.uniform3fv(bu.uAmbientCol, lt.ambientCol || [0.036, 0.040, 0.050]);
+    gl.uniform1f(bu.uBlockFlicker, 1.0);
+    gl.uniform1f(bu.uNightVision, 0.0);
+    gl.uniform1f(bu.uIsCrack, 0.0);
+    gl.uniform1f(bu.uSharpTex, 1.0);
+    gl.uniform1f(bu.uApplyFog, 1.0);
+    gl.uniform3fv(bu.uCamPos, lt.camPos);
+    gl.uniform3fv(bu.uFogCol, lt.fogCol);
+    gl.uniform1f(bu.uFogStart, lt.fogStart);
+    gl.uniform1f(bu.uFogEnd, lt.fogEnd);
+    gl.uniform1f(bu.uTime, timeSec || 0.0);
+    gl.uniform3fv(bu.uDynLightPos, this._activeDynLightPos);
+    gl.uniform3fv(bu.uDynLightColor, this._activeDynLightColor);
+    gl.uniform1f(bu.uDynLightRadius, 0.0);
+    gl.uniform4f(bu.uFaceLayersA, 63, 63, 63, 63);
+    gl.uniform2f(bu.uFaceLayersB, 63, 63);
+    gl.uniform4f(bu.uColor, 0.14, 0.86, 1.0, 0.26 + pulse);
+    gl.uniform1f(bu.uLight, 240.0);
+    gl.uniform1f(bu.uFlash, 0.0);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    var maxSolid = Math.min(blocks.length, 4096);
+    var sizeGhost = [0.992, 0.992, 0.992];
+    for (var i = 0; i < maxSolid; i++) {
+      var blk = blocks[i];
+      if (!blk) continue;
+      var bx = ox + (blk.x || 0) + 0.5;
+      var by = oy + (blk.y || 0) + 0.5;
+      var bz = oz + (blk.z || 0) + 0.5;
+      mat4BoxModel(this._model, [bx, by, bz], sizeGhost, 0, 0, 0, null);
+      mat4Multiply(this._mvp, viewProj, this._model);
+      gl.uniformMatrix4fv(bu.uModel, false, this._model);
+      gl.uniformMatrix4fv(bu.uMVP, false, this._mvp);
+      gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
+    }
+    gl.bindVertexArray(null);
+
+    // 2. Crisp cyan wireframe outlines
+    gl.useProgram(this.lineProg.program);
+    gl.bindVertexArray(this.wireCube.vao);
+    gl.uniform4f(this.lineProg.u.uColor, 0.28, 0.96, 1.0, 0.80 + pulse);
+    var maxWire = Math.min(blocks.length, 1500);
+    var wireStep = blocks.length > maxWire ? Math.ceil(blocks.length / maxWire) : 1;
+    var sizeWire = [1.003, 1.003, 1.003];
+    for (var j = 0; j < blocks.length; j += wireStep) {
+      var wb = blocks[j];
+      if (!wb) continue;
+      var wx = ox + (wb.x || 0) + 0.5;
+      var wy = oy + (wb.y || 0) + 0.5;
+      var wz = oz + (wb.z || 0) + 0.5;
+      mat4BoxModel(this._model, [wx, wy, wz], sizeWire, 0, 0, 0, null);
+      mat4Multiply(this._mvp, viewProj, this._model);
+      gl.uniformMatrix4fv(this.lineProg.u.uMVP, false, this._mvp);
+      gl.drawArrays(gl.LINES, 0, this.wireCube.count);
+    }
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.enable(gl.CULL_FACE);
+  };
+
+  Renderer.prototype._remapPlayerSkinParts = function (parts, customLayer) {
+    if (!parts || typeof customLayer !== 'number' || customLayer < 0) return;
+    for (var i = 0; i < parts.length; i++) {
+      var pt = parts[i];
+      if (pt && typeof pt.skinLayer === 'number' && pt.skinLayer >= 0 && pt.skinLayer <= 3) {
+        pt.skinLayer = customLayer;
+      }
+    }
+  };
+
+  Renderer.prototype._preparePlayerEmote = function (playerObj, timeSec) {
+    var rawEmote = (playerObj && (playerObj.emote || (playerObj.activeEmote && playerObj.activeEmote.id))) || null;
+    var emoteKey = normalizeEmoteKey(rawEmote);
+    if (!emoteKey) {
+      return { animPlayer: playerObj, emoteKey: null, dy: 0, flipRx: 0, pivotY: 0.9 };
+    }
+
+    var elapsed = (playerObj.activeEmote && typeof playerObj.activeEmote.elapsed === 'number')
+      ? playerObj.activeEmote.elapsed
+      : (timeSec || 0);
+    var duration = (playerObj.activeEmote && typeof playerObj.activeEmote.duration === 'number' && playerObj.activeEmote.duration > 0)
+      ? playerObj.activeEmote.duration
+      : 1.4;
+
+    var animPlayer = Object.assign({}, playerObj);
+    var dy = 0;
+    var flipRx = 0;
+    var pivotY = 0.92;
+
+    if (emoteKey === 'wave') {
+      animPlayer.attackAnim = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(timeSec * 12.0));
+      animPlayer.swingProgress = animPlayer.attackAnim;
+    } else if (emoteKey === 'dance') {
+      dy = Math.abs(Math.sin(timeSec * 8.0)) * 0.14;
+      animPlayer.bodyYaw = (animPlayer.bodyYaw !== undefined ? animPlayer.bodyYaw : (animPlayer.yaw || 0)) + Math.sin(timeSec * 6.0) * 0.38;
+      animPlayer.attackAnim = 0.5 + 0.4 * Math.sin(timeSec * 8.0);
+      animPlayer.swingProgress = animPlayer.attackAnim;
+      animPlayer.walkDist = (animPlayer.walkDist || 0) + Math.sin(timeSec * 8.0) * 0.35;
+    } else if (emoteKey === 'cheer') {
+      dy = Math.abs(Math.sin(timeSec * 7.5)) * 0.34;
+      animPlayer.attackAnim = 0.65 + 0.3 * Math.sin(timeSec * 14.0);
+      animPlayer.swingProgress = animPlayer.attackAnim;
+    } else if (emoteKey === 'sit') {
+      animPlayer.sneaking = true;
+      animPlayer.crouching = true;
+      dy = -0.32;
+    } else if (emoteKey === 'backflip') {
+      var u = (elapsed % duration) / duration;
+      dy = Math.sin(u * Math.PI) * 0.95;
+      flipRx = -u * Math.PI * 2.0;
+    } else if (emoteKey === 'salute') {
+      animPlayer.attackAnim = 0.52;
+      animPlayer.swingProgress = 0.52;
+    }
+
+    return {
+      animPlayer: animPlayer,
+      emoteKey: emoteKey,
+      dy: dy,
+      flipRx: flipRx,
+      pivotY: pivotY
+    };
+  };
+
+  Renderer.prototype._applyEmoteTransformToParts = function (parts, px, py, pz, bodyYaw, emoteInfo) {
+    if (!parts || parts.length === 0 || !emoteInfo || (!emoteInfo.dy && !emoteInfo.flipRx)) return;
+    var dy = emoteInfo.dy || 0;
+    var flipRx = emoteInfo.flipRx || 0;
+    if (Math.abs(flipRx) < 1e-4) {
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i] && parts[i].mat) parts[i].mat[13] += dy;
+      }
+      return;
+    }
+
+    var rotY = Math.PI - (bodyYaw || 0);
+    var pivY = py + (emoteInfo.pivotY || 0.92);
+    var mT1 = new Float32Array(16);
+    var mT2 = new Float32Array(16);
+    var mRy = new Float32Array(16);
+    var mRyInv = new Float32Array(16);
+    var mRx = new Float32Array(16);
+    var mTmpA = new Float32Array(16);
+    var mTmpB = new Float32Array(16);
+    var mTotal = new Float32Array(16);
+
+    mat4Translate(mT1, px, pivY + dy, pz);
+    mat4RotY(mRy, rotY);
+    mat4RotX(mRx, flipRx);
+    mat4RotY(mRyInv, -rotY);
+    mat4Translate(mT2, -px, -pivY, -pz);
+
+    mat4Multiply(mTmpA, mT1, mRy);
+    mat4Multiply(mTmpB, mTmpA, mRx);
+    mat4Multiply(mTmpA, mTmpB, mRyInv);
+    mat4Multiply(mTotal, mTmpA, mT2);
+
+    for (var j = 0; j < parts.length; j++) {
+      var pt = parts[j];
+      if (!pt || !pt.mat) continue;
+      var nextM = new Float32Array(16);
+      mat4Multiply(nextM, mTotal, pt.mat);
+      pt.mat = nextM;
+    }
+  };
+
+  Renderer.prototype._buildCosmeticParts = function (playerObj, timeSec, lightPair, dt, trailKey) {
+    var out = [];
+    if (!playerObj) return out;
+    var cos = playerObj.cosmetics;
+    if (!cos || typeof cos !== 'object') return out;
+
+    var px = playerObj.x || 0;
+    var py = playerObj.y || 0;
+    var pz = playerObj.z || 0;
+    var yaw = playerObj.yaw || 0;
+    var bodyYaw = playerObj.bodyYaw !== undefined ? playerObj.bodyYaw : yaw;
+    var pitch = clamp(playerObj.pitch || 0, -1.45, 1.45);
+    var crouching = !!(playerObj.sneaking || playerObj.crouching);
+    var crouchDrop = crouching ? 0.14 : 0.0;
+    var bodyRotY = Math.PI - bodyYaw;
+    var headRotY = Math.PI - yaw;
+    var cosB = Math.cos(bodyRotY);
+    var sinB = Math.sin(bodyRotY);
+
+    var vx = playerObj.vx || 0;
+    var vz = playerObj.vz || 0;
+    var speed = Math.sqrt(vx * vx + vz * vz);
+
+    // Track position delta for remote players without explicit vx/vz
+    var tKey = trailKey || playerObj.peerId || playerObj.id || 'local';
+    var prevTr = this._cosmeticTrailState.get(tKey);
+    var movedDist = 0;
+    if (prevTr) {
+      var mdx = px - prevTr.x;
+      var mdy = py - prevTr.y;
+      var mdz = pz - prevTr.z;
+      movedDist = Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz);
+      if (speed < 0.05 && dt > 0.001) {
+        speed = Math.min(10.0, movedDist / dt);
+      }
+      prevTr.x = px;
+      prevTr.y = py;
+      prevTr.z = pz;
+    } else {
+      prevTr = { x: px, y: py, z: pz, acc: 0 };
+      this._cosmeticTrailState.set(tKey, prevTr);
+    }
+
+    // 1. 3D Cape quad behind torso with walking sway
+    var capeSpec = resolveCosmeticSpec(cos.cape);
+    if (capeSpec) {
+      var cPrim = parseCosmeticHexColor(capeSpec.primaryColor || '#b91c1c', 1.0);
+      var cAcc = parseCosmeticHexColor(capeSpec.accentColor || '#fbbf24', 1.0);
+      var sway = Math.sin((timeSec || 0) * (3.2 + Math.min(5.0, speed * 1.2))) * (0.045 + Math.min(0.08, speed * 0.015));
+      var capePitch = 0.12 + (crouching ? 0.35 : 0.0) + Math.min(0.62, speed * 0.095) + sway;
+
+      // Anchor shoulder top at local (0, 1.38 - crouchDrop, -0.155)
+      var shX = px + (-0.155) * sinB;
+      var shY = py + 1.38 - crouchDrop;
+      var shZ = pz + (-0.155) * cosB;
+
+      // Main cloak body hanging down from shoulder pivot
+      var capeLen = 0.94;
+      var capePos = [shX, shY - capeLen * 0.5, shZ];
+      var capePivot = [0, capeLen * 0.5, 0];
+      out.push(makeBoxPart(capePos, [0.56, capeLen, 0.05], capePitch, bodyRotY, 0, capePivot, cPrim, lightPair, 0));
+
+      // Shoulder clasp strip in accent color
+      var claspPos = [shX, shY - 0.04, shZ];
+      out.push(makeBoxPart(claspPos, [0.60, 0.09, 0.07], capePitch, bodyRotY, 0, [0, 0.04, 0], cAcc, lightPair, 0));
+
+      // Emblem / bottom trim accent on back of cape
+      var trimPos = [shX, shY - capeLen * 0.5, shZ];
+      var embOffsetZ = -0.032;
+      var embX = shX + embOffsetZ * sinB;
+      var embZ = shZ + embOffsetZ * cosB;
+      out.push(makeBoxPart([embX, shY - capeLen * 0.48, embZ], [0.28, 0.28, 0.025], capePitch, bodyRotY, 0, [0, capeLen * 0.48, 0], cAcc, lightPair, 0.15));
+      out.push(makeBoxPart([embX, shY - capeLen + 0.06, embZ], [0.56, 0.08, 0.025], capePitch, bodyRotY, 0, [0, capeLen - 0.06, 0], cAcc, lightPair, 0));
+    }
+
+    // 2. 3D Hat voxel geometry on top of head
+    var hatSpec = resolveCosmeticSpec(cos.hat);
+    if (hatSpec) {
+      var hPrim = parseCosmeticHexColor(hatSpec.primaryColor || '#facc15', 1.0);
+      var hAcc = parseCosmeticHexColor(hatSpec.accentColor || '#ef4444', 1.0);
+      var hEmissive = hatSpec.glowColor ? 0.55 : 0.0;
+      var gType = hatSpec.geometryType || 'crown';
+      var neckY = py + 1.406 - crouchDrop;
+      var hPitch = -pitch;
+
+      // Helper to attach a local-head-space voxel box (lx, ly, lz from neck pivot)
+      var addHeadBox = function (lx, ly, lz, sx, sy, sz, col, em) {
+        var mNeck = new Float32Array(16);
+        mat4BoxModel(mNeck, [px, neckY, pz], [1, 1, 1], hPitch, headRotY, 0, null);
+        var mLocal = new Float32Array(16);
+        mat4BoxModel(mLocal, [lx, ly, lz], [sx, sy, sz], 0, 0, 0, null);
+        var mOut = new Float32Array(16);
+        mat4Multiply(mOut, mNeck, mLocal);
+        var pt = { mat: mOut, skinLayer: -1, tint: col, light: lightPair || [15, 0] };
+        if (em && em > 0) pt.emissive = em;
+        if (col && col.length > 3 && col[3] < 0.99) pt.translucent = true;
+        out.push(pt);
+      };
+
+      if (gType === 'crown') {
+        // Golden headband + 4 raised spires + front ruby gem
+        addHeadBox(0, 0.50, 0, 0.52, 0.10, 0.52, hPrim, hEmissive * 0.4);
+        addHeadBox(-0.21, 0.60, 0.21, 0.10, 0.14, 0.10, hPrim, hEmissive * 0.5);
+        addHeadBox(0.21, 0.60, 0.21, 0.10, 0.14, 0.10, hPrim, hEmissive * 0.5);
+        addHeadBox(-0.21, 0.60, -0.21, 0.10, 0.14, 0.10, hPrim, hEmissive * 0.5);
+        addHeadBox(0.21, 0.60, -0.21, 0.10, 0.14, 0.10, hPrim, hEmissive * 0.5);
+        addHeadBox(0, 0.63, 0.22, 0.12, 0.18, 0.08, hPrim, hEmissive * 0.5);
+        addHeadBox(0, 0.52, 0.27, 0.10, 0.09, 0.04, hAcc, 0.45);
+      } else if (gType === 'wizard_cone') {
+        addHeadBox(0, 0.49, 0, 0.78, 0.07, 0.78, hPrim, 0);
+        addHeadBox(0, 0.56, 0, 0.48, 0.09, 0.48, hAcc, 0.3);
+        addHeadBox(0, 0.69, -0.02, 0.38, 0.20, 0.38, hPrim, 0);
+        addHeadBox(0, 0.86, -0.06, 0.24, 0.18, 0.24, hPrim, 0);
+        addHeadBox(0, 1.00, -0.11, 0.12, 0.14, 0.12, hPrim, hEmissive * 0.4);
+      } else if (gType === 'viking_helm') {
+        addHeadBox(0, 0.47, 0, 0.54, 0.16, 0.54, hPrim, 0);
+        addHeadBox(0, 0.57, 0, 0.40, 0.09, 0.40, hPrim, 0);
+        // Left & right curved voxel horns
+        addHeadBox(-0.34, 0.52, 0.02, 0.18, 0.09, 0.09, hAcc, 0);
+        addHeadBox(-0.42, 0.63, 0.04, 0.09, 0.18, 0.09, hAcc, 0);
+        addHeadBox(0.34, 0.52, 0.02, 0.18, 0.09, 0.09, hAcc, 0);
+        addHeadBox(0.42, 0.63, 0.04, 0.09, 0.18, 0.09, hAcc, 0);
+      } else if (gType === 'halo_ring') {
+        var bobH = 0.68 + Math.sin((timeSec || 0) * 3.5) * 0.035;
+        addHeadBox(0, bobH, 0.24, 0.48, 0.06, 0.07, hPrim, 0.9);
+        addHeadBox(0, bobH, -0.24, 0.48, 0.06, 0.07, hPrim, 0.9);
+        addHeadBox(0.24, bobH, 0, 0.07, 0.06, 0.42, hPrim, 0.9);
+        addHeadBox(-0.24, bobH, 0, 0.07, 0.06, 0.42, hPrim, 0.9);
+      } else if (gType === 'top_hat') {
+        addHeadBox(0, 0.49, 0, 0.70, 0.06, 0.70, hPrim, 0);
+        addHeadBox(0, 0.57, 0, 0.46, 0.09, 0.46, hAcc, 0);
+        addHeadBox(0, 0.76, 0, 0.44, 0.30, 0.44, hPrim, 0);
+      } else if (gType === 'cat_ears') {
+        addHeadBox(0, 0.49, 0, 0.52, 0.06, 0.12, hPrim, hEmissive * 0.4);
+        addHeadBox(-0.18, 0.60, 0.02, 0.14, 0.18, 0.09, hPrim, hEmissive * 0.5);
+        addHeadBox(-0.18, 0.59, 0.05, 0.08, 0.11, 0.04, hAcc, 0.7);
+        addHeadBox(0.18, 0.60, 0.02, 0.14, 0.18, 0.09, hPrim, hEmissive * 0.5);
+        addHeadBox(0.18, 0.59, 0.05, 0.08, 0.11, 0.04, hAcc, 0.7);
+      } else if (gType === 'space_visor') {
+        addHeadBox(0, 0.26, 0, 0.56, 0.56, 0.56, [hPrim[0], hPrim[1], hPrim[2], 0.42], 0.1);
+        addHeadBox(0, 0.28, 0.29, 0.44, 0.26, 0.04, [hAcc[0], hAcc[1], hAcc[2], 0.85], 0.45);
+      } else {
+        addHeadBox(0, 0.50, 0, 0.54, 0.14, 0.54, hPrim, hEmissive * 0.3);
+        addHeadBox(0, 0.48, 0.30, 0.50, 0.05, 0.16, hAcc, 0);
+      }
+    }
+
+    // 3. Subtle Trail particles behind moving players
+    var trailSpec = resolveCosmeticSpec(cos.trail);
+    if (trailSpec && dt > 0 && (speed > 0.35 || movedDist > 0.015)) {
+      var rate = typeof trailSpec.rate === 'number' ? clamp(trailSpec.rate, 4, 22) : 12;
+      prevTr.acc = (prevTr.acc || 0) + dt * rate;
+      var emitCount = Math.min(3, Math.floor(prevTr.acc));
+      if (emitCount > 0) {
+        prevTr.acc -= emitCount;
+        var cols = (Array.isArray(trailSpec.colors) && trailSpec.colors.length > 0)
+          ? trailSpec.colors
+          : ['#fde047', '#ffffff'];
+        var pSize = typeof trailSpec.size === 'number' ? clamp(trailSpec.size * 0.85, 0.06, 0.20) : 0.12;
+        var pGrav = typeof trailSpec.gravity === 'number' ? trailSpec.gravity : -0.15;
+        var styleId = trailSpec.style === 'music_note' ? 'music_note' : 'sparkle';
+
+        for (var ti = 0; ti < emitCount; ti++) {
+          var hexCol = cols[Math.floor(Math.random() * cols.length)];
+          var rgbaCol = parseCosmeticHexColor(hexCol, 0.92);
+          var backDist = 0.28 + Math.random() * 0.24;
+          var ex = px - sinB * backDist + (Math.random() - 0.5) * 0.42;
+          var ey = py + 0.22 + Math.random() * 0.85;
+          var ez = pz - cosB * backDist + (Math.random() - 0.5) * 0.42;
+          this.spawnParticle(styleId, ex, ey, ez, {
+            vx: (Math.random() - 0.5) * 0.35,
+            vy: 0.25 + Math.random() * 0.35 - pGrav * 0.4,
+            vz: (Math.random() - 0.5) * 0.35,
+            size: pSize,
+            maxAge: 0.65 + Math.random() * 0.45,
+            color: rgbaCol,
+            fullBright: true
+          });
+        }
+      }
+    }
+
+    return out;
+  };
 
   Renderer.prototype._ensureOverlayCanvas = function () {
     if (this._overlayCanvas && this._overlayCtx) return this._overlayCtx;
@@ -2130,11 +3124,23 @@
   Renderer.prototype.resize = function () {
     var gl = this.gl;
     var canvas = this.canvas;
-    var dpr = Math.min(window.devicePixelRatio || 1, 2);
-    var cssW = canvas.clientWidth || canvas.width || 1280;
-    var cssH = canvas.clientHeight || canvas.height || 720;
-    var w = Math.max(1, Math.round(cssW * dpr));
-    var h = Math.max(1, Math.round(cssH * dpr));
+    var cfg = this._graphicsConfig;
+    var scale;
+    if (cfg && typeof cfg.renderScale === 'number' && cfg.renderScale > 0) {
+      scale = (cfg.preset === 'high' && typeof window !== 'undefined')
+        ? Math.min(window.devicePixelRatio || 1, 2)
+        : cfg.renderScale;
+    } else {
+      scale = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+    }
+    if (canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+      this._baseCanvasWidth = canvas.clientWidth;
+      this._baseCanvasHeight = canvas.clientHeight;
+    }
+    var cssW = this._baseCanvasWidth || 1280;
+    var cssH = this._baseCanvasHeight || 720;
+    var w = Math.max(1, Math.round(cssW * scale));
+    var h = Math.max(1, Math.round(cssH * scale));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -2462,6 +3468,10 @@
     gl.uniform3fv(u.uFogCol, lt.fogCol);
     gl.uniform1f(u.uFogStart, lt.fogStart);
     gl.uniform1f(u.uFogEnd, lt.fogEnd);
+    gl.uniform1f(u.uTime, typeof lt.timeSec === 'number' ? lt.timeSec : 0.0);
+    gl.uniform3fv(u.uDynLightPos, lt.dynLightPos || this._activeDynLightPos);
+    gl.uniform3fv(u.uDynLightColor, lt.dynLightColor || this._activeDynLightColor);
+    gl.uniform1f(u.uDynLightRadius, typeof lt.dynLightRadius === 'number' ? lt.dynLightRadius : this._activeDynLightRadius);
 
     // Split opaque vs translucent boxes so smoke/splash particles blend properly over opaque mobs
     var opaqueIdx = [];
@@ -2611,6 +3621,9 @@
       gl.uniform3fv(u.uFogCol, lt.fogCol);
       gl.uniform1f(u.uFogStart, lt.fogStart);
       gl.uniform1f(u.uFogEnd, lt.fogEnd);
+      gl.uniform3fv(u.uDynLightPos, lt.dynLightPos || this._activeDynLightPos);
+      gl.uniform3fv(u.uDynLightColor, lt.dynLightColor || this._activeDynLightColor);
+      gl.uniform1f(u.uDynLightRadius, useFog > 0.5 ? (typeof lt.dynLightRadius === 'number' ? lt.dynLightRadius : this._activeDynLightRadius) : 0.0);
 
       var drawPart = function (part, isTranslucentPass, self) {
         var m = part.mat;
@@ -2763,6 +3776,10 @@
           gl.uniform3fv(bu.uFogCol, lt.fogCol);
           gl.uniform1f(bu.uFogStart, lt.fogStart);
           gl.uniform1f(bu.uFogEnd, lt.fogEnd);
+          gl.uniform1f(bu.uTime, tSec);
+          gl.uniform3fv(bu.uDynLightPos, lt.dynLightPos || this._activeDynLightPos);
+          gl.uniform3fv(bu.uDynLightColor, lt.dynLightColor || this._activeDynLightColor);
+          gl.uniform1f(bu.uDynLightRadius, useFog > 0.5 ? (typeof lt.dynLightRadius === 'number' ? lt.dynLightRadius : this._activeDynLightRadius) : 0.0);
           gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
           gl.useProgram(ip.program);
           continue;
@@ -2882,9 +3899,14 @@
     var gl = this.gl;
     var sp = this.shadowProg;
     var su = sp.u;
+    var softness = (this._graphicsConfig && typeof this._graphicsConfig.shadowSoftness === 'number')
+      ? this._graphicsConfig.shadowSoftness
+      : 1;
+    var radScale = softness >= 2 ? 1.12 : (softness <= 0 ? 0.92 : 1.0);
     gl.useProgram(sp.program);
     gl.bindVertexArray(this.shadowQuad.vao);
     gl.uniformMatrix4fv(su.uViewProj, false, viewProj);
+    gl.uniform1f(su.uShadowSoftness, softness);
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(false);
@@ -2897,7 +3919,7 @@
     for (var k = 0; k < decals.length; k++) {
       var dc = decals[k];
       gl.uniform3f(su.uCenter, dc.x, dc.y, dc.z);
-      gl.uniform1f(su.uRadius, dc.r);
+      gl.uniform1f(su.uRadius, dc.r * radScale);
       gl.uniform1f(su.uAlpha, dc.a);
       gl.drawArrays(gl.TRIANGLES, 0, this.shadowQuad.count);
     }
@@ -3053,7 +4075,10 @@
     var py = typeof y === 'number' ? y : (cfg.y || 0);
     var pz = typeof z === 'number' ? z : (cfg.z || 0);
 
-    if (this.particles.length >= MAX_RENDERER_PARTICLES) {
+    var maxParticles = (this._graphicsConfig && typeof this._graphicsConfig.maxParticles === 'number' && this._graphicsConfig.maxParticles > 0)
+      ? this._graphicsConfig.maxParticles
+      : MAX_RENDERER_PARTICLES;
+    while (this.particles.length >= maxParticles) {
       this.particles.shift();
     }
 
@@ -3531,7 +4556,9 @@
     var drawItems = [];
     var w = this.canvas.width;
     var h = this.canvas.height;
-    var dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+    var dpr = (this.canvas.clientWidth > 0)
+      ? clamp(w / this.canvas.clientWidth, 0.5, 2.0)
+      : Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
 
     // 1. Remote Multiplayer Player Nametags
     if (remotePlayers && remotePlayers.length > 0) {
@@ -3550,6 +4577,13 @@
         if (!rProj) continue;
         var rDist = Math.sqrt(rDistSq);
         var rAlpha = clamp((48.0 - rDist) / 12.0, 0.0, 1.0) * (rp.sneaking ? 0.65 : 1.0);
+        var rSpeaking = !!(rp.speaking || rp.isSpeaking);
+        if (!rSpeaking && MC.Voice && typeof MC.Voice.isPeerSpeaking === 'function') {
+          var vPeerKey = rp.peerId || rp.id;
+          if (vPeerKey) {
+            try { rSpeaking = !!MC.Voice.isPeerSpeaking(vPeerKey); } catch (_) {}
+          }
+        }
         drawItems.push({
           kind: 'nametag',
           x: rProj.x,
@@ -3557,7 +4591,8 @@
           depth: rProj.w,
           dist: rDist,
           alpha: rAlpha,
-          text: label
+          text: label,
+          speaking: rSpeaking
         });
       }
     }
@@ -3696,20 +4731,41 @@
       if (it.kind === 'nametag') {
         var fontPx = Math.round(clamp(15.0 * (8.5 / Math.max(4.5, it.dist)), 11.0, 18.0) * dpr);
         ctx.font = 'bold ' + fontPx + 'px "Courier New", monospace';
-        var tw = ctx.measureText(it.text).width;
+        var displayText = it.speaking ? (it.text + ' [MIC]') : it.text;
+        var tw = ctx.measureText(displayText).width;
+        var dotR = it.speaking ? Math.max(3, Math.round(fontPx * 0.24)) : 0;
+        var dotSpace = it.speaking ? (dotR * 2 + Math.round(6 * dpr)) : 0;
         var padX = Math.round(7 * dpr);
         var padY = Math.round(3.5 * dpr);
-        var boxW = tw + padX * 2;
+        var boxW = tw + dotSpace + padX * 2;
         var boxH = fontPx + padY * 2;
+        var boxLeft = Math.round(it.x - boxW * 0.5);
+        var boxTop = Math.round(it.y - boxH * 0.5);
 
         ctx.save();
         ctx.globalAlpha = it.alpha;
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
-        ctx.fillRect(Math.round(it.x - boxW * 0.5), Math.round(it.y - boxH * 0.5), Math.round(boxW), Math.round(boxH));
+        ctx.fillStyle = it.speaking ? 'rgba(6, 36, 18, 0.68)' : 'rgba(0, 0, 0, 0.44)';
+        ctx.fillRect(boxLeft, boxTop, Math.round(boxW), Math.round(boxH));
+        if (it.speaking) {
+          ctx.strokeStyle = 'rgba(74, 222, 128, 0.92)';
+          ctx.lineWidth = Math.max(1.2, 1.5 * dpr);
+          ctx.strokeRect(boxLeft, boxTop, Math.round(boxW), Math.round(boxH));
+          var dotX = boxLeft + padX + dotR;
+          var dotY = it.y;
+          ctx.beginPath();
+          ctx.arc(dotX, dotY, dotR + 1.5 * dpr, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(74, 222, 128, 0.35)';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(dotX, dotY, dotR, 0, Math.PI * 2);
+          ctx.fillStyle = '#4ade80';
+          ctx.fill();
+        }
+        var textCenterX = it.x + dotSpace * 0.5;
         ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-        ctx.fillText(it.text, it.x + dpr, it.y + dpr);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(it.text, it.x, it.y);
+        ctx.fillText(displayText, textCenterX + dpr, it.y + dpr);
+        ctx.fillStyle = it.speaking ? '#bbf7d0' : '#ffffff';
+        ctx.fillText(displayText, textCenterX, it.y);
         ctx.restore();
       } else if (it.kind === 'sign') {
         var sScale = clamp(7.5 / Math.max(1.8, it.dist), 0.48, 1.32);
@@ -3817,6 +4873,9 @@
           for (var ai = 0; ai < rig.armParts.length; ai++) {
             if (!rig.armParts[ai].light) rig.armParts[ai].light = lpArm;
           }
+          if (this._hasCustomPlayerSkin) {
+            this._remapPlayerSkinParts(rig.armParts, this._customPlayerSkinLayer);
+          }
           this.renderModelParts(rig.armParts, this._handProj, armLt, false, timeSec || 0, null);
           return;
         }
@@ -3840,7 +4899,9 @@
 
       if (this.skinAtlas && MC.SKINS) {
         var skKey = String(skinName || 'steve').toUpperCase();
-        var skinIdx = (MC.SKINS[skKey] !== undefined) ? MC.SKINS[skKey] : MC.SKINS.STEVE;
+        var skinIdx = this._hasCustomPlayerSkin
+          ? this._customPlayerSkinLayer
+          : ((MC.SKINS[skKey] !== undefined) ? MC.SKINS[skKey] : MC.SKINS.STEVE);
         var armModel = new Float32Array(this._model);
         this.renderModelParts([{
           mat: armModel,
@@ -3883,6 +4944,10 @@
       gl.uniform1f(u.uIsCrack, 0.0);
       gl.uniform1f(u.uSharpTex, 1.0);
       gl.uniform1f(u.uApplyFog, 0.0);
+      gl.uniform1f(u.uTime, timeSec || 0.0);
+      gl.uniform3fv(u.uDynLightPos, this._activeDynLightPos);
+      gl.uniform3fv(u.uDynLightColor, this._activeDynLightColor);
+      gl.uniform1f(u.uDynLightRadius, 0.0);
       gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
       gl.bindVertexArray(null);
       return;
@@ -3971,6 +5036,10 @@
       gl.uniform1f(u2.uIsCrack, 0.0);
       gl.uniform1f(u2.uSharpTex, 1.0);
       gl.uniform1f(u2.uApplyFog, 0.0);
+      gl.uniform1f(u2.uTime, timeSec || 0.0);
+      gl.uniform3fv(u2.uDynLightPos, this._activeDynLightPos);
+      gl.uniform3fv(u2.uDynLightColor, this._activeDynLightColor);
+      gl.uniform1f(u2.uDynLightRadius, 0.0);
 
       // Enable blending for held translucent blocks (glass/ice/water/portal/glass pane)
       var blkInfo = (MC.Registry && typeof MC.Registry.getBlockInfo === 'function') ? MC.Registry.getBlockInfo(id) : null;
@@ -4130,15 +5199,124 @@
     extractFrustumPlanes(this._frustum, this._viewProj);
 
     var atmo = this._computeAtmosphere(state);
+    var gfxCfg = this._graphicsConfig || this._resolveGraphicsConfig('medium');
+
+    // Resolve Warden Darkness effect (explicit setDarknessStrength(), state.darknessStrength, or player effect)
+    var darkness = 0.0;
+    if (this._darknessManual) {
+      darkness = this._darknessStrength;
+    } else if (typeof state.darknessStrength === 'number') {
+      darkness = clamp(state.darknessStrength, 0.0, 1.0);
+      this._darknessStrength = darkness;
+    } else if (state.player && typeof state.player.darknessStrength === 'number' && state.player.darknessStrength > 0.001) {
+      darkness = clamp(state.player.darknessStrength, 0.0, 1.0);
+      this._darknessStrength = darkness;
+    } else if (hasPlayerEffect(state.player, 'darkness')) {
+      darkness = 1.0;
+      var dkEff = state.player && state.player.effects && state.player.effects.darkness;
+      if (dkEff && typeof dkEff.duration === 'number' && dkEff.duration > 0 && dkEff.duration < 2.0) {
+        darkness = clamp(dkEff.duration * 0.5, 0.0, 1.0);
+      }
+      this._darknessStrength = darkness;
+    } else {
+      this._darknessStrength = 0.0;
+    }
+
+    if (darkness > 0.001) {
+      var darkPulseWave = 0.5 + 0.5 * Math.sin(timeSec * 1.35);
+      var darkContract = darkness * (0.55 + 0.45 * darkPulseWave);
+      var deepDarkCol = [0.018, 0.012, 0.032];
+      atmo.fogCol = mix3(atmo.fogCol, deepDarkCol, clamp(darkness * 0.92, 0.0, 1.0));
+      atmo.zenith = mix3(atmo.zenith, [0.012, 0.008, 0.024], clamp(darkness * 0.88, 0.0, 1.0));
+      atmo.horizon = mix3(atmo.horizon, deepDarkCol, clamp(darkness * 0.92, 0.0, 1.0));
+      atmo.groundCol = mix3(atmo.groundCol, [0.010, 0.006, 0.020], clamp(darkness * 0.92, 0.0, 1.0));
+      var targetFogStart = mix(6.0, 1.8, darkPulseWave);
+      var targetFogEnd = mix(17.0, 7.5, darkPulseWave);
+      atmo.fogStart = mix(atmo.fogStart, Math.min(atmo.fogStart, targetFogStart), darkContract);
+      atmo.fogEnd = mix(atmo.fogEnd, Math.min(atmo.fogEnd, targetFogEnd), darkContract);
+      var dimFactor = 1.0 - darkContract * 0.45;
+      atmo.skyLightCol = [
+        atmo.skyLightCol[0] * dimFactor,
+        atmo.skyLightCol[1] * dimFactor,
+        atmo.skyLightCol[2] * dimFactor
+      ];
+      atmo.ambientCol = [
+        atmo.ambientCol[0] * (1.0 - darkContract * 0.55),
+        atmo.ambientCol[1] * (1.0 - darkContract * 0.55),
+        atmo.ambientCol[2] * (1.0 - darkContract * 0.40)
+      ];
+    }
+
+    // Resolve active Handheld Dynamic Light (gated by graphics preset dynamicLight)
+    this._activeDynLightRadius = 0.0;
+    if (gfxCfg.dynamicLight) {
+      if (this._dynLightManual) {
+        this._activeDynLightPos[0] = this._dynLightPos[0];
+        this._activeDynLightPos[1] = this._dynLightPos[1];
+        this._activeDynLightPos[2] = this._dynLightPos[2];
+        this._activeDynLightColor[0] = this._dynLightColor[0];
+        this._activeDynLightColor[1] = this._dynLightColor[1];
+        this._activeDynLightColor[2] = this._dynLightColor[2];
+        this._activeDynLightRadius = this._dynLightRadius;
+      } else if (state.dynamicLight && state.dynamicLight.radius > 0) {
+        var dl = state.dynamicLight;
+        var dlPos = dl.pos || [dl.x || 0, dl.y || 0, dl.z || 0];
+        var dlCol = dl.color || [dl.r || 1, dl.g || 0.8, dl.b || 0.5];
+        this._activeDynLightPos[0] = dlPos[0];
+        this._activeDynLightPos[1] = dlPos[1];
+        this._activeDynLightPos[2] = dlPos[2];
+        this._activeDynLightColor[0] = dlCol[0];
+        this._activeDynLightColor[1] = dlCol[1];
+        this._activeDynLightColor[2] = dlCol[2];
+        this._activeDynLightRadius = dl.radius;
+      } else if (MC.Graphics && typeof MC.Graphics.getHeldLightInfo === 'function' && state.heldItem && state.heldItem.id) {
+        var heldInfo = MC.Graphics.getHeldLightInfo(state.heldItem.id);
+        if (heldInfo && heldInfo.radius > 0) {
+          this._activeDynLightPos[0] = eyePos[0] + forward[0] * 0.45 + right[0] * 0.25 - up[0] * 0.14;
+          this._activeDynLightPos[1] = eyePos[1] + forward[1] * 0.45 + right[1] * 0.25 - up[1] * 0.14;
+          this._activeDynLightPos[2] = eyePos[2] + forward[2] * 0.45 + right[2] * 0.25 - up[2] * 0.14;
+          this._activeDynLightColor[0] = heldInfo.r;
+          this._activeDynLightColor[1] = heldInfo.g;
+          this._activeDynLightColor[2] = heldInfo.b;
+          this._activeDynLightRadius = heldInfo.radius;
+        }
+      }
+    }
+
+    // Resolve water surface height for underwater caustics (SEA_LEVEL + 0.88, or probed lake surface when submerged)
+    var seaLevel = (MC.CONST && typeof MC.CONST.SEA_LEVEL === 'number') ? MC.CONST.SEA_LEVEL : 44;
+    var waterLevel = seaLevel + 0.88;
+    if (atmo.underwater === 1 && state.world && typeof state.world.getBlock === 'function') {
+      var Bw = MC.BLOCKS || {};
+      var WATER_ID = Bw.WATER !== undefined ? Bw.WATER : 12;
+      var wbx = Math.floor(camPos[0]);
+      var wby = Math.floor(camPos[1]);
+      var wbz = Math.floor(camPos[2]);
+      var topWaterY = wby;
+      for (var wk = 0; wk <= 16; wk++) {
+        if (state.world.getBlock(wbx, wby + wk, wbz) === WATER_ID) {
+          topWaterY = wby + wk;
+        } else if (wk > 0) {
+          break;
+        }
+      }
+      waterLevel = Math.max(waterLevel, topWaterY + 0.88);
+    }
+    var waterCausticsEnabled = (!atmo.isNether && !atmo.isEnd && atmo.underwater !== 2 && gfxCfg.waterCaustics) ? 1.0 : 0.0;
+
     this._lastLighting = {
       skyLightCol: atmo.skyLightCol,
       ambientCol: atmo.ambientCol,
       blockFlicker: atmo.blockFlicker,
       nightVision: this._nightVision,
+      timeSec: timeSec,
       camPos: camPos,
       fogCol: atmo.fogCol,
       fogStart: atmo.fogStart,
-      fogEnd: atmo.fogEnd
+      fogEnd: atmo.fogEnd,
+      dynLightPos: this._activeDynLightPos,
+      dynLightColor: this._activeDynLightColor,
+      dynLightRadius: this._activeDynLightRadius
     };
 
     var activeDim = state.dimension || (state.world && state.world.dimension) || 'overworld';
@@ -4254,6 +5432,13 @@
     gl.uniform3fv(tu.uFogCol, atmo.fogCol);
     gl.uniform1f(tu.uFogStart, atmo.fogStart);
     gl.uniform1f(tu.uFogEnd, atmo.fogEnd);
+    gl.uniform3fv(tu.uDynLightPos, this._activeDynLightPos);
+    gl.uniform3fv(tu.uDynLightColor, this._activeDynLightColor);
+    gl.uniform1f(tu.uDynLightRadius, this._activeDynLightRadius);
+    gl.uniform1f(tu.uWaterCaustics, waterCausticsEnabled);
+    gl.uniform1f(tu.uWaterLevel, waterLevel);
+    gl.uniform1f(tu.uDayFactor, atmo.dayFactor);
+    gl.uniform1f(tu.uUnderwater, atmo.underwater === 1 ? 1.0 : 0.0);
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
@@ -4321,6 +5506,10 @@
         gl.uniform1f(bu.uIsCrack, 1.0);
         gl.uniform1f(bu.uSharpTex, 1.0);
         gl.uniform1f(bu.uApplyFog, 0.0);
+        gl.uniform1f(bu.uTime, timeSec);
+        gl.uniform3fv(bu.uDynLightPos, this._activeDynLightPos);
+        gl.uniform3fv(bu.uDynLightColor, this._activeDynLightColor);
+        gl.uniform1f(bu.uDynLightRadius, 0.0);
 
         gl.enable(gl.DEPTH_TEST);
         gl.depthMask(false);
@@ -4364,6 +5553,11 @@
       }
       gl.bindVertexArray(null);
       gl.depthMask(true);
+    }
+
+    // PASS 5b: Blueprint Ghost Placement Preview (translucent cyan boxes + wireframes)
+    if (this._blueprintPreview) {
+      this._renderBlueprintPreview(this._viewProj, timeSec);
     }
 
     // ===================================================================
@@ -4542,7 +5736,7 @@
       }
     }
 
-    // Remote Multiplayer 3D Articulated Avatars (Pillar 7)
+    // Remote Multiplayer 3D Articulated Avatars (Pillar 7 + v4 Custom Skins, Cosmetics & Emotes)
     if (remotePlayers && remotePlayers.length > 0) {
       for (var rpi2 = 0; rpi2 < remotePlayers.length; rpi2++) {
         var rp = remotePlayers[rpi2];
@@ -4552,32 +5746,67 @@
         if (rp.bobPhase === undefined && rp.walkPhase !== undefined) {
           rpObj = Object.assign({}, rp, { bobPhase: rp.walkPhase });
         }
+        var rpEmote = this._preparePlayerEmote(rpObj, timeSec);
         var rpParts = (MC.Models && typeof MC.Models.buildPlayerParts === 'function')
-          ? MC.Models.buildPlayerParts(rpObj, timeSec, rpLight, rp.skin || 'steve')
-          : this._buildFallbackPlayerParts(rpObj, timeSec, rpLight);
-        if (rpParts) {
-          for (var rpp = 0; rpp < rpParts.length; rpp++) allModelParts.push(rpParts[rpp]);
+          ? MC.Models.buildPlayerParts(rpEmote.animPlayer, timeSec, rpLight, rp.skin || 'steve')
+          : this._buildFallbackPlayerParts(rpEmote.animPlayer, timeSec, rpLight);
+        var rpPeerKey = rp.peerId || rp.id || null;
+        if (rpParts && rpPeerKey && this._remoteSkinLayers.has(String(rpPeerKey))) {
+          var rpSkinSlot = this._remoteSkinLayers.get(String(rpPeerKey));
+          rpSkinSlot.lastUsed = ++this._remoteSkinUseSeq;
+          this._remapPlayerSkinParts(rpParts, rpSkinSlot.layer);
         }
+        var rpCosParts = this._buildCosmeticParts(rpEmote.animPlayer, timeSec, rpLight, dt, rpPeerKey ? ('remote_' + rpPeerKey) : ('remote_' + rpi2));
+        var rpCombined = rpParts ? rpParts.slice() : [];
+        for (var rcpi = 0; rcpi < rpCosParts.length; rcpi++) rpCombined.push(rpCosParts[rcpi]);
+        this._applyEmoteTransformToParts(
+          rpCombined,
+          rpObj.x || 0,
+          rpObj.y || 0,
+          rpObj.z || 0,
+          rpEmote.animPlayer.bodyYaw !== undefined ? rpEmote.animPlayer.bodyYaw : (rpObj.yaw || 0),
+          rpEmote
+        );
+        for (var rpp = 0; rpp < rpCombined.length; rpp++) allModelParts.push(rpCombined[rpp]);
       }
     }
 
-    // Full 3D articulated Player + armor + held item in F5/V Third-Person Modes 1 & 2
+    // Full 3D articulated Player + armor + held item + v4 Custom Skin, Cosmetics & Emotes in F5/V Modes 1 & 2
     // When Invisibility effect is active, hide body mesh parts while keeping armor/elytra/held item visible
     if ((cameraMode === 1 || cameraMode === 2) && state.player && !state.playerPartsIncluded) {
       var plInvisible = hasPlayerEffect(state.player, 'invisibility');
       var plLight = this._sampleLightPair(state.world, state.player.x, state.player.y + 1.0, state.player.z);
+      var plEmote = this._preparePlayerEmote(state.player, timeSec);
       var pParts = (MC.Models && typeof MC.Models.buildPlayerParts === 'function')
-        ? MC.Models.buildPlayerParts(state.player, timeSec, plLight, skinName)
-        : (plInvisible ? [] : this._buildFallbackPlayerParts(state.player, timeSec, plLight));
+        ? MC.Models.buildPlayerParts(plEmote.animPlayer, timeSec, plLight, skinName)
+        : (plInvisible ? [] : this._buildFallbackPlayerParts(plEmote.animPlayer, timeSec, plLight));
+      if (pParts && this._hasCustomPlayerSkin) {
+        this._remapPlayerSkinParts(pParts, this._customPlayerSkinLayer);
+      }
+      var plCombined = [];
       if (pParts) {
         for (var ppi = 0; ppi < pParts.length; ppi++) {
           var pPart = pParts[ppi];
-          if (plInvisible && pPart && typeof pPart.skinLayer === 'number' && pPart.skinLayer >= 0 && pPart.skinLayer <= 3) {
+          if (plInvisible && pPart && typeof pPart.skinLayer === 'number' &&
+              ((pPart.skinLayer >= 0 && pPart.skinLayer <= 3) || pPart.skinLayer === this._customPlayerSkinLayer)) {
             continue;
           }
-          allModelParts.push(pPart);
+          plCombined.push(pPart);
         }
       }
+      if (!plInvisible) {
+        var plCosParts = this._buildCosmeticParts(plEmote.animPlayer, timeSec, plLight, dt, 'local_player');
+        for (var pcpi = 0; pcpi < plCosParts.length; pcpi++) plCombined.push(plCosParts[pcpi]);
+      }
+      this._applyEmoteTransformToParts(
+        plCombined,
+        state.player.x || 0,
+        state.player.y || 0,
+        state.player.z || 0,
+        plEmote.animPlayer.bodyYaw !== undefined ? plEmote.animPlayer.bodyYaw : (state.player.yaw || 0),
+        plEmote
+      );
+      for (var pfi = 0; pfi < plCombined.length; pfi++) allModelParts.push(plCombined[pfi]);
     }
 
     if (allModelParts.length > 0) {
@@ -4672,8 +5901,12 @@
     gl.uniform3fv(tru.uSkyLightCol, atmo.skyLightCol);
     gl.uniform3fv(tru.uAmbientCol, atmo.ambientCol);
     gl.uniform3fv(tru.uSkyReflectCol, atmo.skyReflectCol);
+    gl.uniform3fv(tru.uZenithCol, atmo.zenith);
+    gl.uniform3fv(tru.uCloudCol, atmo.cloudCol);
     gl.uniform3fv(tru.uSunDir, atmo.sunDir);
     gl.uniform1f(tru.uDayFactor, atmo.dayFactor);
+    gl.uniform1f(tru.uTwilight, atmo.twilight);
+    gl.uniform1f(tru.uRain, atmo.rain);
     gl.uniform1f(tru.uBlockFlicker, atmo.blockFlicker);
     gl.uniform1f(tru.uNightVision, this._nightVision);
     gl.uniform3fv(tru.uCamPos, camPos);
@@ -4681,6 +5914,10 @@
     gl.uniform1f(tru.uFogStart, atmo.fogStart);
     gl.uniform1f(tru.uFogEnd, atmo.fogEnd);
     gl.uniform1f(tru.uUnderwater, atmo.underwater > 0 ? 1.0 : 0.0);
+    gl.uniform1f(tru.uWaterReflections, gfxCfg.waterReflections ? 1.0 : 0.0);
+    gl.uniform3fv(tru.uDynLightPos, this._activeDynLightPos);
+    gl.uniform3fv(tru.uDynLightColor, this._activeDynLightColor);
+    gl.uniform1f(tru.uDynLightRadius, this._activeDynLightRadius);
 
     // Draw translucent chunks back-to-front
     for (var t = visible.length - 1; t >= 0; t--) {
@@ -4691,6 +5928,53 @@
     }
     gl.bindVertexArray(null);
     gl.depthMask(true);
+
+    // ===================================================================
+    // PASS 7.5: Atmospheric Sun Shafts / Radial God-Ray Glow
+    // ===================================================================
+    if (gfxCfg.sunShafts && !atmo.isNether && !atmo.isEnd && atmo.underwater !== 2 && atmo.sunDir[1] > -0.06 && atmo.rain < 0.95 && darkness < 0.85) {
+      var sunFwd = atmo.sunDir[0] * forward[0] + atmo.sunDir[1] * forward[1] + atmo.sunDir[2] * forward[2];
+      if (sunFwd > 0.12) {
+        var sunRightDot = atmo.sunDir[0] * right[0] + atmo.sunDir[1] * right[1] + atmo.sunDir[2] * right[2];
+        var sunUpDot = atmo.sunDir[0] * up[0] + atmo.sunDir[1] * up[1] + atmo.sunDir[2] * up[2];
+        var tanHalf = Math.tan(fovRad * 0.5);
+        var sunNdcX = sunRightDot / (sunFwd * aspect * tanHalf);
+        var sunNdcY = sunUpDot / (sunFwd * tanHalf);
+        var sunScreenX = sunNdcX * 0.5 + 0.5;
+        var sunScreenY = sunNdcY * 0.5 + 0.5;
+
+        var elevFade = smoothstep(-0.06, 0.14, atmo.sunDir[1]);
+        var faceFade = smoothstep(0.12, 0.72, sunFwd);
+        var clearFade = 1.0 - atmo.rain * 0.85;
+        var darkFade = 1.0 - darkness;
+        var uwMul = atmo.underwater === 1 ? 0.58 : 1.0;
+        var shaftStrength = elevFade * faceFade * clearFade * darkFade * uwMul * (0.28 + 0.44 * atmo.twilight);
+
+        if (shaftStrength > 0.005) {
+          var sunShaftCol = mix3([1.0, 0.94, 0.78], [1.0, 0.56, 0.24], atmo.twilight);
+          gl.disable(gl.DEPTH_TEST);
+          gl.depthMask(false);
+          gl.disable(gl.CULL_FACE);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE);
+
+          var ssp = this.sunShaftProg;
+          var ssu = ssp.u;
+          gl.useProgram(ssp.program);
+          gl.bindVertexArray(this.emptyVAO);
+          gl.uniform2f(ssu.uSunScreenPos, sunScreenX, sunScreenY);
+          gl.uniform1f(ssu.uAspect, aspect);
+          gl.uniform1f(ssu.uTime, timeSec);
+          gl.uniform1f(ssu.uIntensity, shaftStrength);
+          gl.uniform3fv(ssu.uSunColor, sunShaftCol);
+          gl.uniform1f(ssu.uUnderwater, atmo.underwater === 1 ? 1.0 : 0.0);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.bindVertexArray(null);
+          gl.disable(gl.BLEND);
+          gl.depthMask(true);
+        }
+      }
+    }
 
     // First-person held arm / block / extruded pixel item (Mode 0 only; omitted on title preview when null)
     if (cameraMode === 0 && state.heldItem) {
@@ -4716,6 +6000,27 @@
       gl.uniform1f(pou.uAlpha, portalAlpha);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
+      gl.depthMask(true);
+    }
+
+    // Warden Darkness pulsing purple-black peripheral vignette overlay
+    if (darkness > 0.002) {
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      var dkp = this.darknessProg;
+      var dku = dkp.u;
+      gl.useProgram(dkp.program);
+      gl.bindVertexArray(this.emptyVAO);
+      gl.uniform1f(dku.uTime, timeSec);
+      gl.uniform1f(dku.uDarkness, darkness);
+      gl.uniform1f(dku.uAspect, aspect);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindVertexArray(null);
+      gl.disable(gl.BLEND);
       gl.depthMask(true);
     }
 

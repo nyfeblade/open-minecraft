@@ -114,7 +114,12 @@
       GOLD_BLOCK: 227,
       IRON_BLOCK: 228,
       DIAMOND_BLOCK: 229,
-      NETHER_BRICK_FENCE: 230
+      NETHER_BRICK_FENCE: 230,
+      HOPPER: 126,
+      OBSERVER: 127,
+      DISPENSER: 128,
+      DROPPER: 129,
+      COMPARATOR: 164
     };
   }
 
@@ -928,6 +933,20 @@
     this._fireworkBoostTimer = 0;
     this._fireworkTrailTimer = 0;
     this.fishingBobber = null;
+
+    // v4 Deep Dark Darkness, Emotes & Cosmetics
+    this.darknessTarget = 0;
+    this.darknessStrength = 0;
+    this.darknessTimer = 0;
+    this.activeEmote = null;
+    this.emote = null;
+    var initCos = (opts.cosmetics && typeof opts.cosmetics === 'object') ? opts.cosmetics : {};
+    this.cosmetics = {
+      cape: initCos.cape || null,
+      hat: initCos.hat || null,
+      trail: initCos.trail || null,
+      skin: initCos.skin || null
+    };
 
     // Portal, fire & sleep state
     this.inFire = false;
@@ -2532,15 +2551,27 @@
       return (oppositeFacing(playerFacing) & 3) | 4;
     }
 
-    // Repeater: output faces away from player (playerFacing), delay = 0
-    if (blockId === B.REPEATER) {
+    // Repeater & Comparator: output faces away from player (playerFacing)
+    if (blockId === B.REPEATER || blockId === B.COMPARATOR) {
       return playerFacing & 3;
     }
 
-    // Pistons & Sticky Pistons: 6-way facing toward player (4=+Y, 5=-Y)
-    if (blockId === B.PISTON || blockId === B.STICKY_PISTON) {
-      if (this.pitch < -0.85) return 4; // looking down -> piston pushes +Y (upward)
-      if (this.pitch > 0.85) return 5;  // looking up -> piston pushes -Y (downward)
+    // Hopper: points into clicked side face (2=north, 3=south, 4=west, 5=east) or down (0)
+    if (blockId === B.HOPPER) {
+      if (hit && hit.ny === 0) {
+        if (hit.nz > 0) return 2; // clicked +Z face -> point -Z (north)
+        if (hit.nz < 0) return 3; // clicked -Z face -> point +Z (south)
+        if (hit.nx > 0) return 4; // clicked +X face -> point -X (west)
+        if (hit.nx < 0) return 5; // clicked -X face -> point +X (east)
+      }
+      return 0;
+    }
+
+    // Pistons, Sticky Pistons, Observers, Dispensers & Droppers: 6-way facing
+    if (blockId === B.PISTON || blockId === B.STICKY_PISTON ||
+        blockId === B.OBSERVER || blockId === B.DISPENSER || blockId === B.DROPPER) {
+      if (this.pitch < -0.85) return 4; // looking down -> +Y (upward)
+      if (this.pitch > 0.85) return 5;  // looking up -> -Y (downward)
       return oppositeFacing(playerFacing);
     }
 
@@ -4615,6 +4646,85 @@
     return true;
   };
 
+  Object.defineProperty(Player.prototype, 'isSneaking', {
+    get: function() { return !!this.sneaking; },
+    set: function(v) { this.sneaking = !!v; },
+    enumerable: true,
+    configurable: true
+  });
+
+  Object.defineProperty(Player.prototype, 'crouching', {
+    get: function() { return !!this.sneaking; },
+    set: function(v) { this.sneaking = !!v; },
+    enumerable: true,
+    configurable: true
+  });
+
+  Player.prototype.triggerEmote = function(emoteId, duration) {
+    if (!emoteId) {
+      this.activeEmote = null;
+      this.emote = null;
+      return null;
+    }
+    var idStr = String(emoteId).trim();
+    if (!idStr) {
+      this.activeEmote = null;
+      this.emote = null;
+      return null;
+    }
+    var dur = (typeof duration === 'number' && isFinite(duration) && duration >= 0) ? duration : 2.5;
+    if (duration === undefined && MC.Shop && typeof MC.Shop.getVisualSpec === 'function') {
+      var spec = MC.Shop.getVisualSpec(idStr);
+      if (spec && typeof spec.durationSec === 'number' && spec.durationSec > 0) {
+        dur = spec.durationSec;
+      }
+    }
+    this.activeEmote = {
+      id: idStr,
+      startedAt: this.elapsedTime || 0,
+      duration: dur,
+      remaining: dur,
+      elapsed: 0
+    };
+    this.emote = idStr;
+    return this.activeEmote;
+  };
+
+  Player.prototype._updateDarknessAndEmote = function(dt, isMoving) {
+    // Smooth Deep Dark Darkness intensity transition
+    if (this.darknessTimer > 0) {
+      this.darknessTimer = Math.max(0, this.darknessTimer - dt);
+      if (this.darknessTimer <= 0 && this.darknessTarget > 0) {
+        this.darknessTarget = 0;
+      }
+    }
+    var targetDark = (typeof this.darknessTarget === 'number' && isFinite(this.darknessTarget))
+      ? Math.max(0, Math.min(1, this.darknessTarget))
+      : 0;
+    var curDark = (typeof this.darknessStrength === 'number' && isFinite(this.darknessStrength))
+      ? this.darknessStrength
+      : 0;
+    var darkLerp = 1 - Math.exp(-3.5 * dt);
+    curDark += (targetDark - curDark) * darkLerp;
+    if (Math.abs(targetDark - curDark) < 0.001) curDark = targetDark;
+    this.darknessStrength = curDark;
+
+    // Active Emote timer progression
+    if (this.activeEmote) {
+      this.activeEmote.elapsed = (this.activeEmote.elapsed || 0) + dt;
+      if (this.activeEmote.duration > 0) {
+        this.activeEmote.remaining = (this.activeEmote.remaining || 0) - dt;
+        if (this.activeEmote.remaining <= 0) {
+          this.activeEmote = null;
+          this.emote = null;
+        }
+      } else if (isMoving && (this.activeEmote.id === 'emote_sit' || this.activeEmote.id === 'sit')) {
+        this.activeEmote = null;
+        this.emote = null;
+      }
+    }
+  };
+
   Player.prototype.update = function(dt, input, world, entities, audio, callbacks) {
     if (!world) return null;
     if (!isFinite(dt) || dt <= 0) return null;
@@ -4670,6 +4780,7 @@
 
     if (this.dead) {
       this._decayCameraEffects(dt);
+      this._updateDarknessAndEmote(dt, false);
       this.targetHit = null;
       this.targetBlock = null;
       this.crackStage = -1;
@@ -4979,6 +5090,9 @@
 
     // Redstone button release & pressure plate stepping
     this._updateRedstoneTimers(dt, world, audio);
+
+    // Smooth Darkness strength lerp & Emote timer progression
+    this._updateDarknessAndEmote(dt, (moveF !== 0 || moveR !== 0 || jumpDown));
 
     // Survival status ticks (drowning, lava, fire, regen, starvation, damage tilt)
     this._updateSurvivalStats(dt, audio);
