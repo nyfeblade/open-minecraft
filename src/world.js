@@ -478,9 +478,14 @@
     this._pendingMobSpawns = [];
     this._pendingCrystalSpawns = [];
     this._lastEntities = null;
+    this._lastAudio = null;
     this._waterAccum = 0;
     this._grassAccum = 0;
     this._plateAccum = 0;
+    this._toUnloadBuf = [];
+    this._urgentBuf = [];
+    this._staleAutoBuf = [];
+    this._autoKeysBuf = [];
   }
 
   World.prototype.setWorldMode = function (mode) {
@@ -853,8 +858,9 @@
       }
     }
 
-    // Trigger limited water flow when water is placed or adjacent blocks are cleared
-    if (!opts || opts.triggerFluid !== false) {
+    // Trigger limited water flow when MC.Fluids is not loaded (legacy fallback)
+    const hasFluidsMod = !!(MC.Fluids && typeof MC.Fluids.onBlockChanged === 'function');
+    if (!hasFluidsMod && (!opts || opts.triggerFluid !== false)) {
       if (blockId === BLK.WATER) {
         this._enqueueWater(ix, iy, iz, 0, 0);
       } else if (blockId === BLK.AIR) {
@@ -881,8 +887,10 @@
       });
     }
 
-    // Immediate Water + Lava reaction right after placing WATER or LAVA
-    if ((!opts || opts.triggerFluid !== false) && (blockId === BLK.WATER || blockId === BLK.LAVA)) {
+    // Authentic fluid flow, draining, lava+water reactions & hot-ice tracking (after relighting)
+    if (hasFluidsMod) {
+      MC.Fluids.onBlockChanged(this, ix, iy, iz, oldId, oldMeta, blockId, blockMeta, opts);
+    } else if ((!opts || opts.triggerFluid !== false) && (blockId === BLK.WATER || blockId === BLK.LAVA)) {
       this._checkFluidReactionAt(ix, iy, iz, (opts && opts.entities) || this.entities || this._lastEntities);
     } else if (blockId === BLK.WATER || blockId === BLK.LAVA) {
       this._enqueueFluidReact(ix, iy, iz);
@@ -899,6 +907,15 @@
       if (this._isRedstoneRelated(oldId) || this._isRedstoneRelated(blockId) || this._hasAdjacentRedstone(ix, iy, iz)) {
         this.updateRedstone(ix, iy, iz, (opts && opts.entities) || this.entities || this._lastEntities);
       }
+    }
+
+    // Vanilla block physics: gravity, support detachment, sponge, concrete powder, portal collapse, farmland crush
+    if (!this.skipBlockPhysics && (!opts || opts.skipPhysics !== true) &&
+        MC.BlockPhysics && MC.BlockPhysics.defaultEngine) {
+      MC.BlockPhysics.defaultEngine.onBlockChanged(this, ix, iy, iz, oldId, blockId, {
+        entities: (opts && opts.entities) || this.entities || this._lastEntities,
+        audio: (opts && opts.audio) || this._lastAudio
+      });
     }
 
     // Auto-detect Wither T-pattern summon when placing Wither Skull with active entities
@@ -958,7 +975,10 @@
     return true;
   };
 
-  World.prototype._checkFluidReactionAt = function (wx, wy, wz, entities) {
+  World.prototype._checkFluidReactionAt = function (wx, wy, wz, entities, audio) {
+    if (MC.Fluids && typeof MC.Fluids.checkReactionsAt === 'function') {
+      return MC.Fluids.checkReactionsAt(this, wx, wy, wz, entities, audio);
+    }
     const BLK = MC.BLOCKS;
     const ix = Math.floor(wx);
     const iy = Math.floor(wy);
@@ -1135,6 +1155,32 @@
   World.prototype.getSpawnPosition = function () {
     const B = MC.BIOMES;
     const BLK = MC.BLOCKS;
+    const dim = this.dimension || 'overworld';
+
+    if (MC.WorldGenPolish && typeof MC.WorldGenPolish.findSafeSpawn === 'function') {
+      const sp = MC.WorldGenPolish.findSafeSpawn(this, { dimension: dim });
+      const scx = Math.floor(sp.x) >> 4;
+      const scz = Math.floor(sp.z) >> 4;
+      const pad = dim === 'end' ? 2 : 1;
+      for (let dz = -pad; dz <= pad + (dim === 'end' ? 1 : 0); dz++) {
+        for (let dx = -pad; dx <= pad; dx++) {
+          this._ensureChunkGenerated(scx + dx, scz + dz);
+        }
+      }
+      if (MC.Lighting && typeof MC.Lighting.computeInitialLight === 'function') {
+        for (let dz = -pad; dz <= pad + (dim === 'end' ? 1 : 0); dz++) {
+          for (let dx = -pad; dx <= pad; dx++) {
+            const c = this.getChunk(scx + dx, scz + dz);
+            if (c && !c.lit) MC.Lighting.computeInitialLight(this, c);
+          }
+        }
+      }
+      const pos = [sp.x, sp.y, sp.z];
+      pos.x = sp.x;
+      pos.y = sp.y;
+      pos.z = sp.z;
+      return pos;
+    }
 
     if (this.dimension === 'end') {
       for (let dz = -2; dz <= 3; dz++) {
@@ -1302,7 +1348,7 @@
     return pos;
   };
 
-  World.prototype.updateAround = function (px, pz, renderDist, budgetMs, onMeshReady, onChunkUnload) {
+  World.prototype.updateAround = function (px, pz, renderDist, budgetMs, onMeshReady, onChunkUnload, deferMeshToWorker) {
     const rDist = (typeof renderDist === 'number' && renderDist > 0)
       ? Math.round(renderDist)
       : (CONST.DEFAULT_RENDER_DIST || 6);
@@ -1312,9 +1358,10 @@
     const pcx = Math.floor(px) >> 4;
     const pcz = Math.floor(pz) >> 4;
 
-    // 1. Cleanly unload chunks beyond renderDist + 2
+    // 1. Cleanly unload chunks beyond renderDist + 2 (reuse buffer)
     const unloadDist = rDist + 2;
-    const toUnload = [];
+    const toUnload = this._toUnloadBuf || (this._toUnloadBuf = []);
+    toUnload.length = 0;
     this.chunks.forEach((chunk, key) => {
       if (Math.abs(chunk.cx - pcx) > unloadDist || Math.abs(chunk.cz - pcz) > unloadDist) {
         toUnload.push(key);
@@ -1332,7 +1379,8 @@
 
     // 2. Urgent edit remesh priority (instant feedback for block place/break/light/explosion)
     if (canMesh) {
-      const urgentList = [];
+      const urgentList = this._urgentBuf || (this._urgentBuf = []);
+      urgentList.length = 0;
       this.chunks.forEach((chunk) => {
         if (chunk.urgent && chunk.generated) {
           const dx = chunk.cx - pcx;
@@ -1371,27 +1419,44 @@
       }
     }
 
-    // 4. Spiral-ordered lighting and meshing within renderDist
-    const meshOffsets = getSpiralOffsets(rDist);
-    for (let i = 0; i < meshOffsets.length; i++) {
-      if (workDone > 0 && getNowMs() - startMs >= budget) return workDone;
-      const cx = pcx + meshOffsets[i][0];
-      const cz = pcz + meshOffsets[i][1];
-      const chunk = this.getChunk(cx, cz);
-      if (!chunk || !chunk.generated) continue;
-
-      if (!chunk.lit && canLight) {
+    // 4a. Spiral-ordered lighting across rDist + 1 border ring so every meshed chunk has lit neighbors
+    if (canLight) {
+      for (let i = 0; i < genOffsets.length; i++) {
+        if (workDone > 0 && getNowMs() - startMs >= budget) return workDone;
+        const cx = pcx + genOffsets[i][0];
+        const cz = pcz + genOffsets[i][1];
+        const chunk = this.getChunk(cx, cz);
+        if (!chunk || !chunk.generated || chunk.lit) continue;
         MC.Lighting.computeInitialLight(this, chunk);
         workDone++;
         if (getNowMs() - startMs >= budget) return workDone;
       }
+    }
 
-      if (chunk.dirty && chunk.lit && canMesh) {
-        const mesh = MC.Mesher.buildChunkMesh(this, chunk);
-        chunk.dirty = false;
-        chunk.urgent = false;
-        if (typeof onMeshReady === 'function') onMeshReady(chunk.key, mesh);
-        workDone++;
+    // 4b. Spiral-ordered meshing within renderDist (skip when MC.MeshWorker is active so main thread never stalls)
+    if (!deferMeshToWorker && canMesh) {
+      const meshOffsets = getSpiralOffsets(rDist);
+      for (let i = 0; i < meshOffsets.length; i++) {
+        if (workDone > 0 && getNowMs() - startMs >= budget) return workDone;
+        const cx = pcx + meshOffsets[i][0];
+        const cz = pcz + meshOffsets[i][1];
+        const chunk = this.getChunk(cx, cz);
+        if (!chunk || !chunk.generated) continue;
+
+        if (!chunk.lit && canLight) {
+          MC.Lighting.computeInitialLight(this, chunk);
+          workDone++;
+          if (getNowMs() - startMs >= budget) return workDone;
+        }
+
+        if (chunk.dirty && chunk.lit) {
+          if (workDone > 0 && getNowMs() - startMs >= budget) return workDone;
+          const mesh = MC.Mesher.buildChunkMesh(this, chunk);
+          chunk.dirty = false;
+          chunk.urgent = false;
+          if (typeof onMeshReady === 'function') onMeshReady(chunk.key, mesh);
+          workDone++;
+        }
       }
     }
 
@@ -1741,6 +1806,10 @@
   };
 
   World.prototype._findNetherLandingY = function (wx, wz) {
+    if (MC.WorldGenPolish && typeof MC.WorldGenPolish.findSafeLanding === 'function') {
+      const spot = MC.WorldGenPolish.findSafeLanding(this, wx, wz, 'nether', { maxRadius: 24 });
+      if (spot && typeof spot.y === 'number') return Math.floor(spot.y) - 1;
+    }
     const BLK = MC.BLOCKS;
     for (let y = 34; y <= 96; y++) {
       const cur = this.getBlock(wx, y, wz);
@@ -1757,11 +1826,16 @@
   };
 
   World.prototype._findOverworldLandingY = function (wx, wz) {
+    if (MC.WorldGenPolish && typeof MC.WorldGenPolish.findSafeLanding === 'function') {
+      const spot = MC.WorldGenPolish.findSafeLanding(this, wx, wz, 'overworld', { maxRadius: 24 });
+      if (spot && typeof spot.y === 'number') return Math.floor(spot.y) - 1;
+    }
     const BLK = MC.BLOCKS;
     for (let y = CHUNK_Y - 10; y >= SEA_LEVEL; y--) {
       const bid = this.getBlock(wx, y, wz);
       if (bid === BLK.WATER || bid === BLK.LAVA) return Math.max(SEA_LEVEL + 1, y + 1);
-      if (bid === BLK.OAK_LEAVES || bid === BLK.BIRCH_LEAVES || bid === BLK.SPRUCE_LEAVES) continue;
+      if (bid === BLK.OAK_LEAVES || bid === BLK.BIRCH_LEAVES || bid === BLK.SPRUCE_LEAVES ||
+          bid === BLK.JUNGLE_LEAVES || bid === BLK.ACACIA_LEAVES || bid === BLK.CHERRY_LEAVES) continue;
       if (this.isSolid(wx, y, wz)) return y;
     }
     return SEA_LEVEL + 2;
@@ -1982,6 +2056,9 @@
     this._waterQueuedKeys.clear();
     this._fluidReactQueue.length = 0;
     this._fluidReactKeys.clear();
+    if (MC.Fluids && typeof MC.Fluids.clearQueues === 'function') {
+      MC.Fluids.clearQueues(this);
+    }
     this._buttonTimers.clear();
     this._activePlates.clear();
     this.repeaterQueue.length = 0;
@@ -2025,6 +2102,10 @@
     }
 
     if (prevDim === 'end' && dim === 'overworld') {
+      if (MC.WorldGenPolish && typeof MC.WorldGenPolish.findSafeLanding === 'function') {
+        const safe = MC.WorldGenPolish.findSafeLanding(this, destX, destZ, 'overworld', { maxRadius: 32 });
+        return { x: safe.x, y: safe.y, z: safe.z };
+      }
       const landY = this._findOverworldLandingY(destX, destZ);
       return { x: destX + 0.5, y: landY + 1.05, z: destZ + 0.5 };
     }
@@ -2036,11 +2117,21 @@
     }
 
     // Otherwise carve safe chamber and construct a lit return portal frame
-    const landY = dim === 'nether'
-      ? this._findNetherLandingY(destX, destZ)
-      : this._findOverworldLandingY(destX, destZ);
+    let portalX = destX;
+    let portalZ = destZ;
+    let landY;
+    if (MC.WorldGenPolish && typeof MC.WorldGenPolish.findSafeLanding === 'function') {
+      const safe = MC.WorldGenPolish.findSafeLanding(this, destX, destZ, dim, { maxRadius: 24 });
+      portalX = Math.floor(safe.x);
+      portalZ = Math.floor(safe.z);
+      landY = Math.floor(safe.y) - 1;
+    } else {
+      landY = dim === 'nether'
+        ? this._findNetherLandingY(destX, destZ)
+        : this._findOverworldLandingY(destX, destZ);
+    }
 
-    const frame = this.buildPortalFrame(destX - 1, landY, destZ - 1, 'x');
+    const frame = this.buildPortalFrame(portalX - 1, landY, portalZ - 1, 'x');
     return { x: frame.standX, y: frame.standY, z: frame.standZ };
   };
 
@@ -3259,6 +3350,12 @@
       const handledDoors = new Set();
       consumerSet.forEach((pos) => {
         const bid = this.getBlock(pos.x, pos.y, pos.z);
+        if (bid === RTORCH && MC.BlockPhysics && typeof MC.BlockPhysics.updateRedstoneTorch === 'function') {
+          if (MC.BlockPhysics.updateRedstoneTorch(this, pos.x, pos.y, pos.z)) {
+            this.updateRedstone(pos.x, pos.y, pos.z, ent);
+          }
+          return;
+        }
         if (bid === LAMP || bid === LAMP_LIT) {
           const on = isPoweredAt(pos.x, pos.y, pos.z, false, null);
           if (on && bid === LAMP) {
@@ -3503,7 +3600,9 @@
 
     if (slot.id === BUCKET) {
       const targetBid = this.getBlock(fx, fy, fz);
-      if (targetBid === BLK.WATER || targetBid === BLK.LAVA) {
+      const targetMeta = this.getMeta(fx, fy, fz);
+      const isFluidSource = (targetBid === BLK.WATER || targetBid === BLK.LAVA) && ((targetMeta & 15) === 0);
+      if (isFluidSource) {
         const filledId = targetBid === BLK.WATER ? WATER_BUCKET : LAVA_BUCKET;
         this.setBlock(fx, fy, fz, BLK.AIR, 0, { recordMod: true, entities: ent });
         if (slot.count <= 1) {
@@ -3572,8 +3671,11 @@
     const ent = entities || this.entities || this._lastEntities;
     const aud = audio || MC.Audio || null;
 
-    const keys = Array.from(this.automationPositions);
-    const staleKeys = [];
+    const keys = this._autoKeysBuf || (this._autoKeysBuf = []);
+    keys.length = 0;
+    this.automationPositions.forEach((k) => { keys.push(k); });
+    const staleKeys = this._staleAutoBuf || (this._staleAutoBuf = []);
+    staleKeys.length = 0;
 
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
@@ -3977,7 +4079,14 @@
     }
   };
 
-  World.prototype.tick = function (dt, playerPos, entities) {
+  World.prototype.breakIce = function (wx, wy, wz, opts) {
+    if (MC.Fluids && typeof MC.Fluids.onIceBroken === 'function') {
+      return MC.Fluids.onIceBroken(this, wx, wy, wz, opts);
+    }
+    return false;
+  };
+
+  World.prototype.tick = function (dt, playerPos, entities, audio) {
     const safeDt = Math.min(0.25, Math.max(0, dt || 0));
     if (safeDt <= 0) return;
 
@@ -3985,18 +4094,31 @@
       this._lastEntities = entities;
       if (!this.entities) this.entities = entities;
     }
+    if (audio) this._lastAudio = audio;
 
     this._tickFurnaces(safeDt);
     this._tickBrewingStands(safeDt);
     this._tickCampfires(safeDt, entities);
-    this._tickFluidReactions(entities);
+    if (MC.Fluids && typeof MC.Fluids.tick === 'function') {
+      MC.Fluids.tick(this, safeDt, playerPos, entities, audio);
+    } else {
+      this._tickFluidReactions(entities);
+      this._waterAccum += safeDt;
+      if (this._waterAccum >= 0.25) {
+        this._waterAccum -= 0.25;
+        this._tickWater(entities);
+      }
+    }
     this._tickRedstone(safeDt, playerPos, entities);
-    this.tickAutomation(safeDt, entities, MC.Audio || null);
+    this.tickAutomation(safeDt, entities, audio || MC.Audio || null);
 
-    this._waterAccum += safeDt;
-    if (this._waterAccum >= 0.25) {
-      this._waterAccum -= 0.25;
-      this._tickWater(entities);
+    if (MC.BlockPhysics && MC.BlockPhysics.defaultEngine) {
+      MC.BlockPhysics.defaultEngine.tick(safeDt, this, playerPos, {
+        entities: entities || this.entities || this._lastEntities,
+        audio: audio || this._lastAudio || null,
+        player: this.player || null,
+        weather: this.weather || 'clear'
+      });
     }
 
     this._grassAccum += safeDt;
@@ -4039,7 +4161,15 @@
     return 0.6;
   }
 
-  World.prototype.explode = function (wx, wy, wz, radius, entities) {
+  World.prototype.explode = function (wx, wy, wz, radius, entities, opts) {
+    if (MC.BlockPhysics && typeof MC.BlockPhysics.executeExplosion === 'function') {
+      return MC.BlockPhysics.executeExplosion(this, wx, wy, wz, radius, {
+        entities: entities || this.entities || this._lastEntities,
+        player: (opts && opts.player) || this.player || null,
+        audio: (opts && opts.audio) || this._lastAudio || null,
+        fire: !!(opts && opts.fire)
+      }, MC.BlockPhysics.defaultEngine);
+    }
     const BLK = MC.BLOCKS;
     const reg = MC.Registry;
     const r = (typeof radius === 'number' && radius > 0) ? radius : 3.5;
@@ -4262,7 +4392,9 @@
         store.modifications.set(key, modMap);
       }
       for (let j = 0; j + 1 < pairs.length; j += 2) {
+        if (typeof pairs[j] !== 'number' || !Number.isFinite(pairs[j])) continue;
         const idx = pairs[j] | 0;
+        if (idx < 0 || idx >= CHUNK_X * CHUNK_Y * CHUNK_Z) continue;
         const mVal = pairs[j + 1] & 255;
         const existing = modMap.get(idx);
         const id = (typeof existing === 'object' && existing !== null)
@@ -4276,7 +4408,9 @@
     const beKeys = Object.keys(beIn);
     for (let i = 0; i < beKeys.length; i++) {
       const k = beKeys[i];
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
       const beData = cloneData(beIn[k]);
+      if (!beData || typeof beData !== 'object') continue;
       store.blockEntities.set(k, beData);
       if (beData && beData.type === 'furnace') {
         store.furnacePositions.add(k);

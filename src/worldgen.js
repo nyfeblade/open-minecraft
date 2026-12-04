@@ -367,6 +367,7 @@
     this._regionVillageCache = new Map();
     this._pyramidCache = new Map();
     this._witchHutCache = new Map();
+    this._ruinedPortalCache = new Map();
   }
 
   WorldGen.create = function (seed, worldMode) {
@@ -384,6 +385,7 @@
     if (this._regionVillageCache) this._regionVillageCache.clear();
     if (this._pyramidCache) this._pyramidCache.clear();
     if (this._witchHutCache) this._witchHutCache.clear();
+    if (this._ruinedPortalCache) this._ruinedPortalCache.clear();
     return this.worldMode;
   };
 
@@ -885,6 +887,28 @@
         { id: I.GOLDEN_APPLE || 181, min: 1, max: 2 },
         { id: I.DISC_PIGSTEP || 346, min: 1, max: 1 },
       ];
+    } else if (lootTable === 'ruined_portal') {
+      guaranteed = [
+        { id: I.GOLD_INGOT || 103, min: 2, max: 6 },
+        { id: BLK.OBSIDIAN || 43, min: 1, max: 3 },
+        { id: I.FLINT_AND_STEEL || 138, min: 1, max: 1 },
+      ];
+      pool = [
+        { id: I.GOLD_INGOT || 103, min: 2, max: 5 },
+        { id: I.IRON_INGOT || 102, min: 2, max: 6 },
+        { id: I.GOLDEN_APPLE || 181, min: 1, max: 1 },
+        { id: I.GOLD_SWORD || 182, min: 1, max: 1 },
+        { id: BLK.OBSIDIAN || 43, min: 1, max: 3 },
+        { id: I.BLAZE_POWDER || 170, min: 1, max: 2 },
+        { id: I.GOLDEN_CARROT || 305, min: 1, max: 3 },
+        { kind: 'enchanted_book' },
+      ];
+      treasureRollChance = 0.55;
+      treasurePool = [
+        { id: I.GOLDEN_APPLE || 181, min: 1, max: 2 },
+        { kind: 'enchanted_book' },
+        { id: I.GOLD_INGOT || 103, min: 4, max: 8 },
+      ];
     } else {
       // 'dungeon'
       guaranteed = [
@@ -994,16 +1018,39 @@
   WorldGen.generateLootItems = generateLootItems;
   WorldGen.buildLootChest = buildLootChest;
 
-  // Point-sampled 3D cave test used for validating tree bases against surface cave mouths
+  // Exact 4x4x4 trilinear cave test matching generateChunk bit-for-bit so trees never spawn over cave mouths
   WorldGen.prototype._isSurfaceCaveAt = function (wx, wy, wz, surfH, biome) {
-    const B = MC.BIOMES;
-    if (wy <= 2 || surfH <= SEA_LEVEL + 2) return false;
-    if (biome === B.OCEAN || biome === B.RIVER || biome === B.BEACH) return false;
+    const B = getBiomes();
+    if (wy < 3 || surfH <= SEA_LEVEL + 2) return false;
+    if (biome === B.OCEAN || biome === B.RIVER || biome === B.BEACH || biome === B.SWAMP) return false;
     const n = this.noise;
-    const a = n.caveAN3(wx * 0.036 + 11.3, wy * 0.048, wz * 0.036 - 7.1);
-    const b = n.caveBN3(wx * 0.036 - 29.7, wy * 0.048 + 19.4, wz * 0.036 + 43.2);
-    const spag = a * a + b * b;
-    return spag < 0.0115;
+    const x0 = Math.floor(wx / 4) * 4;
+    const y0 = Math.floor(wy / 4) * 4;
+    const z0 = Math.floor(wz / 4) * 4;
+    const fx = (wx - x0) * 0.25;
+    const fy = (wy - y0) * 0.25;
+    const fz = (wz - z0) * 0.25;
+
+    function sampleTrilin(fn, ox, oy, oz) {
+      const c000 = fn((x0) * 0.036 + ox, (y0) * 0.048 + oy, (z0) * 0.036 + oz);
+      const c100 = fn((x0 + 4) * 0.036 + ox, (y0) * 0.048 + oy, (z0) * 0.036 + oz);
+      const c010 = fn((x0) * 0.036 + ox, (y0) * 0.048 + oy, (z0 + 4) * 0.036 + oz);
+      const c110 = fn((x0 + 4) * 0.036 + ox, (y0) * 0.048 + oy, (z0 + 4) * 0.036 + oz);
+      const c001 = fn((x0) * 0.036 + ox, (y0 + 4) * 0.048 + oy, (z0) * 0.036 + oz);
+      const c101 = fn((x0 + 4) * 0.036 + ox, (y0 + 4) * 0.048 + oy, (z0) * 0.036 + oz);
+      const c011 = fn((x0) * 0.036 + ox, (y0 + 4) * 0.048 + oy, (z0 + 4) * 0.036 + oz);
+      const c111 = fn((x0 + 4) * 0.036 + ox, (y0 + 4) * 0.048 + oy, (z0 + 4) * 0.036 + oz);
+      const v0 = lerp(lerp(c000, c100, fx), lerp(c010, c110, fx), fz);
+      const v1 = lerp(lerp(c001, c101, fx), lerp(c011, c111, fx), fz);
+      return lerp(v0, v1, fy);
+    }
+
+    const a = sampleTrilin(n.caveAN3, 11.3, 0, -7.1);
+    const b = sampleTrilin(n.caveBN3, -29.7, 19.4, 43.2);
+    const spagSq = a * a + b * b;
+    const nearSurf = surfH - wy;
+    const spagThresh = nearSurf <= 3 ? 0.0105 : 0.0135;
+    return spagSq < spagThresh;
   };
 
   WorldGen.prototype._stampOreVeins = function (blocks, biomes, cx, cz) {
@@ -1016,12 +1063,16 @@
     const DS_DIAMOND_ID = BLK.DEEPSLATE_DIAMOND_ORE || 243;
     const DS_EMERALD_ID = BLK.DEEPSLATE_EMERALD_ORE || 244;
 
-    function stampVein(blockId, attempts, minY, maxY, minSize, maxSize, salt, replaceTerracotta, onlyBiome, deepslateVariant) {
+    function stampVein(blockId, attempts, minY, maxY, minSize, maxSize, salt, replaceTerracotta, onlyBiome, deepslateVariant, triangular) {
       if (!blockId) return;
       const spanY = Math.max(1, maxY - minY + 1);
       for (let i = 0; i < attempts; i++) {
         let vx = 1 + Math.floor(hash3(cx, i, cz, salt) * 14);
-        let vy = minY + Math.floor(hash3(cx, i, cz, salt + 1) * spanY);
+        let ry = hash3(cx, i, cz, salt + 1);
+        if (triangular) {
+          ry = (ry + hash3(cx, i, cz, salt + 17)) * 0.5;
+        }
+        let vy = minY + Math.floor(ry * spanY);
         let vz = 1 + Math.floor(hash3(cx, i, cz, salt + 2) * 14);
         const count = minSize + Math.floor(hash3(cx, i, cz, salt + 3) * (maxSize - minSize + 1));
         for (let k = 0; k < count; k++) {
@@ -1052,15 +1103,23 @@
     stampVein(BLK.DIRT, 6, 8, 56, 9, 16, 2001);
     stampVein(BLK.GRAVEL, 5, 6, 50, 8, 15, 2101);
 
-    // Depth-stratified ore veins (Stone & Deepslate variants)
+    // Java-Edition depth-stratified ore veins (Stone & Deepslate variants)
+    // Coal: abundant y=5..80 + high-altitude mountain/hill peaks y=56..114
     stampVein(BLK.COAL_ORE, 18, 5, 80, 6, 11, 2201);
+    stampVein(BLK.COAL_ORE, 8, 56, 114, 5, 10, 2251);
+    // Iron: mid-to-deep y=4..56 + high-altitude mountain iron y=60..112
     stampVein(BLK.IRON_ORE, 14, 4, 56, 4, 8, 2301);
-    stampVein(BLK.GOLD_ORE, 4, 4, 28, 3, 6, 2401);
+    // Gold: deep y=4..28 (triangular peak around y=16), plus Badlands surface gold below
+    stampVein(BLK.GOLD_ORE, 4, 4, 28, 3, 6, 2401, false, undefined, undefined, true);
+    // Redstone: deep y=4..18
     stampVein(BLK.REDSTONE_ORE, 6, 4, 18, 4, 7, 2501);
-    stampVein(BLK.DIAMOND_ORE, 4, 4, 16, 2, 5, 2601, false, undefined, DS_DIAMOND_ID);
-    stampVein(BLK.LAPIS_ORE || 58, 4, 4, 30, 3, 6, 2701);
+    // Diamond: deep y=4..16 (extra deep pass y=4..11 for authentic Java deep-layer bias)
+    stampVein(BLK.DIAMOND_ORE, 3, 4, 16, 2, 5, 2601, false, undefined, DS_DIAMOND_ID);
+    stampVein(BLK.DIAMOND_ORE, 2, 4, 11, 2, 4, 2651, false, undefined, DS_DIAMOND_ID);
+    // Lapis Lazuli: triangular distribution peaking around y=14..18 across y=4..30
+    stampVein(BLK.LAPIS_ORE || 58, 4, 4, 30, 3, 6, 2701, false, undefined, undefined, true);
 
-    // Biome-specific ores: Emerald Ore in Mountains (Stone + Deepslate), elevated Gold Ore in Badlands
+    // Biome-specific ores: Emerald Ore & high Iron in Mountains, elevated Gold Ore in Badlands
     let hasMountains = false;
     let hasBadlands = false;
     if (biomes) {
@@ -1070,7 +1129,9 @@
       }
     }
     if (hasMountains) {
-      stampVein(BLK.EMERALD_ORE || 59, 6, 6, 36, 1, 2, 2801, false, undefined, DS_EMERALD_ID);
+      stampVein(BLK.EMERALD_ORE || 59, 6, 6, 36, 1, 2, 2801, false, B.MOUNTAINS, DS_EMERALD_ID);
+      stampVein(BLK.EMERALD_ORE || 59, 6, 36, 92, 1, 2, 2851, false, B.MOUNTAINS);
+      stampVein(BLK.IRON_ORE, 10, 60, 112, 4, 8, 2351, false, B.MOUNTAINS);
     }
     if (hasBadlands) {
       stampVein(BLK.GOLD_ORE, 16, 32, 78, 4, 8, 2901, true, B.BADLANDS);
@@ -1184,7 +1245,7 @@
         const canopyRad = treeType === 4 ? 6 : (treeType === 7 || treeType === 8 ? 5 : (treeType === 2 || treeType === 3 ? 4 : 3));
         if (excl && isPointInExclusionBoxes(excl, tx, tz, canopyRad + 2)) continue;
 
-        // Purely deterministic 4-neighbor cliff & cave check so all chunks agree on whether a tree spawns
+        // Purely deterministic 4-neighbor cliff & exact trilinear cave check so all chunks agree on whether a tree spawns
         const hE = this.sampleColumn(tx + 1, tz).height;
         const hW = this.sampleColumn(tx - 1, tz).height;
         const hS = this.sampleColumn(tx, tz + 1).height;
@@ -1196,6 +1257,23 @@
           if (h < snowLine) continue;
         }
         if (this._isSurfaceCaveAt(tx, h, tz, h, biome) || this._isSurfaceCaveAt(tx, h - 1, tz, h, biome)) continue;
+
+        // Validate all 4 corners of 2x2 Giant Jungle Tree so zero trunk corners float over slopes/water/caves
+        let jungleBaseH = h;
+        if (treeType === 4) {
+          const c10 = this.sampleColumn(tx + 1, tz);
+          const c01 = this.sampleColumn(tx, tz + 1);
+          const c11 = this.sampleColumn(tx + 1, tz + 1);
+          const minJ = Math.min(h, c10.height, c01.height, c11.height);
+          const maxJ = Math.max(h, c10.height, c01.height, c11.height);
+          if (minJ < SEA_LEVEL + 1 || maxJ - minJ > 2) continue;
+          if (this._isSurfaceCaveAt(tx + 1, c10.height, tz, c10.height, c10.biome) ||
+              this._isSurfaceCaveAt(tx, c01.height, tz + 1, c01.height, c01.biome) ||
+              this._isSurfaceCaveAt(tx + 1, c11.height, tz + 1, c11.height, c11.biome)) {
+            continue;
+          }
+          jungleBaseH = minJ;
+        }
 
         setSoilDirt(tx, h, tz);
         const hRand = hash2(gx, gz, 105);
@@ -1290,13 +1368,32 @@
             }
           }
         } else if (treeType === 4) {
-          // Giant 2x2 Jungle Tree (14..22 blocks tall + sprawling canopy)
+          // Giant 2x2 Jungle Tree (14..22 blocks tall + sprawling canopy, anchored across all 4 trunk columns)
           const trunkH = 14 + Math.floor(hRand * 9);
           const topY = Math.min(CHUNK_Y - 5, h + trunkH);
-          setSoilDirt(tx + 1, h, tz);
-          setSoilDirt(tx, h, tz + 1);
-          setSoilDirt(tx + 1, h, tz + 1);
-          for (let y = h + 1; y <= topY; y++) {
+          setSoilDirt(tx, jungleBaseH, tz);
+          setSoilDirt(tx + 1, jungleBaseH, tz);
+          setSoilDirt(tx, jungleBaseH, tz + 1);
+          setSoilDirt(tx + 1, jungleBaseH, tz + 1);
+          // Ground-fill any 1..2 block dip beneath the 2x2 trunk footprint with DIRT so no log ever floats
+          const jCols = [[tx, tz], [tx + 1, tz], [tx, tz + 1], [tx + 1, tz + 1]];
+          for (let jc = 0; jc < 4; jc++) {
+            const jx = jCols[jc][0];
+            const jz = jCols[jc][1];
+            const lx = jx - x0;
+            const lz = jz - z0;
+            if (lx >= 0 && lx < CHUNK_X && lz >= 0 && lz < CHUNK_Z && !(excl && isPointInExclusionBoxes(excl, jx, jz, 1))) {
+              for (let gy = jungleBaseH; gy >= Math.max(1, jungleBaseH - 3); gy--) {
+                const gIdx = (gy << 8) | (lz << 4) | lx;
+                if (blocks[gIdx] === BLK.AIR || blocks[gIdx] === BLK.WATER || blocks[gIdx] === BLK.TALL_GRASS) {
+                  blocks[gIdx] = BLK.DIRT;
+                } else {
+                  break;
+                }
+              }
+            }
+          }
+          for (let y = jungleBaseH + 1; y <= topY; y++) {
             setTreeBlock(tx, y, tz, W2.JUNGLE_LOG, true);
             setTreeBlock(tx + 1, y, tz, W2.JUNGLE_LOG, true);
             setTreeBlock(tx, y, tz + 1, W2.JUNGLE_LOG, true);
@@ -1494,13 +1591,13 @@
         const aboveIdx = ((h + 1) << 8) | colIdx;
         if (blocks[aboveIdx] !== BLK.AIR) continue;
 
-        // Sugar Cane right beside water at SEA_LEVEL
+        // Sugar Cane right beside water at SEA_LEVEL (works seamlessly across chunk borders)
         if (h === SEA_LEVEL && (groundId === BLK.SAND || groundId === BLK.GRASS || groundId === BLK.DIRT)) {
           let nearWater = false;
-          if (lx > 0 && blocks[(SEA_LEVEL << 8) | (lz << 4) | (lx - 1)] === BLK.WATER) nearWater = true;
-          else if (lx < 15 && blocks[(SEA_LEVEL << 8) | (lz << 4) | (lx + 1)] === BLK.WATER) nearWater = true;
-          else if (lz > 0 && blocks[(SEA_LEVEL << 8) | ((lz - 1) << 4) | lx] === BLK.WATER) nearWater = true;
-          else if (lz < 15 && blocks[(SEA_LEVEL << 8) | ((lz + 1) << 4) | lx] === BLK.WATER) nearWater = true;
+          if (lx > 0 ? blocks[(SEA_LEVEL << 8) | (lz << 4) | (lx - 1)] === BLK.WATER : this.sampleColumn(wx - 1, wz).height < SEA_LEVEL) nearWater = true;
+          else if (lx < 15 ? blocks[(SEA_LEVEL << 8) | (lz << 4) | (lx + 1)] === BLK.WATER : this.sampleColumn(wx + 1, wz).height < SEA_LEVEL) nearWater = true;
+          else if (lz > 0 ? blocks[(SEA_LEVEL << 8) | ((lz - 1) << 4) | lx] === BLK.WATER : this.sampleColumn(wx, wz - 1).height < SEA_LEVEL) nearWater = true;
+          else if (lz < 15 ? blocks[(SEA_LEVEL << 8) | ((lz + 1) << 4) | lx] === BLK.WATER : this.sampleColumn(wx, wz + 1).height < SEA_LEVEL) nearWater = true;
 
           if (nearWater && hash2(wx, wz, 501) < 0.09) {
             const caneH = 2 + (hash2(wx, wz, 502) < 0.5 ? 1 : 0);
@@ -2458,10 +2555,80 @@
     return plan;
   };
 
+  const RUINED_PORTAL_REGION_CHUNKS = 10;
+
+  WorldGen.prototype._getRuinedPortalInRegion = function (rx, rz) {
+    const key = rx + ',' + rz;
+    if (this._ruinedPortalCache && this._ruinedPortalCache.has(key)) {
+      return this._ruinedPortalCache.get(key);
+    }
+    const B = getBiomes();
+    const hash2 = this.noise.hash2;
+    let plan = null;
+    if (hash2(rx, rz, 7601) < 0.52) {
+      const pcx = rx * RUINED_PORTAL_REGION_CHUNKS + 2 + Math.floor(hash2(rx, rz, 7602) * 6);
+      const pcz = rz * RUINED_PORTAL_REGION_CHUNKS + 2 + Math.floor(hash2(rx, rz, 7603) * 6);
+      const x0 = pcx * CHUNK_X;
+      const z0 = pcz * CHUNK_Z;
+      const cxw = x0 + 7;
+      const czw = z0 + 7;
+      const stats = this._sampleFootprintStats(cxw - 4, cxw + 4, czw - 4, czw + 4);
+      if (!stats.hasWet && stats.domBiome !== B.OCEAN && stats.domBiome !== B.RIVER &&
+          stats.minH >= SEA_LEVEL + 1 && stats.maxH <= 86 && stats.spread <= 5) {
+        const vils = this._getOverlappingVillages(cxw - 10, cxw + 10, czw - 10, czw + 10);
+        const pyr = this._getDesertPyramidPlan(pcx, pcz);
+        const hut = this._getWitchHutPlan(pcx, pcz);
+        if (vils.length === 0 && !pyr && !hut) {
+          const baseY = Math.max(SEA_LEVEL + 1, Math.min(CHUNK_Y - 14, stats.medianH));
+          plan = {
+            type: 'ruined_portal',
+            cx: pcx,
+            cz: pcz,
+            wx: cxw,
+            wz: czw,
+            baseY,
+            minX: cxw - 4,
+            maxX: cxw + 4,
+            minZ: czw - 4,
+            maxZ: czw + 4,
+            topY: baseY + 7,
+            axis: hash2(rx, rz, 7604) < 0.5 ? 'x' : 'z',
+            variant: Math.floor(hash2(rx, rz, 7605) * 4),
+          };
+        }
+      }
+    }
+    if (this._ruinedPortalCache) {
+      if (this._ruinedPortalCache.size > 512) this._ruinedPortalCache.clear();
+      this._ruinedPortalCache.set(key, plan);
+    }
+    return plan;
+  };
+
+  WorldGen.prototype._getOverlappingRuinedPortals = function (minX, maxX, minZ, maxZ) {
+    const worldMode = this.worldMode || 'default';
+    if (worldMode === 'superflat' || worldMode === 'skyblock') return [];
+    const out = [];
+    const minRx = Math.floor((Math.floor(minX) >> 4) / RUINED_PORTAL_REGION_CHUNKS) - 1;
+    const maxRx = Math.floor((Math.floor(maxX) >> 4) / RUINED_PORTAL_REGION_CHUNKS) + 1;
+    const minRz = Math.floor((Math.floor(minZ) >> 4) / RUINED_PORTAL_REGION_CHUNKS) - 1;
+    const maxRz = Math.floor((Math.floor(maxZ) >> 4) / RUINED_PORTAL_REGION_CHUNKS) + 1;
+    for (let rz = minRz; rz <= maxRz; rz++) {
+      for (let rx = minRx; rx <= maxRx; rx++) {
+        const rp = this._getRuinedPortalInRegion(rx, rz);
+        if (!rp) continue;
+        if (maxX >= rp.minX && minX <= rp.maxX && maxZ >= rp.minZ && minZ <= rp.maxZ) {
+          out.push(rp);
+        }
+      }
+    }
+    return out;
+  };
+
   WorldGen.prototype._getChunkStructureContext = function (cx, cz) {
     const worldMode = this.worldMode || 'default';
     if (worldMode === 'superflat' || worldMode === 'skyblock') {
-      return { villages: [], pyramids: [], witchHuts: [], exclusionBoxes: [] };
+      return { villages: [], pyramids: [], witchHuts: [], ruinedPortals: [], exclusionBoxes: [] };
     }
 
     const x0 = cx * CHUNK_X;
@@ -2473,6 +2640,7 @@
     const qMaxZ = z0 + CHUNK_Z + 15;
 
     const villages = this._getOverlappingVillages(qMinX, qMaxX, qMinZ, qMaxZ);
+    const ruinedPortals = this._getOverlappingRuinedPortals(qMinX, qMaxX, qMinZ, qMaxZ);
     const pyramids = [];
     const witchHuts = [];
     const exclusionBoxes = [];
@@ -2482,6 +2650,19 @@
       for (let j = 0; j < boxes.length; j++) {
         exclusionBoxes.push(boxes[j]);
       }
+    }
+
+    for (let i = 0; i < ruinedPortals.length; i++) {
+      const rp = ruinedPortals[i];
+      exclusionBoxes.push({
+        minX: rp.minX,
+        maxX: rp.maxX,
+        minZ: rp.minZ,
+        maxZ: rp.maxZ,
+        baseY: rp.baseY,
+        topY: rp.topY,
+        kind: 'ruined_portal',
+      });
     }
 
     for (let dz = -2; dz <= 2; dz++) {
@@ -2517,7 +2698,7 @@
       }
     }
 
-    return { villages, pyramids, witchHuts, exclusionBoxes };
+    return { villages, pyramids, witchHuts, ruinedPortals, exclusionBoxes };
   };
 
   WorldGen.prototype._getChunkExclusionBoxes = function (cx, cz) {
@@ -3355,6 +3536,96 @@
     });
   };
 
+  WorldGen.prototype._stampRuinedPortal = function (chunk, plan, cx, cz) {
+    const w = makeWorldWriter(chunk, cx, cz);
+    if (!w.overlaps(plan.minX, plan.maxX, plan.minZ, plan.maxZ)) return;
+
+    const BLK = MC.BLOCKS;
+    const W2 = getW2Blocks();
+    const by = plan.baseY;
+    const px = plan.wx;
+    const pz = plan.wz;
+    const hash2 = this.noise.hash2;
+    const GOLD_BLOCK = BLK.GOLD_BLOCK || 227;
+
+    w.clearBox(plan.minX, plan.maxX, by + 1, by + 8, plan.minZ, plan.maxZ);
+
+    // 1. Weathered Netherrack + Stone Brick + Cobblestone plinth with continuous solid foundation
+    for (let dz = -4; dz <= 4; dz++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 18) continue;
+        const wx = px + dx;
+        const wz = pz + dz;
+        if (!w.inChunk(wx, wz)) continue;
+        const r = hash2(wx, wz, 7621);
+        let topBlk = BLK.NETHERRACK;
+        let metaVal = 0;
+        if (d2 <= 6) {
+          topBlk = r < 0.55 ? BLK.NETHERRACK : (r < 0.85 ? W2.STONE_BRICKS : BLK.COBBLESTONE);
+          if (topBlk === W2.STONE_BRICKS) metaVal = r < 0.70 ? 2 : 1; // cracked / mossy
+        } else {
+          topBlk = r < 0.45 ? BLK.NETHERRACK : (r < 0.72 ? BLK.MOSSY_COBBLE : BLK.COBBLESTONE);
+        }
+        w.set(wx, by, wz, topBlk, metaVal);
+        w.fillFoundation(wx, wz, by - 1, BLK.COBBLESTONE, 4);
+      }
+    }
+
+    // 2. Broken Obsidian Portal Frame (4 wide x 5 tall) with missing corner/top blocks & Gold Block crown
+    const toWorld = (u, dy, p) => (
+      plan.axis === 'x'
+        ? { x: px + u, y: by + dy, z: pz + p }
+        : { x: px + p, y: by + dy, z: pz + u }
+    );
+
+    // Base stone steps & sill
+    for (let u = -2; u <= 2; u++) {
+      const front = toWorld(u, 1, 1);
+      const back = toWorld(u, 1, -1);
+      if (Math.abs(u) <= 1) {
+        w.set(front.x, front.y, front.z, W2.COBBLE_STAIRS, plan.axis === 'x' ? 1 : 3);
+        w.set(back.x, back.y, back.z, W2.STONE_BRICKS, 2);
+      }
+    }
+
+    for (let dy = 1; dy <= 5; dy++) {
+      for (let u = -2; u <= 1; u++) {
+        const isBottom = dy === 1;
+        const isTop = dy === 5;
+        const isLeft = u === -2;
+        const isRight = u === 1;
+        if (!isBottom && !isTop && !isLeft && !isRight) continue;
+        // Deterministically omit 2..3 upper/side frame blocks so it looks genuinely ruined
+        if (isTop && (u === 1 || (plan.variant % 2 === 0 && u === 0))) continue;
+        if (isRight && dy >= 4) continue;
+        if (isLeft && dy === 5 && plan.variant === 3) continue;
+        const pt = toWorld(u, dy, 0);
+        w.set(pt.x, pt.y, pt.z, BLK.OBSIDIAN, 0);
+      }
+    }
+
+    // Iconic Gold Block embedded at top of intact side + fallen Obsidian rubble & Loot Chest
+    const goldPt = toWorld(-2, 6, 0);
+    w.set(goldPt.x, goldPt.y, goldPt.z, GOLD_BLOCK, 0);
+    const rubble1 = toWorld(2, 1, 1);
+    const rubble2 = toWorld(-2, 1, -2);
+    w.set(rubble1.x, rubble1.y, rubble1.z, BLK.OBSIDIAN, 0);
+    w.set(rubble2.x, rubble2.y, rubble2.z, W2.STONE_BRICKS, 1);
+    const chestPt = toWorld(2, 1, -1);
+    w.addChest(chestPt.x, chestPt.y, chestPt.z, 'ruined_portal', 7611, 0, this.seed);
+
+    if (cx === plan.cx && cz === plan.cz) {
+      if (!Array.isArray(chunk.structures)) chunk.structures = [];
+      chunk.structures.push({
+        type: 'ruined_portal',
+        wx: px,
+        wy: by + 1,
+        wz: pz,
+      });
+    }
+  };
+
   WorldGen.prototype._stampStronghold = function (chunk, sh, cx, cz) {
     const x0 = cx * CHUNK_X;
     const z0 = cz * CHUNK_Z;
@@ -3370,7 +3641,15 @@
     if (!chunk.meta) chunk.meta = new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z);
     const meta = chunk.meta;
     const sx = sh.wx;
-    const sy = sh.wy; // 22
+    // Clamp Stronghold Y safely below deep ocean floors so library roof (sy+8) never pokes into ocean water
+    let minSurf = 128;
+    for (let soz = -6; soz <= 12; soz += 6) {
+      for (let sox = -15; sox <= 20; sox += 7) {
+        const shCol = this.sampleColumn(sx + sox, sh.wz + soz);
+        if (shCol.height < minSurf) minSurf = shCol.height;
+      }
+    }
+    const sy = Math.max(8, Math.min(sh.wy, minSurf - 10));
     const sz = sh.wz;
     const seed = this.seed;
 
@@ -3666,12 +3945,17 @@
       this._stampVillagePlan(chunk, ctx.villages[i], cx, cz);
     }
 
-    // 2. Stamp Desert Pyramids & Witch Huts centered in this chunk (never colliding with villages)
+    // 2. Stamp Desert Pyramids, Witch Huts & Ruined Portals (never colliding with villages)
     for (let i = 0; i < ctx.pyramids.length; i++) {
       this._stampDesertPyramid(chunk, heights, cx, cz, ctx.pyramids[i]);
     }
     for (let i = 0; i < ctx.witchHuts.length; i++) {
       this._stampWitchHut(chunk, heights, cx, cz, ctx.witchHuts[i]);
+    }
+    if (ctx.ruinedPortals) {
+      for (let i = 0; i < ctx.ruinedPortals.length; i++) {
+        this._stampRuinedPortal(chunk, ctx.ruinedPortals[i], cx, cz);
+      }
     }
 
     // 3. Underground Dungeons (deep underground y = 14..32, guaranteed well below surface structures)
@@ -3765,34 +4049,52 @@
           const below = blocks[((y - 1) << 8) | ci];
           const above = blocks[((y + 1) << 8) | ci];
 
-          // Mossy cave floor + shallow water pools + Dripleaf
+          // Mossy cave floor + strictly contained shallow water pools + Dripleaf
           if (below === BLK.STONE || below === DEEPSLATE || below === BLK.DIRT || below === BLK.GRAVEL) {
             const fh = n.hash3(wx, y, wz, 5101);
             if (fh < 0.72) {
               blocks[((y - 1) << 8) | ci] = MOSS;
-              if (fh < 0.10 && y > 16) {
+              // Only place water puddle if strictly enclosed on bottom + all 4 cardinal sides (zero floating/leaking cave water!)
+              let canHoldWater = false;
+              if (fh < 0.10 && y > 16 && lx > 0 && lx < 15 && lz > 0 && lz < 15 && above === BLK.AIR) {
+                const y1 = y - 1;
+                const underPool = blocks[((y - 2) << 8) | ci];
+                const nbE = blocks[(y1 << 8) | (lz << 4) | (lx + 1)];
+                const nbW = blocks[(y1 << 8) | (lz << 4) | (lx - 1)];
+                const nbS = blocks[(y1 << 8) | ((lz + 1) << 4) | lx];
+                const nbN = blocks[(y1 << 8) | ((lz - 1) << 4) | lx];
+                const isSolidWall = (id) =>
+                  id !== BLK.AIR && id !== BLK.WATER && id !== BLK.LAVA &&
+                  id !== DRIPLEAF && id !== VINE && id !== SPORE;
+                if (isSolidWall(underPool) && isSolidWall(nbE) && isSolidWall(nbW) && isSolidWall(nbS) && isSolidWall(nbN)) {
+                  canHoldWater = true;
+                }
+              }
+              if (canHoldWater) {
                 blocks[((y - 1) << 8) | ci] = BLK.WATER;
                 blocks[idx] = DRIPLEAF;
-              } else if (fh < 0.22 && blocks[((y + 1) << 8) | ci] === BLK.AIR) {
+              } else if (fh < 0.22 && above === BLK.AIR) {
                 blocks[idx] = DRIPLEAF;
               }
             }
           }
 
-          // Mossy cave ceiling + hanging Glow Berries vines + Spore Blossoms
-          if (above === BLK.STONE || above === DEEPSLATE || above === BLK.DIRT) {
+          // Mossy cave ceiling + hanging Glow Berries vines + Spore Blossoms (only in >=2-tall air space!)
+          if (blocks[idx] === BLK.AIR && (above === BLK.STONE || above === DEEPSLATE || above === BLK.DIRT)) {
             const ch = n.hash3(wx, y, wz, 5201);
             if (ch < 0.70) {
               blocks[((y + 1) << 8) | ci] = MOSS;
-              if (ch < 0.045) {
-                blocks[idx] = SPORE;
-              } else if (ch < 0.22) {
-                const vineLen = 1 + Math.floor(n.hash3(wx, y, wz, 5202) * 4);
-                for (let k = 0; k < vineLen && (y - k) > 12; k++) {
-                  const vIdx = ((y - k) << 8) | ci;
-                  if (blocks[vIdx] !== BLK.AIR) break;
-                  blocks[vIdx] = VINE;
-                  if (meta) meta[vIdx] = 0;
+              if (below === BLK.AIR) {
+                if (ch < 0.045) {
+                  blocks[idx] = SPORE;
+                } else if (ch < 0.22) {
+                  const vineLen = 1 + Math.floor(n.hash3(wx, y, wz, 5202) * 4);
+                  for (let k = 0; k < vineLen && (y - k) > 12; k++) {
+                    const vIdx = ((y - k) << 8) | ci;
+                    if (blocks[vIdx] !== BLK.AIR) break;
+                    blocks[vIdx] = VINE;
+                    if (meta) meta[vIdx] = 0;
+                  }
                 }
               }
             }
@@ -4102,6 +4404,29 @@
       return best;
     }
 
+    if (target === 'ruined_portal' || target === 'portal') {
+      let best = null;
+      let bestDistSq = Infinity;
+      const regRadius = Math.max(1, Math.ceil(maxR / RUINED_PORTAL_REGION_CHUNKS) + 1);
+      const baseRx = Math.floor(scx / RUINED_PORTAL_REGION_CHUNKS);
+      const baseRz = Math.floor(scz / RUINED_PORTAL_REGION_CHUNKS);
+      for (let drz = -regRadius; drz <= regRadius; drz++) {
+        for (let drx = -regRadius; drx <= regRadius; drx++) {
+          const rp = this._getRuinedPortalInRegion(baseRx + drx, baseRz + drz);
+          if (!rp) continue;
+          if (Math.max(Math.abs(rp.cx - scx), Math.abs(rp.cz - scz)) > maxR) continue;
+          const ddx = rp.wx - qx;
+          const ddz = rp.wz - qz;
+          const d2 = ddx * ddx + ddz * ddz;
+          if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            best = { cx: rp.cx, cz: rp.cz, wx: rp.wx, wy: rp.baseY + 1, wz: rp.wz, type: 'ruined_portal' };
+          }
+        }
+      }
+      return best;
+    }
+
     for (let r = 0; r <= maxR; r++) {
       for (let dz = -r; dz <= r; dz++) {
         for (let dx = -r; dx <= r; dx++) {
@@ -4145,7 +4470,8 @@
   function isSolidNetherGround(id, BLK, W2) {
     return id === BLK.NETHERRACK || id === BLK.BEDROCK || id === BLK.GRAVEL ||
            id === W2.SOUL_SAND || id === W2.BASALT ||
-           id === W2.CRIMSON_NYLIUM || id === W2.WARPED_NYLIUM;
+           id === W2.CRIMSON_NYLIUM || id === W2.WARPED_NYLIUM ||
+           id === W2.NETHER_BRICK;
   }
 
   function fillNetherPillar(blocks, meta, lx, lz, startY, blockId, BLK, W2) {
@@ -4278,11 +4604,12 @@
         put(10, baseY + 1, 15 - t, FENCE, 0);
       }
 
-      // Central glowing lava well & corner glowstone sconces
+      // Central glowing lava well (supported by 2x2 central foundation pillar) & corner glowstone sconces
       for (let lz = 7; lz <= 8; lz++) {
         for (let lx = 7; lx <= 8; lx++) {
           put(lx, baseY, lz, BLK.LAVA, 0);
           put(lx, baseY - 1, lz, BRICK, 0);
+          fillNetherPillar(blocks, meta, lx, lz, baseY - 2, BRICK, BLK, W2);
         }
       }
       put(3, baseY + 4, 3, BLK.GLOWSTONE, 0);
@@ -4803,7 +5130,7 @@
       }
     }
 
-    // 7. Soul Sand Valley Towering Basalt Pillars
+    // 7. Soul Sand Valley Towering Basalt Pillars (continuously anchored with zero floating ribs)
     const basaltAttempts = 5;
     for (let bi = 0; bi < basaltAttempts; bi++) {
       const bx = 2 + Math.floor(n.hash3(cx, bi, cz, 9701) * 12);
@@ -4822,16 +5149,23 @@
       if (baseY < 0) continue;
 
       const maxH = Math.min(118, baseY + 14 + Math.floor(n.hash3(cx, bi, cz, 9703) * 18));
+      const ribTop = Math.min(maxH - 2, baseY + 5 + Math.floor(n.hash3(cx, bi, cz, 9704) * 4));
+      // Anchor 4 cardinal plinth ribs smoothly down to solid Nether floor so zero basalt ever floats
+      const ribOffsets = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (let ri = 0; ri < 4; ri++) {
+        const rx = bx + ribOffsets[ri][0];
+        const rz = bz + ribOffsets[ri][1];
+        if (rx < 1 || rx > 14 || rz < 1 || rz > 14) continue;
+        fillNetherPillar(blocks, chunk.meta, rx, rz, baseY - 1, W2.BASALT, BLK, W2);
+        const rTop = ribTop - (ri & 1);
+        for (let y = baseY; y <= rTop; y++) {
+          if (y > baseY + 1 && blocks[(y << 8) | (rz << 4) | rx] === BLK.NETHERRACK) break;
+          setLocalBlock(blocks, rx, y, rz, W2.BASALT);
+        }
+      }
       for (let y = baseY; y <= maxH; y++) {
         if (y > baseY + 2 && blocks[(y << 8) | col] === BLK.NETHERRACK) break;
         setLocalBlock(blocks, bx, y, bz, W2.BASALT);
-        // Wider plus-shaped base & mid-column ribs
-        if (y < baseY + 8 || ((y + bi) % 3 === 0)) {
-          setLocalBlock(blocks, bx + 1, y, bz, W2.BASALT);
-          setLocalBlock(blocks, bx - 1, y, bz, W2.BASALT);
-          setLocalBlock(blocks, bx, y, bz + 1, W2.BASALT);
-          setLocalBlock(blocks, bx, y, bz - 1, W2.BASALT);
-        }
       }
     }
 
@@ -4980,7 +5314,23 @@
         }
       }
 
-      // Pedestal Bedrock & End Crystal marker at exact pillar center
+      // Pedestal Bedrock, optional Java-Edition Iron Bars cage (on 2 pillars), & End Crystal marker
+      const hasCage = (p.index === 1 || p.index === 5);
+      if (hasCage) {
+        const IRON_BARS = (BLK.IRON_BARS || 80);
+        for (let dy = 1; dy <= 3; dy++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const isEdge = Math.abs(dx) === 1 || Math.abs(dz) === 1;
+              if (!isEdge && dy < 3) continue;
+              const lx = (p.wx + dx) - x0;
+              const lz = (p.wz + dz) - z0;
+              if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z) continue;
+              setLocalBlock(blocks, lx, p.topY + dy, lz, IRON_BARS, meta, 0);
+            }
+          }
+        }
+      }
       const clx = p.wx - x0;
       const clz = p.wz - z0;
       if (clx >= 0 && clx < CHUNK_X && clz >= 0 && clz < CHUNK_Z) {
@@ -4991,11 +5341,12 @@
           wy: p.topY + 1.0,
           wz: p.wz + 0.5,
           pillarIndex: p.index,
+          caged: hasCage,
         });
       }
     }
 
-    // 3. End Exit Portal Fountain at (0, 60, 0) — rim & central bedrock pillar (activates when Dragon dies)
+    // 3. End Exit Portal Fountain at (0, 60, 0) — rim, solid foundation & central bedrock pillar (activates when Dragon dies)
     if (x0 <= 3 && x0 + CHUNK_X > -3 && z0 <= 3 && z0 + CHUNK_Z > -3) {
       for (let dz = -3; dz <= 3; dz++) {
         for (let dx = -3; dx <= 3; dx++) {
@@ -5005,6 +5356,12 @@
           const lz = dz - z0;
           if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z) continue;
           const isRim = d2 >= 4;
+          // Ensure solid End Stone foundation below y=59 so fountain never floats
+          for (let fy = 55; fy <= 58; fy++) {
+            if (blocks[(fy << 8) | (lz << 4) | lx] === BLK.AIR) {
+              setLocalBlock(blocks, lx, fy, lz, END_STONE, meta, 0);
+            }
+          }
           setLocalBlock(blocks, lx, 59, lz, BLK.BEDROCK, meta, 0);
           setLocalBlock(blocks, lx, 60, lz, isRim ? BLK.BEDROCK : BLK.AIR, meta, 0);
           for (let y = 61; y <= 66; y++) {
@@ -5029,13 +5386,18 @@
       setWorld(-1, 63, 0, BLK.TORCH, 4); // mounted on +X wall
     }
 
-    // 4. Safe Obsidian Spawn Platform at (0, 59, 36) (5x5 pad with open headroom)
+    // 4. Safe Obsidian Spawn Platform at (0, 59, 36) (5x5 pad with solid underside & open headroom)
     if (x0 <= 2 && x0 + CHUNK_X > -2 && z0 <= 38 && z0 + CHUNK_Z > 33) {
       for (let wz = 34; wz <= 38; wz++) {
         for (let wx = -2; wx <= 2; wx++) {
           const lx = wx - x0;
           const lz = wz - z0;
           if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z) continue;
+          for (let fy = 56; fy <= 58; fy++) {
+            if (blocks[(fy << 8) | (lz << 4) | lx] === BLK.AIR) {
+              setLocalBlock(blocks, lx, fy, lz, END_STONE, meta, 0);
+            }
+          }
           setLocalBlock(blocks, lx, 59, lz, BLK.OBSIDIAN, meta, 0);
           for (let y = 60; y <= 64; y++) {
             setLocalBlock(blocks, lx, y, lz, BLK.AIR, meta, 0);
@@ -5350,8 +5712,15 @@
         const ci = (lz << 4) | lx;
         const surfH = heights[ci];
         const biome = biomes[ci];
-        const isWetBiome = biome === B.OCEAN || biome === B.RIVER || biome === B.BEACH || surfH <= SEA_LEVEL + 2;
+        const pIdx = (lz + 1) * 18 + (lx + 1);
+        const minNbH = Math.min(surfH, padH[pIdx + 1], padH[pIdx - 1], padH[pIdx + 18], padH[pIdx - 18]);
+        const isWetBiome = biome === B.OCEAN || biome === B.RIVER || biome === B.BEACH || biome === B.SWAMP || surfH <= SEA_LEVEL + 2;
         let maxCarveY = isWetBiome ? Math.min(surfH - 4, SEA_LEVEL - 5) : surfH;
+        // Seal caves horizontally away from adjacent ocean/river/swamp water columns (zero water-wall breaches!)
+        if (minNbH < SEA_LEVEL) {
+          const waterSealY = Math.min(minNbH - 2, SEA_LEVEL - 4);
+          if (waterSealY < maxCarveY) maxCarveY = waterSealY;
+        }
         if (caveRoofLimit && caveRoofLimit[ci] < maxCarveY) {
           maxCarveY = caveRoofLimit[ci];
         }
@@ -5406,6 +5775,31 @@
     // 4. Depth-stratified ore veins + underground dirt/gravel pockets (incl. Deepslate Diamond/Emerald)
     this._stampOreVeins(blocks, biomes, cx, cz);
 
+    // 4a. Stabilize gravity blocks (Sand -> Sandstone, Red Sand -> Terracotta, Gravel -> Stone/Deepslate) over cave air
+    const DEEPSLATE_STAB = BLK.DEEPSLATE || 242;
+    for (let lz = 0; lz < CHUNK_Z; lz++) {
+      for (let lx = 0; lx < CHUNK_X; lx++) {
+        const ci = (lz << 4) | lx;
+        const topColY = Math.min(CHUNK_Y - 2, heights[ci]);
+        for (let y = 3; y <= topColY; y++) {
+          const idx = (y << 8) | ci;
+          const id = blocks[idx];
+          if (id !== BLK.SAND && id !== W2.RED_SAND && id !== BLK.GRAVEL) continue;
+          const below = blocks[((y - 1) << 8) | ci];
+          if (below === BLK.AIR || below === BLK.LAVA || (below === BLK.WATER && id !== BLK.GRAVEL)) {
+            if (id === BLK.SAND) {
+              blocks[idx] = BLK.SANDSTONE;
+            } else if (id === W2.RED_SAND) {
+              blocks[idx] = W2.TERRACOTTA;
+              meta[idx] = 1;
+            } else {
+              blocks[idx] = y < 16 ? DEEPSLATE_STAB : BLK.STONE;
+            }
+          }
+        }
+      }
+    }
+
     // 4b. v4 Underground Biomes & Geodes: Lush Caves, Amethyst Geodes, Deep Dark Pockets & Ruins
     this._stampLushCaves(chunk, heights, biomes, cx, cz);
     this._stampAmethystGeodes(chunk, heights, cx, cz);
@@ -5417,12 +5811,30 @@
     // 6. Surface flora (Tall Grass, Flowers, Sugar Cane, Cacti, Bamboo, Melons, Lily Pads)
     this._stampFlora(blocks, heights, biomes, cx, cz, meta, exclBoxes);
 
-    // 7. Natural structures (Villages, Desert Pyramids, Witch Huts, Dungeons, Deterministic Strongholds)
+    // 7. Natural structures (Villages, Desert Pyramids, Witch Huts, Ruined Portals, Dungeons, Deterministic Strongholds)
     this._stampStructures(chunk, heights, biomes, cx, cz, structCtx);
 
     chunk.generated = true;
     chunk.lit = false;
     chunk.dirty = true;
+  };
+
+  WorldGen.prototype.findSafeSpawn = function (options) {
+    if (MC.WorldGenPolish && typeof MC.WorldGenPolish.findSafeSpawn === 'function') {
+      return MC.WorldGenPolish.findSafeSpawn(this, options);
+    }
+    const opts = options || {};
+    const dim = opts.dimension || 'overworld';
+    if (dim === 'end') {
+      const p = [0.5, 60.05, 36.5];
+      p.x = p[0]; p.y = p[1]; p.z = p[2];
+      return p;
+    }
+    const sp = this._findApproxSpawnXZ();
+    const h = this.sampleColumn(sp.x, sp.z).height;
+    const pos = [sp.x + 0.5, h + 1.05, sp.z + 0.5];
+    pos.x = pos[0]; pos.y = pos[1]; pos.z = pos[2];
+    return pos;
   };
 
   MC.WorldGen = WorldGen;

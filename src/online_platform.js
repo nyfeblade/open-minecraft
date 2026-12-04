@@ -551,12 +551,30 @@
     notifyAuthListeners();
   }
 
-  function apiRequest(path, opts) {
+  function isOnlineHttpOrigin() {
+    try {
+      var proto = (typeof window !== 'undefined' && window.location && typeof window.location.protocol === 'string')
+        ? window.location.protocol.toLowerCase()
+        : '';
+      return proto === 'http:' || proto === 'https:';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function delayMs(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function apiRequest(path, opts, attempt) {
     var fetchFn = getFetchFn();
     if (!fetchFn) {
       return Promise.resolve({ networkError: true, error: 'fetch unavailable' });
     }
     var cfg = opts || {};
+    var curAttempt = attempt || 0;
+    var isAuthPath = typeof path === 'string' && path.indexOf('/api/auth') === 0;
+    var retryDelays = [400, 1000];
     var headers = { 'Accept': 'application/json' };
     if (cfg.body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -578,6 +596,22 @@
           json = txt ? JSON.parse(txt) : null;
         } catch (_) {
           json = null;
+        }
+        var isTransientAuthStatus = status === 429 || status === 502 || status === 503 || status === 504;
+        if (isAuthPath && isTransientAuthStatus && curAttempt < retryDelays.length) {
+          return delayMs(retryDelays[curAttempt]).then(function () {
+            return apiRequest(path, cfg, curAttempt + 1);
+          });
+        }
+        if (status === 429) {
+          return {
+            networkError: false,
+            status: 429,
+            data: {
+              ok: false,
+              error: (json && json.error) || 'Server is busy (rate limited). Please try again in a few seconds.'
+            }
+          };
         }
         if (status === 503 || !json || typeof json !== 'object') {
           return { networkError: true, status: status, error: (json && json.error) || 'Backend unavailable' };
@@ -650,7 +684,16 @@
         return { ok: false, online: true, error: (res.data && res.data.error) || 'Registration failed', status: res.status };
       }
 
-      // Offline fallback account creation
+      if (isOnlineHttpOrigin()) {
+        return {
+          ok: false,
+          online: false,
+          status: res.status || 0,
+          error: 'Could not reach the OpenVoxel account server. Please try again in a moment.'
+        };
+      }
+
+      // Offline fallback account creation (file: / standalone offline mode only)
       var cleanName = String(username || '').trim();
       if (!/^[A-Za-z0-9_]{3,20}$/.test(cleanName)) {
         return { ok: false, online: false, error: 'Username must be 3-20 alphanumeric/underscore characters' };
@@ -728,6 +771,15 @@
           return { ok: true, online: true, user: res.data.user, token: res.data.token };
         }
         return { ok: false, online: true, error: (res.data && res.data.error) || 'Invalid credentials', status: res.status };
+      }
+
+      if (isOnlineHttpOrigin()) {
+        return {
+          ok: false,
+          online: false,
+          status: res.status || 0,
+          error: 'Could not reach the OpenVoxel account server. Please try again in a moment.'
+        };
       }
 
       // Offline fallback login (salted PBKDF2/hash verification; auto-migrates legacy records)
@@ -1099,6 +1151,11 @@
     return apiRequest('/api/leaderboard', { method: 'POST', body: body }).then(function (res) {
       if (!res.networkError) {
         if (res.data && res.data.ok) {
+          if (state.user && res.data.entry && res.data.entry.stats && typeof res.data.entry.stats === 'object') {
+            state.user.stats = Object.assign({}, state.user.stats || {}, res.data.entry.stats);
+            if (typeof res.data.entry.xp === 'number') state.user.xp = res.data.entry.xp;
+            if (typeof res.data.entry.level === 'number') state.user.level = res.data.entry.level;
+          }
           return { ok: true, online: true, entry: res.data.entry };
         }
         return { ok: false, online: true, error: (res.data && res.data.error) || 'Stat submit failed' };
@@ -1106,22 +1163,31 @@
       var name = body.username || (state.user && state.user.username) || 'Player';
       var rows = loadOfflineLeaderboard();
       var idx = rows.findIndex(function (r) { return r.username.toLowerCase() === name.toLowerCase(); });
+      var prev = idx >= 0 ? rows[idx] : null;
+      var prevStats = (prev && prev.stats) || {};
       var src = body.stats || body;
-      var xp = Number(src.xp) || 0;
+      var isDelta = body.mode === 'delta';
+      var blocksMined = isDelta ? ((Number(prevStats.blocksMined) || 0) + (Number(src.blocksMined) || 0)) : (Number(src.blocksMined) || 0);
+      var mobsSlain = isDelta ? ((Number(prevStats.mobsSlain) || 0) + (Number(src.mobsSlain || src.mobsKilled) || 0)) : (Number(src.mobsSlain || src.mobsKilled) || 0);
+      var bossesDefeated = isDelta ? ((Number(prevStats.bossesDefeated) || 0) + (Number(src.bossesDefeated || src.bossesKilled) || 0)) : (Number(src.bossesDefeated || src.bossesKilled) || 0);
+      var coins = src.coins !== undefined ? (Number(src.coins) || 0) : (Number(prevStats.coins) || 0);
+      var minigameWins = isDelta ? ((Number(prevStats.minigameWins) || 0) + (Number(src.minigameWins) || 0)) : (Number(src.minigameWins) || 0);
+      var advancements = Math.max(Number(prevStats.advancements) || 0, Number(src.advancements) || 0);
+      var xp = isDelta ? Math.max(Number(prev && prev.xp) || 0, Number(src.xp) || 0) : (Number(src.xp) || 0);
       var level = computeLevel(xp);
       var rec = {
         playerKey: state.user ? ('u:' + state.user.id) : ('g:' + name.toLowerCase()),
         username: name,
         xp: xp,
         level: level,
-        badge: computeBadge(level, src.bossesDefeated, src.minigameWins),
+        badge: computeBadge(level, bossesDefeated, minigameWins),
         stats: {
-          blocksMined: Number(src.blocksMined) || 0,
-          mobsSlain: Number(src.mobsSlain) || 0,
-          bossesDefeated: Number(src.bossesDefeated) || 0,
-          coins: Number(src.coins) || 0,
-          minigameWins: Number(src.minigameWins) || 0,
-          advancements: Number(src.advancements) || 0
+          blocksMined: blocksMined,
+          mobsSlain: mobsSlain,
+          bossesDefeated: bossesDefeated,
+          coins: coins,
+          minigameWins: minigameWins,
+          advancements: advancements
         },
         updatedAt: Date.now()
       };
@@ -2483,13 +2549,20 @@
 
     function render() {
       destroyDmMount();
-      var connPill = state.online
-        ? '<span class="ov-hub-pill">ONLINE</span>'
-        : '<span class="ov-hub-pill offline">OFFLINE MODE</span>';
+      var isOfflineUser = Boolean(state.user && (state.user.offline === true || String(state.user.id || '').indexOf('local_') === 0));
+      var connPill = isOfflineUser
+        ? '<span class="ov-hub-pill offline" style="background:#5a3b00;border-color:#ffaa00;color:#ffdd66">LOCAL ONLY (Not on server)</span>'
+        : (state.online
+          ? '<span class="ov-hub-pill">ONLINE</span>'
+          : '<span class="ov-hub-pill offline">OFFLINE MODE</span>');
 
-      var bannerHtml = statusBanner
-        ? '<div class="ov-hub-notice ' + escapeHtml(statusBanner.type || '') + '">' + escapeHtml(statusBanner.text) + '</div>'
+      var offlineBannerHtml = isOfflineUser
+        ? '<div class="ov-hub-notice err" style="background:#4a3000;border-color:#ffaa00;color:#ffe08a">This account is local-only and NOT saved on the online server. Please sign out and register again online.</div>'
         : '';
+
+      var bannerHtml = offlineBannerHtml + (statusBanner
+        ? '<div class="ov-hub-notice ' + escapeHtml(statusBanner.type || '') + '">' + escapeHtml(statusBanner.text) + '</div>'
+        : '');
 
       var bodyHtml = '';
       if (activeTab === 'play') bodyHtml = renderPlayTab();
@@ -2636,8 +2709,8 @@
 
       if (target.dataset.joinRoom) {
         var roomCode = target.dataset.joinRoom;
+        controller.close(true);
         if (typeof cb.onJoinRoom === 'function') cb.onJoinRoom(roomCode);
-        controller.close();
         return;
       }
 
@@ -2677,19 +2750,19 @@
         var fKind = target.dataset.featuredKind;
         var fId = target.dataset.featuredId || '';
         if (fKind === 'realm') {
-          controller.close();
+          controller.close(true);
           if (typeof cb.onOpenRealms === 'function') cb.onOpenRealms(fId);
           else if (MC.Realms && typeof MC.Realms.openModal === 'function') MC.Realms.openModal();
         } else if (fKind === 'replay') {
-          controller.close();
+          controller.close(true);
           if (typeof cb.onOpenReplays === 'function') cb.onOpenReplays(fId);
           else if (MC.Replays && typeof MC.Replays.openBrowser === 'function') MC.Replays.openBrowser(MC.gameInstance || null);
         } else if (fKind === 'pack') {
-          controller.close();
+          controller.close(true);
           if (typeof cb.onOpenPacks === 'function') cb.onOpenPacks(fId);
           else if (MC.Packs && typeof MC.Packs.openModal === 'function') MC.Packs.openModal(MC.gameInstance || null);
         } else if (fKind === 'worldmap') {
-          controller.close();
+          controller.close(true);
           if (typeof cb.onOpenWorldMap === 'function') cb.onOpenWorldMap(fId);
           else if (MC.WorldMap && typeof MC.WorldMap.openModal === 'function') MC.WorldMap.openModal(MC.gameInstance || null);
         } else if (fKind === 'gallery') {
@@ -2705,15 +2778,15 @@
       if (action === 'close') {
         controller.close();
       } else if (action === 'open-realms') {
-        controller.close();
+        controller.close(true);
         if (typeof cb.onOpenRealms === 'function') cb.onOpenRealms();
         else if (MC.Realms && typeof MC.Realms.openModal === 'function') MC.Realms.openModal();
       } else if (action === 'open-replays') {
-        controller.close();
+        controller.close(true);
         if (typeof cb.onOpenReplays === 'function') cb.onOpenReplays();
         else if (MC.Replays && typeof MC.Replays.openBrowser === 'function') MC.Replays.openBrowser(MC.gameInstance || null);
       } else if (action === 'open-packs') {
-        controller.close();
+        controller.close(true);
         if (typeof cb.onOpenPacks === 'function') cb.onOpenPacks();
         else if (MC.Packs && typeof MC.Packs.openModal === 'function') MC.Packs.openModal(MC.gameInstance || null);
       } else if (action === 'invite-friends') {
@@ -2725,14 +2798,14 @@
         listPublicRooms().then(function (r) {
           var rooms = r.rooms || [];
           if (rooms.length > 0) {
+            controller.close(true);
             if (typeof cb.onQuickMatch === 'function') cb.onQuickMatch(rooms[0]);
             else if (typeof cb.onJoinRoom === 'function') cb.onJoinRoom(rooms[0].code, rooms[0]);
-            controller.close();
           } else {
+            controller.close(true);
             if (typeof cb.onHostRoom === 'function') {
               cb.onHostRoom({ worldName: 'Quick Match World', worldMode: selectedMode, isPublic: true });
             }
-            controller.close();
           }
         });
       } else if (action === 'join-code') {
@@ -2742,8 +2815,8 @@
           notify('Enter a valid 4-letter room code.', 'err');
           return;
         }
+        controller.close(true);
         if (typeof cb.onJoinRoom === 'function') cb.onJoinRoom(code);
-        controller.close();
       } else if (action === 'host-room') {
         var nameEl = root.querySelector('#ov-hub-room-name');
         var pubEl = root.querySelector('#ov-hub-room-public');
@@ -2752,11 +2825,11 @@
           worldMode: selectedMode,
           isPublic: pubEl ? Boolean(pubEl.checked) : true
         };
+        controller.close(true);
         if (typeof cb.onHostRoom === 'function') cb.onHostRoom(opts);
-        controller.close();
       } else if (action === 'start-local-minigame') {
+        controller.close(true);
         if (typeof cb.onStartMiniGame === 'function') cb.onStartMiniGame(selectedMode);
-        controller.close();
       } else if (action === 'submit-auth') {
         var uEl = root.querySelector('#ov-hub-auth-user');
         var pEl = root.querySelector('#ov-hub-auth-pass');
@@ -2822,9 +2895,9 @@
         render();
         refreshActiveTab();
       },
-      close: function () {
+      close: function (silent) {
         root.classList.remove('open');
-        if (typeof cb.onClose === 'function') {
+        if (!silent && typeof cb.onClose === 'function') {
           try { cb.onClose(); } catch (_) {}
         }
       },

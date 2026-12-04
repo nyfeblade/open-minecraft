@@ -1,12 +1,14 @@
 (function (MC) {
   'use strict';
 
-  var DEFAULT_LEASE_TTL_MS = 25000;
-  var DEFAULT_HEARTBEAT_MS = 10000;
+  var DEFAULT_LEASE_TTL_MS = 45000;
+  var DEFAULT_HEARTBEAT_MS = 15000;
   var DEFAULT_DELTA_FLUSH_MS = 3000;
-  var DEFAULT_GUEST_POLL_MS = 5000;
+  var DEFAULT_GUEST_POLL_MS = 12000;
   var DEFAULT_CHECKPOINT_MS = 5 * 60 * 1000;
   var DEFAULT_CHECKPOINT_DELTA_THRESHOLD = 120;
+  var RATE_LIMIT_BASE_MS = 1000;
+  var RATE_LIMIT_MAX_MS = 8000;
   var MAX_BATCH_AUTO_FLUSH = 64;
   var MAX_PENDING_QUEUE = 1024;
   var MODAL_ID = 'ov-realms-modal';
@@ -55,7 +57,10 @@
     checkpointTimer: null,
     unloadBound: false,
     lastHostSeenAt: 0,
-    mpBlockUnsub: null
+    mpBlockUnsub: null,
+    rateLimitHits: 0,
+    rateLimitUntilMs: 0,
+    lastRateLimitDelayMs: 0
   };
 
   var stateListeners = [];
@@ -178,6 +183,50 @@
   // HTTP API Transport
   // ---------------------------------------------------------------------------
 
+  function parseRetryAfterMs(headers) {
+    if (!headers || typeof headers.get !== 'function') return 0;
+    var raw = headers.get('Retry-After') || headers.get('retry-after');
+    if (!raw) return 0;
+    var trimmed = String(raw).trim();
+    if (!trimmed) return 0;
+    var secs = Number(trimmed);
+    if (isFinite(secs) && secs > 0) {
+      return Math.min(RATE_LIMIT_MAX_MS, Math.max(RATE_LIMIT_BASE_MS, Math.ceil(secs * 1000)));
+    }
+    var dateMs = Date.parse(trimmed);
+    if (isFinite(dateMs)) {
+      var delta = dateMs - Date.now();
+      if (delta > 0) {
+        return Math.min(RATE_LIMIT_MAX_MS, Math.max(RATE_LIMIT_BASE_MS, delta));
+      }
+    }
+    return 0;
+  }
+
+  function recordRateLimit(retryAfterMs) {
+    session.rateLimitHits = Math.min(8, (session.rateLimitHits || 0) + 1);
+    var expDelay = Math.min(RATE_LIMIT_MAX_MS, RATE_LIMIT_BASE_MS * Math.pow(2, session.rateLimitHits - 1));
+    var delay = (typeof retryAfterMs === 'number' && isFinite(retryAfterMs) && retryAfterMs > 0)
+      ? Math.min(RATE_LIMIT_MAX_MS, Math.max(RATE_LIMIT_BASE_MS, retryAfterMs))
+      : expDelay;
+    session.lastRateLimitDelayMs = delay;
+    var until = Date.now() + delay;
+    if (until > session.rateLimitUntilMs) {
+      session.rateLimitUntilMs = until;
+    }
+    return delay;
+  }
+
+  function clearRateLimit() {
+    session.rateLimitHits = 0;
+    session.rateLimitUntilMs = 0;
+    session.lastRateLimitDelayMs = 0;
+  }
+
+  function isRateLimitedNow() {
+    return session.rateLimitUntilMs > Date.now();
+  }
+
   function apiRequest(path, opts) {
     var fetchFn = getFetchFn();
     if (!fetchFn) {
@@ -211,8 +260,23 @@
 
     return fetchFn(url, fetchOpts).then(function (resp) {
       var status = resp.status;
+      var retryAfterMs = status === 429 ? parseRetryAfterMs(resp.headers) : 0;
       return resp.text().then(function (txt) {
         var json = txt ? safeJsonParse(txt, null) : null;
+        if (status === 429) {
+          var backoffMs = recordRateLimit(retryAfterMs);
+          return Object.assign({
+            ok: false,
+            status: 429,
+            rateLimited: true,
+            retryAfterMs: backoffMs,
+            networkError: false,
+            error: 'Rate limited; backing off'
+          }, (json && typeof json === 'object') ? json : {});
+        }
+        if (resp.ok) {
+          clearRateLimit();
+        }
         if (!json || typeof json !== 'object') {
           return {
             ok: false,
@@ -445,6 +509,9 @@
     if (!session.active || !session.realmId) {
       return Promise.resolve({ ok: true, flushed: 0 });
     }
+    if (isRateLimitedNow()) {
+      return Promise.resolve({ ok: false, rateLimited: true, flushed: 0 });
+    }
     if (session.flushing || session.pendingOps.length === 0) {
       return Promise.resolve({ ok: true, flushed: 0 });
     }
@@ -563,7 +630,8 @@
     }
   }
 
-  function handlePageUnload() {
+  function handlePageUnload(ev) {
+    if (ev && ev.type === 'pagehide' && ev.persisted) return;
     if (!session.active || !session.realmId) return;
     if (session.isHost && session.hostLeaseToken) {
       var finalOps = session.pendingOps.splice(0, 256);
@@ -674,6 +742,14 @@
     if (!mp || typeof mp.joinOnlineRoom !== 'function') {
       return Promise.resolve(false);
     }
+    if (typeof mp.getStatus === 'function') {
+      try {
+        var st = mp.getStatus();
+        if (st && st.mode === 'online' && st.roomCode === String(roomCode).trim().toUpperCase()) {
+          return Promise.resolve(true);
+        }
+      } catch (_) {}
+    }
     var user = getCurrentUser();
     return Promise.resolve(mp.joinOnlineRoom(roomCode, {
       name: (user && user.username) || 'Player'
@@ -699,6 +775,7 @@
 
     session.heartbeatTimer = setInterval(function () {
       if (!session.active || !session.isHost || !session.realmId) return;
+      if (isRateLimitedNow()) return;
       heartbeat(session.realmId, {
         leaseToken: session.hostLeaseToken,
         playerCount: getConnectedPlayerCount(),
@@ -707,8 +784,11 @@
         if (res && res.ok) {
           session.hostInfo = res.host;
           session.lastHostSeenAt = Date.now();
+        } else if (res && res.status === 429) {
+          // Transient rate limit: stay host and wait out backoff window cleanly
+          return;
         } else if (res && res.status === 403) {
-          // Lease lost (e.g., network partition >25s); fall back to guest watchdog
+          // Lease lost (e.g., network partition >45s); fall back to guest watchdog
           session.isHost = false;
           session.hostLeaseToken = '';
           emitHandoff({ type: 'lease_lost', realmId: session.realmId });
@@ -760,6 +840,9 @@
   function pollRealmOnce() {
     if (!session.active || !session.realmId || session.isHost) {
       return Promise.resolve({ ok: true, skipped: true });
+    }
+    if (isRateLimitedNow()) {
+      return Promise.resolve({ ok: false, rateLimited: true, skipped: true });
     }
     var targetRealmId = session.realmId;
     return get(targetRealmId, {
@@ -997,6 +1080,7 @@
     session.lastSeq = 0;
     session.deltasSinceCheckpoint = 0;
     session.handoffInProgress = false;
+    clearRateLimit();
 
     var mp = getMultiplayer();
     if (mp && typeof mp.leaveRoom === 'function') {
@@ -1024,7 +1108,15 @@
       host: session.hostInfo ? Object.assign({}, session.hostInfo) : null,
       roomCode: session.roomCode,
       lastSeq: session.lastSeq,
-      pendingCount: session.pendingOps.length
+      pendingCount: session.pendingOps.length,
+      rateLimited: isRateLimitedNow(),
+      rateLimitBackoffMs: session.lastRateLimitDelayMs,
+      timings: {
+        leaseTtlMs: config.leaseTtlMs,
+        heartbeatMs: config.heartbeatMs,
+        guestPollMs: config.guestPollMs,
+        deltaFlushMs: config.deltaFlushMs
+      }
     };
   }
 
@@ -1643,7 +1735,7 @@
           if (res && res.ok) {
             closeModal();
             if (typeof config.onPlayRealm === 'function') {
-              try { config.onPlayRealm(res); } catch (_) {}
+              try { config.onPlayRealm(res.realm || res); } catch (_) {}
             }
           } else {
             setBanner('err', (res && res.error) || 'Could not enter Realm');
@@ -1662,16 +1754,36 @@
     }
   }
 
+  var _realmsEscHandler = null;
+
+  function isModalOpen() {
+    return !!uiState.open;
+  }
+
   function openModal() {
     uiState.open = true;
     uiState.banner = null;
     uiState.confirmDeleteId = null;
+    if (!_realmsEscHandler && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      _realmsEscHandler = function (ev) {
+        if (ev && ev.key === 'Escape' && uiState.open) {
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          closeModal();
+        }
+      };
+      window.addEventListener('keydown', _realmsEscHandler, true);
+    }
     renderModal();
     return refreshModalList();
   }
 
   function closeModal() {
     uiState.open = false;
+    if (_realmsEscHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('keydown', _realmsEscHandler, true);
+      _realmsEscHandler = null;
+    }
     var doc = getDocumentSafe();
     var el = doc ? doc.getElementById(MODAL_ID) : null;
     if (el) el.classList.remove('open');
@@ -1762,6 +1874,7 @@
     // UI Modal & Helpers
     openModal: openModal,
     closeModal: closeModal,
+    isModalOpen: isModalOpen,
     escHtml: escHtml,
     renderRealmCardHtml: renderRealmCardHtml,
     renderDetailPaneHtml: renderDetailPaneHtml

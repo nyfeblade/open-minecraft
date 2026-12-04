@@ -839,25 +839,33 @@
       if (!pack) {
         store.removeItem(STORAGE_ACTIVE_ID_KEY);
         store.removeItem(STORAGE_ACTIVE_DATA_KEY);
-      } else {
-        store.setItem(STORAGE_ACTIVE_ID_KEY, String(pack.id || 'custom_pack'));
-        if (!pack.builtin) {
-          var serialized = JSON.stringify({
-            id: pack.id || 'custom_pack',
-            name: pack.name || 'Custom Pack',
-            version: pack.version || '1.0.0',
-            authorName: pack.authorName || '',
-            previewColors: pack.previewColors || [],
-            payload: pack.payload || { tiles: pack.tiles || {} }
-          });
-          if (serialized.length < 512 * 1024) {
-            store.setItem(STORAGE_ACTIVE_DATA_KEY, serialized);
-          }
+      } else if (!pack.builtin) {
+        var serialized = JSON.stringify({
+          id: pack.id || 'custom_pack',
+          name: pack.name || 'Custom Pack',
+          version: pack.version || '1.0.0',
+          authorName: pack.authorName || '',
+          previewColors: pack.previewColors || [],
+          payload: pack.payload || { tiles: pack.tiles || {} }
+        });
+        if (serialized.length < 512 * 1024) {
+          // Write payload data before ID pointer so quota failure never leaves a dangling ID
+          store.setItem(STORAGE_ACTIVE_DATA_KEY, serialized);
+          store.setItem(STORAGE_ACTIVE_ID_KEY, String(pack.id || 'custom_pack'));
         } else {
+          store.removeItem(STORAGE_ACTIVE_ID_KEY);
           store.removeItem(STORAGE_ACTIVE_DATA_KEY);
         }
+      } else {
+        store.removeItem(STORAGE_ACTIVE_DATA_KEY);
+        store.setItem(STORAGE_ACTIVE_ID_KEY, String(pack.id || 'custom_pack'));
       }
-    } catch (_) {}
+    } catch (_) {
+      try {
+        store.removeItem(STORAGE_ACTIVE_ID_KEY);
+        store.removeItem(STORAGE_ACTIVE_DATA_KEY);
+      } catch (_e) {}
+    }
   }
 
   function decodePngDataUriAsync(dataUri, callback) {
@@ -1009,9 +1017,21 @@
       var rawData = store.getItem(STORAGE_ACTIVE_DATA_KEY);
       if (rawData) {
         var parsed = safeJsonParse(rawData, null);
-        if (parsed) return applyResourcePack(parsed, game);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return applyResourcePack(parsed, game);
+        }
       }
-    } catch (_) {}
+      // Clear orphaned or corrupted saved pack entry so future boots don't repeatedly fail
+      try {
+        store.removeItem(STORAGE_ACTIVE_ID_KEY);
+        store.removeItem(STORAGE_ACTIVE_DATA_KEY);
+      } catch (_e) {}
+    } catch (_) {
+      try {
+        store.removeItem(STORAGE_ACTIVE_ID_KEY);
+        store.removeItem(STORAGE_ACTIVE_DATA_KEY);
+      } catch (_e2) {}
+    }
     return null;
   }
 
@@ -1070,7 +1090,7 @@
   function apiCall(url, opts) {
     var fetchFn = (typeof fetch === 'function') ? fetch : null;
     if (!fetchFn) {
-      return Promise.resolve({ ok: false, networkError: true, error: 'fetch unavailable' });
+      return Promise.resolve({ ok: false, networkError: true, status: 0, error: 'fetch unavailable' });
     }
     var cfg = opts || {};
     var headers = { 'Accept': 'application/json' };
@@ -1078,21 +1098,29 @@
     var token = getAuthToken();
     if (token) headers['Authorization'] = 'Bearer ' + token;
 
-    return fetchFn(url, {
-      method: cfg.method || 'GET',
-      headers: headers,
-      credentials: 'same-origin',
-      body: cfg.body !== undefined ? JSON.stringify(cfg.body) : undefined
+    return Promise.resolve().then(function () {
+      return fetchFn(url, {
+        method: cfg.method || 'GET',
+        headers: headers,
+        credentials: 'same-origin',
+        body: cfg.body !== undefined ? JSON.stringify(cfg.body) : undefined
+      });
     }).then(function (resp) {
+      var status = resp ? resp.status : 0;
       return resp.text().then(function (txt) {
         var data = safeJsonParse(txt, null);
-        if (!data || typeof data !== 'object') {
-          return { ok: false, status: resp.status, networkError: resp.status === 503, error: 'Invalid server response' };
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          return { ok: false, status: status, networkError: status >= 500 || status === 0, error: 'Invalid server response' };
         }
-        return Object.assign({ status: resp.status }, data);
+        var out = Object.assign({ status: status }, data);
+        if (status === 503 || status === 502 || status === 504) out.networkError = true;
+        if (status >= 400 && out.ok !== false) out.ok = false;
+        return out;
+      }).catch(function () {
+        return { ok: false, status: status, networkError: true, error: 'Failed to read server response' };
       });
     }).catch(function () {
-      return { ok: false, networkError: true, error: 'Offline or server unreachable' };
+      return { ok: false, status: 0, networkError: true, error: 'Offline or server unreachable' };
     });
   }
 
@@ -1314,7 +1342,7 @@
 
   function closeModal() {
     if (_keyHandler && typeof document !== 'undefined') {
-      document.removeEventListener('keydown', _keyHandler);
+      document.removeEventListener('keydown', _keyHandler, true);
       _keyHandler = null;
     }
     if (_modalEl && _modalEl.parentNode) {
@@ -2079,9 +2107,13 @@
     });
 
     _keyHandler = function (ev) {
-      if (ev.key === 'Escape') closeModal();
+      if (ev.key === 'Escape') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        closeModal();
+      }
     };
-    document.addEventListener('keydown', _keyHandler);
+    document.addEventListener('keydown', _keyHandler, true);
     document.body.appendChild(overlay);
 
     render();

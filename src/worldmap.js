@@ -1457,6 +1457,18 @@
     return headers;
   }
 
+  function safeJsonParseMap(raw, fallback) {
+    if (typeof raw !== 'string') return fallback;
+    try {
+      return JSON.parse(raw, function (k, v) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') return undefined;
+        return v;
+      });
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   function apiRequest(method, path, bodyObj) {
     var fn = getFetch();
     if (!fn) return Promise.resolve({ ok: false, offline: true, error: 'Fetch unavailable' });
@@ -1474,14 +1486,24 @@
     if (bodyObj !== undefined) {
       init.body = JSON.stringify(bodyObj);
     }
-    return fn(url, init).then(function (res) {
-      return res.json().catch(function () { return { ok: false, error: 'Invalid response' }; }).then(function (data) {
-        if (!res.ok && data && data.ok !== false) data.ok = false;
-        data._status = res.status;
+    return Promise.resolve().then(function () {
+      return fn(url, init);
+    }).then(function (res) {
+      var status = res ? res.status : 0;
+      var readPromise = (res && typeof res.text === 'function')
+        ? res.text().then(function (txt) { return txt ? safeJsonParseMap(txt, null) : null; })
+        : (res && typeof res.json === 'function' ? res.json() : Promise.resolve(null));
+      return readPromise.catch(function () { return null; }).then(function (raw) {
+        var data = (raw && typeof raw === 'object' && !Array.isArray(raw))
+          ? raw
+          : { ok: false, error: 'Invalid response' };
+        if ((!res || !res.ok) && data.ok !== false) data.ok = false;
+        if (status === 503 || status === 502 || status === 504) data.offline = true;
+        data._status = status;
         return data;
       });
     }).catch(function (err) {
-      return { ok: false, offline: true, error: (err && err.message) || 'Network error' };
+      return { ok: false, offline: true, _status: 0, error: (err && err.message) || 'Network error' };
     });
   }
 
@@ -1560,10 +1582,10 @@
 
   function loadLocalMarkers(worldId) {
     try {
-      if (typeof localStorage === 'undefined') return [];
+      if (typeof localStorage === 'undefined' || !localStorage) return [];
       var raw = localStorage.getItem(getLocalMarkerStorageKey(worldId));
       if (!raw) return [];
-      var parsed = JSON.parse(raw);
+      var parsed = safeJsonParseMap(raw, null);
       return Array.isArray(parsed) ? parsed : [];
     } catch (_) {
       return [];
@@ -1572,7 +1594,7 @@
 
   function saveLocalMarkers(worldId, list) {
     try {
-      if (typeof localStorage === 'undefined') return;
+      if (typeof localStorage === 'undefined' || !localStorage) return;
       localStorage.setItem(getLocalMarkerStorageKey(worldId), JSON.stringify(list.slice(0, 50)));
     } catch (_) {}
   }
@@ -1684,6 +1706,9 @@
       });
     }
 
+    if (opts.fromAutoTimer && syncState.backoffUntil && Date.now() < syncState.backoffUntil) {
+      return Promise.resolve({ ok: false, offline: true, throttled: true, error: 'Sync backoff active' });
+    }
     if (syncState.syncing) {
       return Promise.resolve({ ok: true, busy: true });
     }
@@ -1705,6 +1730,14 @@
       })
       .then(function (finalRes) {
         syncState.syncing = false;
+        if (finalRes && finalRes.ok) {
+          syncState.consecutiveFailures = 0;
+          syncState.backoffUntil = 0;
+        } else if (finalRes && (finalRes.offline || finalRes._status >= 500 || finalRes._status === 401 || finalRes._status === 403 || finalRes._status === 429)) {
+          syncState.consecutiveFailures = (syncState.consecutiveFailures || 0) + 1;
+          var delay = Math.min(5 * 60 * 1000, AUTO_SYNC_INTERVAL_MS * Math.pow(2, Math.min(5, syncState.consecutiveFailures - 1)));
+          syncState.backoffUntil = Date.now() + delay;
+        }
         return finalRes;
       }, function (err) {
         syncState.syncing = false;
@@ -1719,9 +1752,12 @@
     syncState.autoSyncTimer = setInterval(function () {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (syncState.boundGame && syncState.boundGame.world) {
-        syncNow(syncState.boundGame).catch(function () {});
+        syncNow(syncState.boundGame, { fromAutoTimer: true }).catch(function () {});
       }
     }, AUTO_SYNC_INTERVAL_MS);
+    if (syncState.autoSyncTimer && typeof syncState.autoSyncTimer.unref === 'function') {
+      syncState.autoSyncTimer.unref();
+    }
   }
 
   function stopAutoSync() {
@@ -2213,10 +2249,12 @@
     modalKeyHandler = function (e) {
       if (!modalEl) return;
       var tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
+      var isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || !!(e.target && e.target.isContentEditable);
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         closeModal();
-      } else if ((e.key === 'm' || e.key === 'M') && tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+      } else if ((e.key === 'm' || e.key === 'M') && !isEditable) {
         e.preventDefault();
         closeModal();
       }

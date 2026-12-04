@@ -149,7 +149,7 @@ export async function GET(request, context) {
     }
 
     const parsed = safeJsonParse(row.payload_json, null);
-    if (!parsed || typeof parsed !== 'object') {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return jsonResponse(request, {
         ok: true,
         dbAvailable: true,
@@ -170,11 +170,11 @@ export async function GET(request, context) {
       updatedAt: Number(row.updated_at || parsed.updatedAt) || 0,
       leaderboard: {
         ...empty.leaderboard,
-        ...(parsed.leaderboard && typeof parsed.leaderboard === 'object' ? parsed.leaderboard : {})
+        ...(parsed.leaderboard && typeof parsed.leaderboard === 'object' && !Array.isArray(parsed.leaderboard) ? parsed.leaderboard : {})
       },
       featured: {
         ...empty.featured,
-        ...(parsed.featured && typeof parsed.featured === 'object' ? parsed.featured : {})
+        ...(parsed.featured && typeof parsed.featured === 'object' && !Array.isArray(parsed.featured) ? parsed.featured : {})
       },
       serverTime: now
     };

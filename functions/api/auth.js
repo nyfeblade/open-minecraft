@@ -311,10 +311,15 @@ function normalizeAvatarSkin(val) {
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (!trimmed) return 'steve';
+    if (/^(?:javascript|vbscript):/i.test(trimmed)) return 'steve';
+    if (/^data:\s*(?:text\/html|image\/svg\+xml)/i.test(trimmed)) return 'steve';
     return trimmed.slice(0, MAX_JSON_FIELD_BYTES);
   }
   if (typeof val === 'object') {
     const serialized = JSON.stringify(val);
+    if (/(?:javascript|vbscript):|data:\s*(?:text\/html|image\/svg\+xml)/i.test(serialized)) {
+      return 'steve';
+    }
     return serialized.length <= MAX_JSON_FIELD_BYTES ? serialized : 'steve';
   }
   return 'steve';
@@ -715,7 +720,7 @@ export async function POST(request, context) {
          WHERE username_lower = ?`
       ).bind(username.toLowerCase()).first();
 
-      if (!row) {
+      if (!row || !row.password_salt || !row.password_hash) {
         await hashPasswordPBKDF2(password, DUMMY_SALT_HEX);
         checkAuthRateLimit(rateKey, MAX_LOGIN_FAILS_PER_WINDOW + 1, now);
         return jsonResponse(request, {

@@ -287,10 +287,11 @@ function buildSnapshotBlobString(worldRow, worldDataStr, encoding, extraMeta) {
 }
 
 function parseSnapshotBlobString(rawStr) {
-  if (typeof rawStr !== 'string' || !rawStr) return null;
+  if (typeof rawStr !== 'string' || !rawStr.trim()) return null;
   try {
     const parsed = safeJsonParse(rawStr);
-    if (parsed && typeof parsed === 'object' && parsed.v === 1 && typeof parsed.worldData === 'string') {
+    if (parsed && typeof parsed === 'object' && parsed.v === 1) {
+      if (typeof parsed.worldData !== 'string' || !parsed.worldData) return null;
       return {
         encoding: normalizeEncoding(parsed.encoding, 'json'),
         worldMeta: parsed.worldMeta && typeof parsed.worldMeta === 'object' ? parsed.worldMeta : {},
@@ -927,6 +928,9 @@ export async function GET(request, context) {
         return jsonResponse(request, { ok: false, error: 'Snapshot payload unavailable' }, 404);
       }
       const parsed = parseSnapshotBlobString(rawBlob);
+      if (!parsed || !parsed.worldData) {
+        return jsonResponse(request, { ok: false, error: 'Snapshot payload corrupted or unreadable' }, 500);
+      }
 
       return jsonResponse(request, {
         ok: true,
@@ -1198,6 +1202,8 @@ export async function POST(request, context) {
       const nextBlocksModified = clampInt(m.blocksModified, 0, 100000000, Number(worldRow.blocks_modified) || 0);
       const nextEncoding = normalizeEncoding(parsedTarget.encoding, worldRow.payload_encoding || 'json');
 
+      const rollbackUpdatedAt = Math.max(now, (Number(worldRow.updated_at) || 0) + 1);
+
       await db.prepare(
         `UPDATE ov_worlds
          SET name = ?, seed = ?, world_mode = ?, game_mode = ?, day_count = ?,
@@ -1214,7 +1220,7 @@ export async function POST(request, context) {
         nextBlocksModified,
         nextEncoding,
         parsedTarget.worldData,
-        now,
+        rollbackUpdatedAt,
         worldId,
         me.id
       ).run();
@@ -1230,7 +1236,7 @@ export async function POST(request, context) {
         play_time_sec: nextPlayTimeSec,
         blocks_modified: nextBlocksModified,
         payload_encoding: nextEncoding,
-        updated_at: now,
+        updated_at: rollbackUpdatedAt,
         created_at: worldRow.created_at
       });
 

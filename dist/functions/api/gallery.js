@@ -803,10 +803,13 @@ export async function POST(request, context) {
   let body;
   try {
     const text = await request.text();
-    if (text && text.length > MAX_BODY_BYTES) {
+    const byteLen = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text || '').length : (text || '').length;
+    if (byteLen > MAX_BODY_BYTES) {
       return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
     }
-    body = text && text.trim() ? JSON.parse(text) : {};
+    body = text && text.trim()
+      ? JSON.parse(text, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v))
+      : {};
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
   }
@@ -914,11 +917,24 @@ export async function POST(request, context) {
         if (prevLike) {
           alreadyLiked = true;
         } else {
-          await db.prepare(
-            'INSERT INTO ov_gallery_likes (item_id, actor_key, created_at) VALUES (?, ?, ?)'
-          ).bind(id, actorKey, now).run();
-          await db.prepare('UPDATE ov_gallery SET likes = likes + 1 WHERE id = ?').bind(id).run();
-          existing.likes = (Number(existing.likes) || 0) + 1;
+          let inserted = true;
+          try {
+            await db.prepare(
+              'INSERT INTO ov_gallery_likes (item_id, actor_key, created_at) VALUES (?, ?, ?)'
+            ).bind(id, actorKey, now).run();
+          } catch (likeErr) {
+            const msg = String(likeErr && likeErr.message ? likeErr.message : '');
+            if (/duplicate|unique/i.test(msg)) {
+              inserted = false;
+              alreadyLiked = true;
+            } else {
+              throw likeErr;
+            }
+          }
+          if (inserted) {
+            await db.prepare('UPDATE ov_gallery SET likes = likes + 1 WHERE id = ?').bind(id).run();
+            existing.likes = (Number(existing.likes) || 0) + 1;
+          }
         }
       } else {
         if (downloadBuckets.size > MAX_DOWNLOAD_BUCKETS) {
@@ -1007,6 +1023,9 @@ export async function DELETE(request, context) {
       return jsonResponse(request, { ok: false, error: 'You can only delete your own gallery submissions' }, 403);
     }
 
+    try {
+      await db.prepare('DELETE FROM ov_gallery_likes WHERE item_id = ?').bind(id).run();
+    } catch (_) {}
     await db.prepare('DELETE FROM ov_gallery WHERE id = ?').bind(id).run();
     return jsonResponse(request, { ok: true, deleted: true, id, serverTime: now }, 200);
   } catch (err) {

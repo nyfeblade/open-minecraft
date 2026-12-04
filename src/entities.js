@@ -30,23 +30,23 @@
 
   var MOB_SPECS = {
     pig: {
-      passive: true, hw: 0.40, h: 0.90, maxHp: 10, speed: 2.1, fleeSpeed: 4.1,
+      passive: true, hw: 0.45, h: 0.90, maxHp: 10, speed: 2.1, fleeSpeed: 4.1,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, breedItem: 'CARROT', xp: [1, 3]
     },
     cow: {
-      passive: true, hw: 0.45, h: 1.35, maxHp: 10, speed: 1.9, fleeSpeed: 3.7,
+      passive: true, hw: 0.45, h: 1.40, maxHp: 10, speed: 1.9, fleeSpeed: 3.7,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, breedItem: 'WHEAT_ITEM', xp: [1, 3]
     },
     sheep: {
-      passive: true, hw: 0.40, h: 1.25, maxHp: 8, speed: 2.0, fleeSpeed: 3.8,
+      passive: true, hw: 0.45, h: 1.30, maxHp: 8, speed: 2.0, fleeSpeed: 3.8,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, breedItem: 'WHEAT_ITEM', xp: [1, 3]
     },
     chicken: {
-      passive: true, hw: 0.25, h: 0.70, maxHp: 4, speed: 2.3, fleeSpeed: 4.2,
+      passive: true, hw: 0.22, h: 0.70, maxHp: 4, speed: 2.3, fleeSpeed: 4.2,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, slowFall: true, breedItem: 'WHEAT_SEEDS', xp: [1, 3]
     },
     wolf: {
-      passive: true, neutral: true, tameable: true, hw: 0.35, h: 0.85, maxHp: 8, speed: 3.0, fleeSpeed: 3.4,
+      passive: true, neutral: true, tameable: true, hw: 0.30, h: 0.85, maxHp: 8, speed: 3.0, fleeSpeed: 3.4,
       attackDmg: 4, chaseDist: 16, burnsInDay: false, xp: [1, 3]
     },
     horse: {
@@ -54,7 +54,7 @@
       attackDmg: 0, chaseDist: 0, burnsInDay: false, xp: [1, 3]
     },
     rabbit: {
-      passive: true, hopper: true, hw: 0.25, h: 0.50, maxHp: 3, speed: 3.2, fleeSpeed: 5.0,
+      passive: true, hopper: true, hw: 0.22, h: 0.50, maxHp: 3, speed: 3.2, fleeSpeed: 5.0,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, breedItem: 'CARROT', xp: [1, 3]
     },
     squid: {
@@ -62,7 +62,7 @@
       attackDmg: 0, chaseDist: 0, burnsInDay: false, xp: [1, 3]
     },
     villager: {
-      passive: true, trader: true, hw: 0.30, h: 1.85, maxHp: 20, speed: 2.1, fleeSpeed: 3.4,
+      passive: true, trader: true, hw: 0.30, h: 1.95, maxHp: 20, speed: 2.1, fleeSpeed: 3.4,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, xp: [0, 0]
     },
     iron_golem: {
@@ -70,7 +70,7 @@
       attackDmg: 14, chaseDist: 16, burnsInDay: false, knockbackResist: 0.85, xp: [0, 0]
     },
     zombie: {
-      passive: false, hw: 0.30, h: 1.85, maxHp: 20, speed: 2.65, fleeSpeed: 2.65,
+      passive: false, hw: 0.30, h: 1.95, maxHp: 20, speed: 2.65, fleeSpeed: 2.65,
       attackDmg: 3, chaseDist: 18, burnsInDay: true, xp: [5, 5]
     },
     baby_zombie: {
@@ -82,11 +82,11 @@
       attackDmg: 3, chaseDist: 22, burnsInDay: false, xp: [12, 12]
     },
     skeleton: {
-      passive: false, hw: 0.30, h: 1.85, maxHp: 20, speed: 2.55, fleeSpeed: 2.55,
+      passive: false, hw: 0.30, h: 1.95, maxHp: 20, speed: 2.55, fleeSpeed: 2.55,
       attackDmg: 3, chaseDist: 20, burnsInDay: true, xp: [5, 5]
     },
     spider: {
-      passive: false, climber: true, hw: 0.65, h: 0.90, maxHp: 16, speed: 3.35, fleeSpeed: 3.35,
+      passive: false, climber: true, hw: 0.70, h: 0.90, maxHp: 16, speed: 3.35, fleeSpeed: 3.35,
       attackDmg: 2, chaseDist: 16, burnsInDay: false, xp: [5, 5]
     },
     creeper: {
@@ -94,7 +94,7 @@
       attackDmg: 0, chaseDist: 16, burnsInDay: false, xp: [5, 5]
     },
     enderman: {
-      passive: false, neutral: true, hw: 0.30, h: 2.85, maxHp: 40, speed: 4.1, fleeSpeed: 4.1,
+      passive: false, neutral: true, hw: 0.30, h: 2.90, maxHp: 40, speed: 4.1, fleeSpeed: 4.1,
       attackDmg: 7, chaseDist: 24, burnsInDay: false, xp: [5, 5]
     },
     slime: {
@@ -102,7 +102,7 @@
       attackDmg: 2, chaseDist: 16, burnsInDay: false, xp: [2, 4]
     },
     witch: {
-      passive: false, hw: 0.30, h: 1.90, maxHp: 26, speed: 2.35, fleeSpeed: 2.35,
+      passive: false, hw: 0.30, h: 1.95, maxHp: 26, speed: 2.35, fleeSpeed: 2.35,
       attackDmg: 4, chaseDist: 16, burnsInDay: false, xp: [5, 5]
     },
     ghast: {
@@ -110,7 +110,7 @@
       attackDmg: 6, chaseDist: 44, burnsInDay: false, xp: [5, 5]
     },
     zombified_piglin: {
-      passive: false, neutral: true, fireImmune: true, hw: 0.30, h: 1.85, maxHp: 20, speed: 3.1, fleeSpeed: 3.1,
+      passive: false, neutral: true, fireImmune: true, hw: 0.30, h: 1.95, maxHp: 20, speed: 3.1, fleeSpeed: 3.1,
       attackDmg: 5, chaseDist: 20, burnsInDay: false, xp: [5, 5]
     },
     blaze: {
@@ -194,7 +194,7 @@
       BUCKET: 139, WATER_BUCKET: 140, LAVA_BUCKET: 141, LEATHER: 154,
       RAW_CHICKEN: 156, COOKED_CHICKEN: 157, FEATHER: 158,
       RAW_MUTTON: 159, COOKED_MUTTON: 160, RAW_RABBIT: 161, COOKED_RABBIT: 162,
-      ROTTEN_FLESH: 163, BONE: 164, STRING: 165, GUNPOWDER: 166,
+      ROTTEN_FLESH: 163, BONE: 155, STRING: 165, GUNPOWDER: 166,
       ENDER_PEARL: 167, SLIMEBALL: 168, BLAZE_ROD: 169, BLAZE_POWDER: 170,
       EYE_OF_ENDER: 171, GHAST_TEAR: 172, MAGMA_CREAM: 173, INK_SAC: 174,
       LAPIS_LAZULI: 175, EMERALD: 176, WHEAT_SEEDS: 177, WHEAT_ITEM: 178,
@@ -212,11 +212,13 @@
     };
   }
 
+  var EXTRA_BLOCK_IDS = { 107: 1, 108: 1, 109: 1, 126: 1, 127: 1, 128: 1, 129: 1, 164: 1, 189: 1 };
+
   function isBlockId(id) {
     if (MC.Registry && typeof MC.Registry.isBlock === 'function') {
       return !!MC.Registry.isBlock(id);
     }
-    return (id > 0 && id < 100) || (id >= 190 && id <= 254);
+    return (id > 0 && id < 100) || (id >= 190 && id <= 254) || !!EXTRA_BLOCK_IDS[id];
   }
 
   function emitAdvancement(eventName, payload) {
@@ -447,13 +449,18 @@
     return true;
   }
 
-  function applyPlayerDamage(player, dmg, knockDir, audio, source) {
+  function applyPlayerDamage(player, dmg, knockDir, audio, source, attackerMob) {
     if (!player || dmg <= 0 || !isPlayerTargetable(player)) return;
     var knockVec = knockDir
       ? [knockDir[0] * 6.5, Math.max(4.5, (knockDir[1] || 0) * 6.5), knockDir[2] * 6.5]
       : null;
     if (typeof player.damage === 'function') {
-      player.damage(dmg, source || 'mob', audio, knockVec);
+      var opts = attackerMob
+        ? (Array.isArray(attackerMob)
+          ? { attackerPos: attackerMob }
+          : { attacker: attackerMob, attackerPos: [attackerMob.x, attackerMob.y, attackerMob.z] })
+        : null;
+      player.damage(dmg, source || 'mob', audio, knockVec, opts);
       return;
     }
     if (typeof player.takeDamage === 'function') {
@@ -492,6 +499,36 @@
     return total;
   }
 
+  function getItemMaxStack(itemId) {
+    if (MC.Registry && typeof MC.Registry.getItemInfo === 'function') {
+      var info = MC.Registry.getItemInfo(itemId);
+      if (info && info.maxStack > 0) return info.maxStack;
+    }
+    return 64;
+  }
+
+  function canPlayerAcceptDrop(player, d) {
+    if (!player || player.dead || !player.inventory || !d || d.count <= 0) return false;
+    var inv = player.inventory;
+    if (typeof inv.canAddItem === 'function') {
+      return !!inv.canAddItem(d.itemId, 1, d.enchants, d.customName);
+    }
+    var slots = Array.isArray(inv.slots) ? inv.slots : (Array.isArray(inv) ? inv : null);
+    if (!slots) return true;
+    var hasDur = (typeof d.durability === 'number' && isFinite(d.durability));
+    var hasMeta = !!(d.enchants || d.customName || hasDur);
+    var maxStack = getItemMaxStack(d.itemId);
+    for (var i = 0; i < slots.length; i++) {
+      var s = slots[i];
+      if (!s || s.count <= 0) return true;
+      if (!hasMeta && !s.enchants && !s.customName && s.durability === undefined &&
+          s.id === d.itemId && s.count < maxStack) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function addToPlayerInventory(player, itemId, count, enchants, customName, durability) {
     if (!player || !player.inventory || count <= 0) return 0;
     var inv = player.inventory;
@@ -500,7 +537,12 @@
     var slots = Array.isArray(inv.slots) ? inv.slots : (Array.isArray(inv) ? inv : null);
     var hasDur = (typeof durability === 'number' && isFinite(durability));
     var hasMeta = !!(enchants || customName || hasDur);
-    if (hasMeta && slots) {
+    var addFn = typeof inv.addItem === 'function' ? inv.addItem
+      : typeof inv.add === 'function' ? inv.add
+      : typeof inv.give === 'function' ? inv.give
+      : null;
+
+    if (hasMeta && slots && (!addFn || addFn.length < 3)) {
       for (var k = 0; k < slots.length; k++) {
         if (!slots[k] || slots[k].count <= 0) {
           var metaSlot = { id: itemId, count: count };
@@ -515,31 +557,25 @@
       return 0;
     }
 
-    var addFn = typeof inv.addItem === 'function' ? inv.addItem
-      : typeof inv.add === 'function' ? inv.add
-      : typeof inv.give === 'function' ? inv.give
-      : null;
-
     if (addFn) {
       var before = slots ? countItemInSlots(slots, itemId) : -1;
-      var res = addFn.call(inv, itemId, count);
+      var res = hasMeta
+        ? addFn.call(inv, itemId, count, durability, enchants, customName)
+        : addFn.call(inv, itemId, count);
       if (slots) {
         var after = countItemInSlots(slots, itemId);
-        var added = after - before;
-        if (added > 0) return added;
-        if (res === false) return 0;
+        return Math.max(0, after - before);
       }
       if (res === false) return 0;
+      if (typeof res === 'number' && isFinite(res)) {
+        return Math.max(0, Math.min(count, count - res));
+      }
       return count;
     }
 
     // Raw slot array fallback
     if (slots) {
-      var maxStack = 64;
-      if (MC.Registry && typeof MC.Registry.getItemInfo === 'function') {
-        var info = MC.Registry.getItemInfo(itemId);
-        if (info && info.maxStack) maxStack = info.maxStack;
-      }
+      var maxStack = getItemMaxStack(itemId);
       var rem = count;
       for (var i = 0; i < slots.length && rem > 0; i++) {
         if (slots[i] && slots[i].id === itemId && slots[i].count < maxStack) {
@@ -555,7 +591,9 @@
           rem -= put;
         }
       }
-      return count - rem;
+      var addedRaw = count - rem;
+      if (addedRaw > 0) inv.dirty = true;
+      return addedRaw;
     }
 
     return 0;
@@ -1545,7 +1583,7 @@
     if (itemId === I.WATER_BUCKET) return { color: [0.24, 0.54, 0.92, 1], isBlock: false };
     if (itemId === I.LAVA_BUCKET) return { color: [0.95, 0.42, 0.10, 1], isBlock: false };
     if (itemId === I.LEATHER) return { color: [0.64, 0.36, 0.20, 1], isBlock: false };
-    if (itemId === I.BONE || itemId === 155 || itemId === 164) return { color: [0.92, 0.90, 0.84, 1], isBlock: false };
+    if (itemId === I.BONE || itemId === 155) return { color: [0.92, 0.90, 0.84, 1], isBlock: false };
     if (itemId === I.RAW_CHICKEN) return { color: [0.94, 0.74, 0.68, 1], isBlock: false };
     if (itemId === I.COOKED_CHICKEN) return { color: [0.74, 0.46, 0.24, 1], isBlock: false };
     if (itemId === I.FEATHER) return { color: [0.95, 0.95, 0.96, 1], isBlock: false };
@@ -1588,6 +1626,10 @@
     if (itemId === I.NAME_TAG) return { color: [0.82, 0.76, 0.62, 1], isBlock: false };
     if (itemId === I.ENCHANTED_BOOK) return { color: [0.68, 0.34, 0.92, 1], isBlock: false };
     if (itemId === I.MILK_BUCKET) return { color: [0.96, 0.96, 0.98, 1], isBlock: false };
+    if (itemId === I.GLOW_BERRIES || itemId === 348) return { color: [0.98, 0.72, 0.20, 1], isBlock: false };
+    if (itemId === I.AMETHYST_SHARD || itemId === 349) return { color: [0.68, 0.42, 0.92, 1], isBlock: false };
+    if (itemId === I.ECHO_SHARD || itemId === 350) return { color: [0.10, 0.44, 0.56, 1], isBlock: false };
+    if (itemId === I.NETHER_QUARTZ || itemId === 351) return { color: [0.92, 0.90, 0.86, 1], isBlock: false };
     if (itemId >= 342 && itemId <= 347) return { color: [0.16, 0.16, 0.20, 1], isBlock: false }; // music discs
     if (itemId >= 309 && itemId <= 318) return { color: [0.36, 0.56, 0.92, 1], isBlock: false }; // potions
     if (itemId >= 142 && itemId <= 145) return { color: [0.62, 0.36, 0.20, 1], isBlock: false }; // leather armor
@@ -3277,10 +3319,25 @@
     return { item: bestItem, dist: bestDist, hitPos: [ox + dx * bestDist, oy + dy * bestDist, oz + dz * bestDist] };
   };
 
-  EntityManager.prototype.raycastMob = function (origin, dir, maxDist) {
+  EntityManager.prototype.raycastMob = function (origin, dir, maxDist, world) {
+    if (MC.CombatAI && typeof MC.CombatAI.raycastMobAccurate === 'function') {
+      return MC.CombatAI.raycastMobAccurate(world || this.world, this.mobs, origin, dir, maxDist);
+    }
     var hit = this._raycastList(this.mobs, origin, dir, maxDist, 0.12);
     if (!hit) return null;
     return { mob: hit.item, dist: hit.dist, hitPos: hit.hitPos };
+  };
+
+  EntityManager.prototype.deflectFireball = function (origin, dir, maxDist, player) {
+    var hit = this.raycastProjectile(origin, dir, maxDist);
+    if (!hit || !hit.projectile || !hit.projectile.deflectable) return false;
+    return this.deflectProjectile(hit.projectile, dir, this.audio);
+  };
+
+  EntityManager.prototype.hitEndCrystal = function (origin, dir, maxDist, audio) {
+    var hit = this.raycastCrystal(origin, dir, maxDist);
+    if (!hit || !hit.crystal) return false;
+    return this.destroyEndCrystal(hit.crystal, null, audio);
   };
 
   EntityManager.prototype.raycastCrystal = function (origin, dir, maxDist) {
@@ -3356,7 +3413,7 @@
         break;
       case 'skeleton':
         this.spawnDrop(mob.x, y, mob.z, I.ARROW || 137, randInt(1, 2));
-        this.spawnDrop(mob.x, y, mob.z, I.BONE || 164, randInt(1, 2));
+        this.spawnDrop(mob.x, y, mob.z, I.BONE || 155, randInt(1, 2));
         break;
       case 'spider':
         this.spawnDrop(mob.x, y, mob.z, I.STRING || 165, randInt(1, 2));
@@ -3373,10 +3430,10 @@
         break;
       case 'witch':
         var wr = Math.random();
-        if (wr < 0.35) this.spawnDrop(mob.x, y, mob.z, I.REDSTONE || 104, randInt(1, 2));
+        if (wr < 0.35) this.spawnDrop(mob.x, y, mob.z, I.REDSTONE || 105, randInt(1, 2));
         else if (wr < 0.65) this.spawnDrop(mob.x, y, mob.z, I.GUNPOWDER || 166, randInt(1, 2));
         else if (wr < 0.85) this.spawnDrop(mob.x, y, mob.z, I.SPIDER_EYE || 306, 1);
-        else this.spawnDrop(mob.x, y, mob.z, B.GLOWSTONE || 47, 1);
+        else this.spawnDrop(mob.x, y, mob.z, B.GLOWSTONE || 45, 1);
         if (Math.random() < 0.30) this.spawnDrop(mob.x, y, mob.z, I.SPIDER_EYE || 306, 1);
         break;
       case 'ghast':
@@ -3396,7 +3453,7 @@
         break;
       case 'wither_skeleton':
         this.spawnDrop(mob.x, y, mob.z, I.COAL || 101, randInt(1, 2));
-        this.spawnDrop(mob.x, y, mob.z, I.BONE || 164, randInt(1, 2));
+        this.spawnDrop(mob.x, y, mob.z, I.BONE || 155, randInt(1, 2));
         if (Math.random() < 0.15) this.spawnDrop(mob.x, y, mob.z, I.WITHER_SKELETON_SKULL || 301, 1);
         break;
       case 'wither':
@@ -3672,6 +3729,12 @@
       return { action: 'milk', consumed: false, replaceWith: I.MILK_BUCKET || 319, mob: mob };
     }
 
+    // 0c. Shearing a Sheep
+    if (mob.type === 'sheep' && MC.BlockPhysics && typeof MC.BlockPhysics.shearSheep === 'function') {
+      var shearRes = MC.BlockPhysics.shearSheep(mob, itemId, { entities: this, audio: snd });
+      if (shearRes) return shearRes;
+    }
+
     // 1. Villager trading
     if (mob.type === 'villager') {
       if (!Array.isArray(mob.trades) || mob.trades.length === 0) {
@@ -3848,10 +3911,20 @@
       return this.damageMinecart(mob, dmg, audio);
     }
     if (!mob.alive || dmg <= 0) return false;
-    if (mob.hurtCooldown > 0) return false;
 
     var snd = getAudio(audio, this.audio);
     var o = opts || {};
+    var dmgOverride = false;
+    var appliedDmg = dmg;
+    if (mob.hurtCooldown > 0 && !o.bypassIFrames) {
+      if (dmg > (mob.lastDamageTaken || 0) + 1e-4) {
+        appliedDmg = dmg - (mob.lastDamageTaken || 0);
+        mob.lastDamageTaken = dmg;
+        dmgOverride = true;
+      } else {
+        return false;
+      }
+    }
 
     // Wither invulnerable charging phase & Wither Armor arrow immunity (< 50% HP)
     if (mob.type === 'wither') {
@@ -3862,9 +3935,16 @@
       }
     }
 
-    mob.hp -= dmg;
-    mob.hurtFlash = 1.0;
-    mob.hurtCooldown = 0.25;
+    mob.hp -= appliedDmg;
+    if (!dmgOverride) {
+      mob.hurtFlash = 1.0;
+      mob.hurtCooldown = MC.CombatAI ? MC.CombatAI.MOB_INVULN_SEC : 0.50;
+      mob.hurtTimer = mob.hurtCooldown;
+      mob.lastDamageTaken = dmg;
+    }
+    if (o.fireAspectLevel > 0 && !mob.fireImmune) {
+      mob.fireTimer = Math.max(mob.fireTimer || 0, o.fireAspectLevel * 4.0);
+    }
     if (mob.type === 'wither' && mob.hp > 0 && mob.hp <= mob.maxHp * 0.5) {
       mob.witherArmor = true;
     }
@@ -3897,27 +3977,30 @@
     }
 
     var kbScale = 1.0 - (mob.knockbackResist || 0);
-    if (knockDir && kbScale > 0) {
+    if (!dmgOverride && knockDir && kbScale > 0) {
       var kx = Array.isArray(knockDir) ? knockDir[0] : (knockDir.x || 0);
       var ky = Array.isArray(knockDir) ? (knockDir[1] || 0) : (knockDir.y || 0);
       var kz = Array.isArray(knockDir) ? knockDir[2] : (knockDir.z || 0);
-      var klen = Math.hypot(kx, kz);
-      if (klen > 1e-4) {
-        kx /= klen;
-        kz /= klen;
+      var kMag = Math.hypot(kx, kz);
+      if (kMag > 1e-4) {
+        var kbMul = (o.knockbackMul || 1.0) * 5.8 * kbScale;
+        mob.vx = mob.vx * 0.5 + kx * kbMul;
+        mob.vz = mob.vz * 0.5 + kz * kbMul;
+        mob.vy = Math.max(mob.vy, Math.min(8.5, Math.max(4.8 * kbScale, ky * 10.5 * kbScale)));
+        mob.onGround = false;
       }
-      var kbForce = (o.knockbackMul || 1.0) * 6.8 * kbScale;
-      mob.vx += kx * kbForce;
-      mob.vz += kz * kbForce;
-      mob.vy = Math.max(mob.vy, Math.max(5.2 * kbScale, ky));
-      mob.onGround = false;
 
       if (mob.passive && !mob.neutral) {
-        mob.panicTimer = 4.2;
+        mob.panicTimer = 4.5;
+        mob.panicOrigin = o.attacker
+          ? [o.attacker.x, o.attacker.y, o.attacker.z]
+          : [mob.x - kx * 4, mob.y, mob.z - kz * 4];
+        mob.panicTurnTimer = 0;
         mob.targetYaw = Math.atan2(kx, -kz);
       }
-    } else if (mob.passive && !mob.neutral) {
-      mob.panicTimer = 4.2;
+    } else if (!dmgOverride && mob.passive && !mob.neutral) {
+      mob.panicTimer = 4.5;
+      mob.panicTurnTimer = 0;
       mob.targetYaw = Math.random() * TWO_PI;
     }
 
@@ -3931,11 +4014,11 @@
       mob.alive = false;
       mob.dying = true;
       mob.deathTimer = 0.001;
+      mob.deathDuration = mob.isBoss ? 2.8 : 1.0;
       mob.deathProgress = 0;
       mob.hurtFlash = 1.0;
 
       playMobSfx(snd, mob.type, 'death', mob.x, mob.y + mob.h * 0.5, mob.z);
-      this.spawnDeathPoof(mob.x, mob.y + mob.h * 0.5, mob.z);
 
       // Chicken Jockey: dismount live Chicken (or drop both if killed by explosion/lava)
       var includeMountLoot = !!o.killBoth || mob.fireTimer > 0;
@@ -3966,7 +4049,17 @@
         }
       }
 
-      this._dropMobLoot(mob, includeMountLoot);
+      if (MC.CombatAI && typeof MC.CombatAI.computeMobLoot === 'function') {
+        var aiLoot = MC.CombatAI.computeMobLoot(mob, Object.assign({}, o, { includeMountLoot: includeMountLoot }));
+        for (var li = 0; li < aiLoot.length; li++) {
+          var entry = aiLoot[li];
+          if (entry && entry.id > 0 && entry.count > 0) {
+            this.spawnDrop(mob.x + randRange(-0.25, 0.25), mob.y + 0.45, mob.z + randRange(-0.25, 0.25), entry.id, entry.count);
+          }
+        }
+      } else {
+        this._dropMobLoot(mob, includeMountLoot);
+      }
 
       // Skeleton arrow kills a Creeper -> drop a random Music Disc (342..347)!
       if (mob.type === 'creeper' && (o.killerType === 'skeleton' || o.killedBy === 'skeleton')) {
@@ -3986,7 +4079,9 @@
       // XP reward
       var spec = MOB_SPECS[mob.type];
       var xpRange = (spec && spec.xp) ? spec.xp : (mob.passive ? [2, 3] : [5, 5]);
-      var xpAmount = randInt(xpRange[0], xpRange[1]);
+      var xpAmount = (MC.CombatAI && typeof MC.CombatAI.computeMobXP === 'function')
+        ? MC.CombatAI.computeMobXP(mob, o)
+        : randInt(xpRange[0], xpRange[1]);
 
       // Ender Dragon boss death finale!
       if (mob.type === 'ender_dragon') {
@@ -4012,7 +4107,12 @@
         emitAdvancement('mob_kill', { type: 'wither', weapon: o.isArrow ? 'bow' : (o.weapon || null), byBow: !!o.isArrow });
       } else {
         if (xpAmount > 0) {
-          this.spawnXP(mob.x, mob.y + 0.45, mob.z, xpAmount);
+          var xpOrbs = (MC.CombatAI && typeof MC.CombatAI.splitXpOrbs === 'function')
+            ? MC.CombatAI.splitXpOrbs(xpAmount)
+            : [xpAmount];
+          for (var xi = 0; xi < xpOrbs.length; xi++) {
+            this.spawnXP(mob.x + randRange(-0.2, 0.2), mob.y + 0.45, mob.z + randRange(-0.2, 0.2), xpOrbs[xi]);
+          }
         }
         if (o.fromPlayer !== false) {
           emitAdvancement('mob_kill', {
@@ -4036,6 +4136,19 @@
     var exOpts = opts || {};
     var ignoreMob = exOpts.ignoreMob || null;
     var breakHardBlocks = !!exOpts.breakHardBlocks;
+
+    if (!breakHardBlocks && world && MC.BlockPhysics && typeof MC.BlockPhysics.executeExplosion === 'function') {
+      MC.BlockPhysics.executeExplosion(world, x, y, z, rad, {
+        entities: this,
+        player: player,
+        audio: snd,
+        fire: !!exOpts.fire,
+        ignoreMob: ignoreMob
+      }, MC.BlockPhysics.defaultEngine);
+      this.spawnExplosion(x, y, z);
+      callAudioAt(snd, 'playExplosion', x, y, z, { maxDist: 64 });
+      return;
+    }
 
     if (!breakHardBlocks && world && typeof world.explode === 'function') {
       world.explode(x, y, z, rad, this);
@@ -4969,9 +5082,14 @@
       // Death tip-over animation before removal!
       if (!m.alive) {
         if (m.dying && m.y >= -16) {
-          m.deathTimer += dt;
-          m.deathProgress = clamp(m.deathTimer / (m.deathDuration || 0.75), 0, 1);
-          m.hurtFlash = Math.max(0.35, 1.0 - m.deathProgress * 0.5);
+          var animDeath = (MC.CombatAI && typeof MC.CombatAI.updateMobAnimation === 'function')
+            ? MC.CombatAI.updateMobAnimation(m, dt, [m.x, m.y, m.z], null)
+            : null;
+          if (!animDeath) {
+            m.deathTimer += dt;
+            m.deathProgress = clamp(m.deathTimer / (m.deathDuration || 1.0), 0, 1);
+            m.hurtFlash = Math.max(0.35, 1.0 - m.deathProgress * 0.5);
+          }
           if (m.type === 'ender_dragon' || m.type === 'wither') {
             m.y += dt * 1.4;
             if (Math.random() < dt * 12) {
@@ -4986,8 +5104,11 @@
             m.vy = Math.max(TERMINAL_VEL, m.vy - GRAVITY * dt);
             moveAABB(world, m, dt, false);
           }
-          if (m.deathTimer >= (m.deathDuration || 0.75)) {
-            this.spawnDeathPoof(m.x, m.y + m.h * 0.4, m.z);
+          var deathDone = animDeath ? !!animDeath.deathFinished : (m.deathTimer >= (m.deathDuration || 1.0));
+          if (deathDone) {
+            if (!animDeath || animDeath.shouldEmitDeathPoof) {
+              this.spawnDeathPoof(m.x, m.y + m.h * 0.4, m.z);
+            }
             m.dying = false;
             this.mobs.splice(i, 1);
           }
@@ -5033,8 +5154,16 @@
       if (m._stepJumpTimer > 0) m._stepJumpTimer = Math.max(0, m._stepJumpTimer - dt);
 
       // Anti-stuck penetration failsafe: if mob ever overlaps solid blocks, recover cleanly in 1 tick
+      var prevMobPos = [m.x, m.y, m.z];
       if (world && m.type !== 'ender_dragon') {
         resolveStuckPenetration(world, m);
+        if (MC.CombatAI && typeof MC.CombatAI.updateMobSuffocation === 'function') {
+          var selfEnt = this;
+          MC.CombatAI.updateMobSuffocation(world, m, dt, function (ent, suffDmg) {
+            selfEnt.damageMob(ent, suffDmg, null, audio, { bypassIFrames: true, fromPlayer: false });
+          });
+          if (!m.alive) continue;
+        }
       }
 
       // Ambient spatial mob vocalizations
@@ -5064,6 +5193,7 @@
       }
 
       var inLava = isLavaBlock(world, m.x, m.y + 0.2, m.z);
+      m.inLava = inLava;
       if (inLava && !m.fireImmune) {
         m.fireTimer = Math.max(m.fireTimer, 3.0);
       }
@@ -5099,6 +5229,9 @@
       // AI Decision
       var desiredSpeed = 0;
       var customJump = false;
+      var aiLookTarget = null;
+      var aiNavRes = null;
+      var skelMoveYaw = null;
       m.headPitch *= Math.max(0, 1 - dt * 5);
       m.climbing = false;
 
@@ -5398,14 +5531,18 @@
           desiredSpeed = (m.sniffTimer > 0 || !m.wanderMoving) ? 0 : m.speed * 0.55;
         }
       } else if (m.passive) {
-        // Breeding partner seek & baby birth!
         var partner = this._findBreedPartner(m);
-        if (partner) {
-          var bdx = partner.x - m.x, bdz = partner.z - m.z;
-          var bDist = Math.hypot(bdx, partner.y - m.y, bdz);
-          m.targetYaw = Math.atan2(bdx, -bdz);
-          desiredSpeed = m.speed * 1.1;
-          if (bDist < 2.2) {
+        if (MC.CombatAI && typeof MC.CombatAI.updatePassiveAnimalAI === 'function') {
+          var pAi = MC.CombatAI.updatePassiveAnimalAI(world, m, player, partner, dt);
+          desiredSpeed = pAi.desiredSpeed;
+          m.targetYaw = pAi.targetYaw;
+          if (pAi.lookTarget) aiLookTarget = pAi.lookTarget;
+          if (pAi.mode === 'graze') m.headPitch = -0.55;
+          if (pAi.goalPos && world && typeof MC.CombatAI.updateMobNavigation === 'function') {
+            aiNavRes = MC.CombatAI.updateMobNavigation(world, m, pAi.goalPos, dt);
+            if (aiNavRes) m.targetYaw = aiNavRes.yaw;
+          }
+          if (pAi.canBreedNow && partner) {
             m.loveTimer = 0;
             partner.loveTimer = 0;
             m.breedCooldown = 60.0;
@@ -5423,6 +5560,31 @@
             this.spawnHeartParticles(mx, my + 0.8, mz, 9);
             this.spawnXP(mx, my + 0.5, mz, randInt(1, 5));
             callAudioAt(audio, 'playBreedHearts', mx, my + 0.8, mz);
+            emitAdvancement('breed_animal', { type: m.type });
+          }
+        } else if (partner) {
+          var bdx = partner.x - m.x, bdz = partner.z - m.z;
+          var bDist = Math.hypot(bdx, partner.y - m.y, bdz);
+          m.targetYaw = Math.atan2(bdx, -bdz);
+          desiredSpeed = m.speed * 1.1;
+          if (bDist < 2.2) {
+            m.loveTimer = 0;
+            partner.loveTimer = 0;
+            m.breedCooldown = 60.0;
+            partner.breedCooldown = 60.0;
+            var mx2 = (m.x + partner.x) * 0.5;
+            var my2 = Math.max(m.y, partner.y);
+            var mz2 = (m.z + partner.z) * 0.5;
+            var babyDims2 = getMobSpawnDimensions(m.type, { isBaby: true });
+            if (world && !isAABBFree(world, mx2, my2, mz2, babyDims2.hw, babyDims2.h)) {
+              mx2 = m.x;
+              my2 = m.y;
+              mz2 = m.z;
+            }
+            this.spawnMob(m.type, mx2, my2, mz2, { isBaby: true });
+            this.spawnHeartParticles(mx2, my2 + 0.8, mz2, 9);
+            this.spawnXP(mx2, my2 + 0.5, mz2, randInt(1, 5));
+            callAudioAt(audio, 'playBreedHearts', mx2, my2 + 0.8, mz2);
             emitAdvancement('breed_animal', { type: m.type });
           }
         } else if (m.panicTimer > 0) {
@@ -5466,22 +5628,33 @@
         }
       } else {
         // Hostile & Neutral-Hostile Mob AI
-        var aggro = targetable && distToPlayer <= m.chaseDist * detectScale;
+        var sense = (MC.CombatAI && typeof MC.CombatAI.evaluateHostileAggro === 'function')
+          ? MC.CombatAI.evaluateHostileAggro(world, m, playerPos, targetable, dt, detectScale)
+          : { aggro: targetable && distToPlayer <= m.chaseDist * detectScale, hasLOS: true, dist: distToPlayer, targetPos: playerPos };
+        var aggro = sense.aggro;
 
-        // Enderman gaze-triggered aggro (player crosshair within ~7-8 deg cone of head)
+        // Enderman gaze-triggered aggro (with solid-wall LOS & pumpkin immunity)
         if (m.type === 'enderman') {
           if (Math.random() < dt * 2.5) {
             this.spawnPortalParticle(m.x + randRange(-0.4, 0.4), m.y + randRange(0.5, 2.6), m.z + randRange(-0.4, 0.4));
           }
-          if (!m.angry && targetable && playerLook && distToPlayer <= 28 * detectScale && distToPlayer > 1.5) {
-            var toHeadX = m.x - playerPos[0];
-            var toHeadY = (m.y + 2.55) - (playerPos[1] + 1.62);
-            var toHeadZ = m.z - playerPos[2];
-            var thLen = Math.hypot(toHeadX, toHeadY, toHeadZ) || 1;
-            var dot = (toHeadX / thLen) * playerLook[0] + (toHeadY / thLen) * playerLook[1] + (toHeadZ / thLen) * playerLook[2];
-            if (dot >= 0.990) { // ~8 deg cone around exact 7 deg gaze
-              m.angry = true;
-              m.screaming = true;
+          if (!m.angry && targetable && playerLook) {
+            var stared = false;
+            if (MC.CombatAI && typeof MC.CombatAI.checkEndermanStare === 'function') {
+              stared = MC.CombatAI.checkEndermanStare(world, m, player, playerPos, playerLook, dt);
+            } else if (distToPlayer <= 28 * detectScale && distToPlayer > 1.5) {
+              var toHeadX = m.x - playerPos[0];
+              var toHeadY = (m.y + 2.55) - (playerPos[1] + 1.62);
+              var toHeadZ = m.z - playerPos[2];
+              var thLen = Math.hypot(toHeadX, toHeadY, toHeadZ) || 1;
+              var dot = (toHeadX / thLen) * playerLook[0] + (toHeadY / thLen) * playerLook[1] + (toHeadZ / thLen) * playerLook[2];
+              if (dot >= 0.990) {
+                m.angry = true;
+                m.screaming = true;
+                stared = true;
+              }
+            }
+            if (stared) {
               playMobSfx(audio, 'enderman', 'attack', m.x, m.y + 2.4, m.z);
             }
           }
@@ -5500,7 +5673,36 @@
         }
 
         if (m.type === 'creeper') {
-          if (m.fusing) {
+          if (MC.CombatAI && typeof MC.CombatAI.updateCreeperAI === 'function') {
+            var cRes = MC.CombatAI.updateCreeperAI(world, m, playerPos, targetable, dt, detectScale);
+            if (cRes.exploded) {
+              m.alive = false;
+              this.mobs.splice(i, 1);
+              this.triggerExplosion(world, m.x, m.y + 0.85, m.z, m.charged ? 6.0 : 3.0, player, audio);
+              continue;
+            }
+            if (cRes.ignitedNow) {
+              callAudioAt(audio, 'playFuse', m.x, m.y + 1.0, m.z);
+            }
+            if (m.fusing && playerPos) {
+              m.targetYaw = Math.atan2(pdx, -pdz);
+              desiredSpeed = 0;
+            } else if (cRes.goalPos) {
+              desiredSpeed = cRes.desiredSpeed;
+              aiNavRes = world && typeof MC.CombatAI.updateMobNavigation === 'function'
+                ? MC.CombatAI.updateMobNavigation(world, m, cRes.goalPos, dt)
+                : null;
+              m.targetYaw = aiNavRes ? aiNavRes.yaw : Math.atan2(pdx, -pdz);
+            } else {
+              m.aiTimer -= dt;
+              if (m.aiTimer <= 0) {
+                m.wanderMoving = Math.random() < 0.6;
+                m.targetYaw = Math.random() * TWO_PI;
+                m.aiTimer = randRange(2.0, 4.5);
+              }
+              desiredSpeed = m.wanderMoving ? m.speed * 0.55 : 0;
+            }
+          } else if (m.fusing) {
             if (!targetable || distToPlayer > 5.5) {
               m.fusing = false;
               m.fuseTimer = 0;
@@ -5534,7 +5736,42 @@
             desiredSpeed = m.wanderMoving ? m.speed * 0.55 : 0;
           }
         } else if (m.type === 'skeleton') {
-          if (aggro) {
+          if (MC.CombatAI && typeof MC.CombatAI.updateSkeletonAI === 'function') {
+            var pVel = player ? [player.vx || 0, player.vy || 0, player.vz || 0] : null;
+            var skRes = MC.CombatAI.updateSkeletonAI(world, m, playerPos, pVel, targetable, dt, detectScale);
+            if (skRes.aggro) {
+              var hDistS = Math.hypot(pdx, pdz);
+              m.headPitch = clamp(Math.atan2(pdy + 0.4, Math.max(0.5, hDistS)), -0.7, 0.7);
+              desiredSpeed = skRes.desiredSpeed;
+              if (skRes.goalPos && world && typeof MC.CombatAI.updateMobNavigation === 'function') {
+                aiNavRes = MC.CombatAI.updateMobNavigation(world, m, skRes.goalPos, dt);
+                m.targetYaw = aiNavRes ? aiNavRes.yaw : skRes.faceYaw;
+              } else {
+                m.targetYaw = skRes.faceYaw;
+                skelMoveYaw = skRes.moveYaw;
+              }
+              if (skRes.shouldFire && skRes.shot) {
+                var skOrg = skRes.shot.origin || [m.x + Math.sin(m.yaw) * 0.45, m.y + 1.45, m.z - Math.cos(m.yaw) * 0.45];
+                var skArrow2 = this.spawnArrow(
+                  skOrg[0], skOrg[1], skOrg[2],
+                  skRes.shot.vx, skRes.shot.vy, skRes.shot.vz,
+                  'skeleton',
+                  m.attackDmg
+                );
+                skArrow2.shooterId = m.id;
+                skArrow2.pickupable = false;
+                callAudioAt(audio, 'playBowShoot', m.x, m.y + 1.4, m.z);
+              }
+            } else {
+              m.aiTimer -= dt;
+              if (m.aiTimer <= 0) {
+                m.wanderMoving = Math.random() < 0.6;
+                m.targetYaw = Math.random() * TWO_PI;
+                m.aiTimer = randRange(2.0, 4.5);
+              }
+              desiredSpeed = m.wanderMoving ? m.speed * 0.55 : 0;
+            }
+          } else if (aggro) {
             m.targetYaw = Math.atan2(pdx, -pdz);
             var hDist = Math.hypot(pdx, pdz);
             m.headPitch = clamp(Math.atan2(pdy + 0.4, Math.max(0.5, hDist)), -0.7, 0.7);
@@ -5653,17 +5890,31 @@
         } else {
           // Melee hostiles: zombie, baby_zombie, chicken_jockey, spider, enderman, zombified_piglin
           if (aggro) {
-            m.targetYaw = Math.atan2(pdx, -pdz);
+            var chaseGoal = sense.targetPos || playerPos;
+            if (world && chaseGoal && MC.CombatAI && typeof MC.CombatAI.updateMobNavigation === 'function') {
+              aiNavRes = MC.CombatAI.updateMobNavigation(world, m, chaseGoal, dt);
+              m.targetYaw = aiNavRes ? aiNavRes.yaw : Math.atan2(pdx, -pdz);
+            } else {
+              m.targetYaw = Math.atan2(pdx, -pdz);
+            }
             desiredSpeed = distToPlayer > 1.0 ? m.speed : 0;
 
             // Spider leap attack!
-            if (m.type === 'spider' && m.onGround && distToPlayer > 2.2 && distToPlayer < 5.2 && m.attackCooldown <= 0) {
-              m.vy = 5.8;
-              m.vx = Math.sin(m.targetYaw) * (m.speed * 1.7);
-              m.vz = -Math.cos(m.targetYaw) * (m.speed * 1.7);
-              m.onGround = false;
-              m.attackCooldown = 0.75;
-              playMobSfx(audio, 'spider', 'attack', m.x, m.y + 0.5, m.z);
+            if (m.type === 'spider') {
+              if (MC.CombatAI && typeof MC.CombatAI.updateSpiderAI === 'function') {
+                var spAi = MC.CombatAI.updateSpiderAI(world, m, playerPos, targetable, dt, isBrightDay, detectScale, false);
+                if (spAi.leaped) {
+                  customJump = true;
+                  playMobSfx(audio, 'spider', 'attack', m.x, m.y + 0.5, m.z);
+                }
+              } else if (m.onGround && distToPlayer > 2.2 && distToPlayer < 5.2 && m.attackCooldown <= 0) {
+                m.vy = 5.8;
+                m.vx = Math.sin(m.targetYaw) * (m.speed * 1.7);
+                m.vz = -Math.cos(m.targetYaw) * (m.speed * 1.7);
+                m.onGround = false;
+                m.attackCooldown = 0.75;
+                playMobSfx(audio, 'spider', 'attack', m.x, m.y + 0.5, m.z);
+              }
             }
 
             // Enderman periodic aggressive blink closer to player
@@ -5672,11 +5923,11 @@
             }
 
             var reach = (m.type === 'enderman' || m.type === 'wither_skeleton') ? 2.15 : (m.type === 'spider' ? 1.85 : 1.75);
-            if (distToPlayer <= reach && m.attackCooldown <= 0) {
+            if (distToPlayer <= reach && m.attackCooldown <= 0 && sense.hasLOS) {
               m.attackCooldown = m.type === 'baby_zombie' || m.type === 'chicken_jockey' ? 0.85 : 1.05;
               m.attackAnim = 1.0;
               var mInv = distToPlayer > 0.01 ? 1 / distToPlayer : 0;
-              applyPlayerDamage(player, m.attackDmg, [pdx * mInv, 0, pdz * mInv], audio, m.type);
+              applyPlayerDamage(player, m.attackDmg, [pdx * mInv, 0, pdz * mInv], audio, m.type, m);
               if (m.type === 'wither_skeleton' && player && typeof player.applyEffect === 'function') {
                 player.applyEffect('wither', 6, 1);
               }
@@ -5743,7 +5994,9 @@
 
       // Compute desired horizontal movement direction (supports retreating Witch & strafing Skeleton)
       var moveYaw = m.yaw;
-      if (m.type === 'skeleton' && targetable && distToPlayer <= 10.0 && m.avoidTimer <= 0) {
+      if (m.type === 'skeleton' && skelMoveYaw !== null && m.avoidTimer <= 0) {
+        moveYaw = skelMoveYaw;
+      } else if (m.type === 'skeleton' && targetable && distToPlayer <= 10.0 && m.avoidTimer <= 0) {
         moveYaw = m.yaw + HALF_PI * m.strafeDir;
       }
       var moveSign = desiredSpeed < 0 ? -1 : 1;
@@ -5777,17 +6030,32 @@
 
       if (!customJump) {
         var accel = (m.onGround || m._stepJumpTimer > 0) ? 12.0 : 4.5;
-        var waterMul = m.inWater ? 0.58 : 1.0;
-        m.vx += (wishDirX * absSpeed * waterMul - m.vx) * Math.min(1, accel * dt);
-        m.vz += (wishDirZ * absSpeed * waterMul - m.vz) * Math.min(1, accel * dt);
+        var fluidMul = m.inLava ? 0.42 : (m.inWater ? 0.58 : 1.0);
+        m.vx += (wishDirX * absSpeed * fluidMul - m.vx) * Math.min(1, accel * dt);
+        m.vz += (wishDirZ * absSpeed * fluidMul - m.vz) * Math.min(1, accel * dt);
       }
 
-      // Gravity, Chicken/Jockey Slow-Fall Wing Flutter, & Water swimming
-      if (m.inWater) {
-        m.vy += 15.0 * dt;
-        if (m.vy > 3.2) m.vy = 3.2;
-        m.vx *= Math.max(0, 1 - 1.5 * dt);
-        m.vz *= Math.max(0, 1 - 1.5 * dt);
+      if (aiNavRes && aiNavRes.needsJump && (m.onGround || m.inWater) && !customJump && m._stepJumpTimer <= 0) {
+        m.vy = 8.8;
+        m.onGround = false;
+        m.grounded = false;
+        m._stepJumpTimer = 0.45;
+      }
+
+      // Gravity, Chicken/Jockey Slow-Fall Wing Flutter, & Water/Lava drag
+      if (m.inLava) {
+        m.vy = Math.max(-2.6, m.vy - GRAVITY * 0.25 * dt);
+        m.vx *= Math.max(0, 1 - 3.5 * dt);
+        m.vz *= Math.max(0, 1 - 3.5 * dt);
+      } else if (m.inWater) {
+        if (MC.CombatAI && typeof MC.CombatAI.computeWaterSwimming === 'function') {
+          MC.CombatAI.computeWaterSwimming(world, m, dt);
+        } else {
+          m.vy += 15.0 * dt;
+          if (m.vy > 3.2) m.vy = 3.2;
+          m.vx *= Math.max(0, 1 - 1.5 * dt);
+          m.vz *= Math.max(0, 1 - 1.5 * dt);
+        }
       } else {
         m.vy = Math.max(TERMINAL_VEL, m.vy - GRAVITY * dt);
         if (m.slowFall && m.vy < -2.2) {
@@ -5887,16 +6155,19 @@
         m.lastCheckZ = m.z;
       }
 
-      // Keep headYaw synced with body yaw so heads align with facing direction
-      m.headYaw = m.yaw;
-
-      // Update limb animation phase
-      var hSpd = Math.hypot(m.vx, m.vz);
-      if (hSpd > 0.15) {
-        m.walkPhase += hSpd * dt * 2.9;
-        m.walkAmp = Math.min(1, m.walkAmp + dt * 6);
+      // Head tracking, body yaw follow & displacement-synced walk animation
+      if (MC.CombatAI && typeof MC.CombatAI.updateMobAnimation === 'function') {
+        var lookAt = aiLookTarget || ((playerPos && distToPlayer <= 10.0) ? [playerPos[0], playerPos[1] + 1.55, playerPos[2]] : null);
+        MC.CombatAI.updateMobAnimation(m, dt, prevMobPos, lookAt);
       } else {
-        m.walkAmp = Math.max(0, m.walkAmp - dt * 5);
+        m.headYaw = m.yaw;
+        var hSpd = Math.hypot(m.vx, m.vz);
+        if (hSpd > 0.15) {
+          m.walkPhase += hSpd * dt * 2.9;
+          m.walkAmp = Math.min(1, m.walkAmp + dt * 6);
+        } else {
+          m.walkAmp = Math.max(0, m.walkAmp - dt * 5);
+        }
       }
     }
 
@@ -5951,26 +6222,35 @@
         continue;
       }
 
-      // Magnetic pickup toward player within 2.0 blocks
+      // Magnetic pickup toward player body AABB (reaches floor drops and 1-block-deep holes)
       var magnetized = false;
-      if (playerPos && d.pickupDelay <= 0) {
+      if (playerPos && d.pickupDelay <= 0 && !(player && player.dead) && canPlayerAcceptDrop(player, d)) {
         var tx = playerPos[0];
-        var ty = playerPos[1] + 0.9;
         var tz = playerPos[2];
+        var pyMin = playerPos[1];
+        var pyMax = pyMin + 1.8;
+        var dropH = d.h || 0.30;
         var dx = tx - d.x;
-        var dy = ty - d.y;
         var dz = tz - d.z;
-        var dist = Math.hypot(dx, dy, dz);
+        var hDist = Math.hypot(dx, dz);
+        var vGap = 0;
+        if (d.y + dropH < pyMin) vGap = pyMin - (d.y + dropH);
+        else if (d.y > pyMax) vGap = d.y - pyMax;
+        var boxDist = Math.hypot(hDist, vGap);
 
-        if (dist <= 2.0) {
+        if (boxDist <= 2.25) {
           magnetized = true;
-          var pull = 12.0 + (2.0 - dist) * 14.0;
+          // Aim above floor lip when the drop sits in a hole below the player's feet
+          var ty = d.y < pyMin + 0.1 ? (pyMin + 0.55) : clamp(d.y + dropH * 0.5, pyMin + 0.35, pyMin + 1.25);
+          var dy = ty - d.y;
+          var dist = Math.hypot(dx, dy, dz);
+          var pull = 12.0 + (2.25 - boxDist) * 14.0;
           var inv = dist > 0.001 ? 1 / dist : 0;
           d.vx += (dx * inv * pull - d.vx) * Math.min(1, dt * 10);
           d.vy += (dy * inv * pull - d.vy) * Math.min(1, dt * 10);
           d.vz += (dz * inv * pull - d.vz) * Math.min(1, dt * 10);
 
-          if (dist <= 0.78) {
+          if (boxDist <= 0.85) {
             var added = addToPlayerInventory(player, d.itemId, d.count, d.enchants, d.customName, d.durability);
             if (added > 0) {
               d.count -= added;
@@ -5999,16 +6279,17 @@
       moveAABB(world, d, dt, false);
     }
 
-    // Merge nearby identical drops to keep clutter low
+    // Merge nearby identical drops to keep clutter low (respecting per-item maxStack)
     for (var a = 0; a < this.drops.length; a++) {
       var da = this.drops[a];
-      if (!da.alive || da.count >= 64 || da.enchants || da.customName) continue;
+      var maxStackA = getItemMaxStack(da.itemId);
+      if (!da.alive || da.count >= maxStackA || da.enchants || da.customName || typeof da.durability === 'number') continue;
       for (var b = a + 1; b < this.drops.length; b++) {
         var db = this.drops[b];
-        if (!db.alive || db.itemId !== da.itemId || db.count >= 64 || db.enchants || db.customName) continue;
+        if (!db.alive || db.itemId !== da.itemId || db.count >= maxStackA || db.enchants || db.customName || typeof db.durability === 'number') continue;
         var md = Math.hypot(da.x - db.x, da.y - db.y, da.z - db.z);
         if (md < 0.85) {
-          var move = Math.min(db.count, 64 - da.count);
+          var move = Math.min(db.count, maxStackA - da.count);
           da.count += move;
           db.count -= move;
           if (db.count <= 0) db.alive = false;
@@ -6149,6 +6430,11 @@
   };
 
   EntityManager.prototype._updateArrows = function (dt, world, player, playerPos, audio) {
+    var I = getItems();
+    var arrowGravity = (MC.CombatAI && MC.CombatAI.ARROW_GRAVITY) ? MC.CombatAI.ARROW_GRAVITY : 19.6;
+    var airDrag = (MC.CombatAI && MC.CombatAI.ARROW_AIR_DRAG) ? MC.CombatAI.ARROW_AIR_DRAG : 0.25;
+    var waterDrag = (MC.CombatAI && MC.CombatAI.ARROW_WATER_DRAG) ? MC.CombatAI.ARROW_WATER_DRAG : 4.2;
+
     for (var i = this.arrows.length - 1; i >= 0; i--) {
       var a = this.arrows[i];
       a.age += dt;
@@ -6156,19 +6442,46 @@
         this.arrows.splice(i, 1);
         continue;
       }
+      if ((a.shakeTimer || 0) > 0) {
+        a.shakeTimer = Math.max(0, a.shakeTimer - dt);
+      }
 
-      if (a.stuck) continue;
+      var isPlayerArrow = (a.owner === 'player' || !!a.fromPlayer);
+      var pickupable = a.pickupable !== undefined ? !!a.pickupable : isPlayerArrow;
 
-      a.vy -= 14.0 * dt;
+      if (a.stuck) {
+        // Unstick if supporting block was broken
+        if (a.stuckBlock && world && !isSolidBlock(world, a.stuckBlock[0] + 0.5, a.stuckBlock[1] + 0.5, a.stuckBlock[2] + 0.5)) {
+          a.stuck = false;
+          a.stuckBlock = null;
+          a.vx = 0; a.vy = -0.5; a.vz = 0;
+        } else if (pickupable && playerPos && player && !player.dead && a.age >= 0.2) {
+          var pDist = Math.hypot(playerPos[0] - a.x, (playerPos[1] + 0.85) - a.y, playerPos[2] - a.z);
+          if (pDist <= 1.35) {
+            var picked = (player.gameMode === 'creative') || (addToPlayerInventory(player, I.ARROW || 137, 1) > 0);
+            if (picked) {
+              callAudio(audio, 'playPickup');
+              a.alive = false;
+              this.arrows.splice(i, 1);
+            }
+          }
+        }
+        continue;
+      }
+
+      var arrowInWater = isWaterBlock(world, a.x, a.y, a.z);
+      var drag = Math.exp(-(arrowInWater ? waterDrag : airDrag) * dt);
+      a.vx *= drag;
+      a.vy = a.vy * drag - arrowGravity * dt;
+      a.vz *= drag;
       var moveX = a.vx * dt;
       var moveY = a.vy * dt;
       var moveZ = a.vz * dt;
       var moveDist = Math.hypot(moveX, moveY, moveZ);
-      var steps = Math.max(1, Math.min(12, Math.ceil(moveDist / 0.25)));
+      var steps = Math.max(1, Math.min(16, Math.ceil(moveDist / 0.22)));
       var sx = moveX / steps;
       var sy = moveY / steps;
       var sz = moveZ / steps;
-      var isPlayerArrow = (a.owner === 'player' || !!a.fromPlayer);
       var removed = false;
 
       for (var st = 0; st < steps; st++) {
@@ -6182,7 +6495,7 @@
               Math.abs(nz - playerPos[2]) < 0.48 &&
               ny >= playerPos[1] && ny <= playerPos[1] + 1.85) {
             var spd = Math.hypot(a.vx, a.vz) || 1;
-            applyPlayerDamage(player, a.damage, [a.vx / spd, 0, a.vz / spd], audio, 'arrow');
+            applyPlayerDamage(player, a.damage, [a.vx / spd, 0, a.vz / spd], audio, 'arrow', [a.x - a.vx * 0.25, a.y, a.z - a.vz * 0.25]);
             this._spawnArrowHitParticles(nx, ny, nz);
             if (player && player.lastHitBlocked) {
               // Reflect blocked arrow off the shield!
@@ -6194,6 +6507,7 @@
               a.z = nz + (a.vz >= 0 ? 0.25 : -0.25);
               a.owner = 'player';
               a.fromPlayer = true;
+              a.pickupable = false;
               a.damage = Math.max(2, a.damage * 0.5);
               a.age = Math.max(a.age, 4.0);
               break;
@@ -6278,7 +6592,8 @@
               this.damageMob(m, a.damage, [a.vx / mSpd, 0, a.vz / mSpd], audio, {
                 attacker: player,
                 isArrow: true,
-                weapon: 'bow'
+                weapon: 'bow',
+                crit: !!a.isCrit
               });
               emitAdvancement('shoot_bow', { target: m.type });
               this._spawnArrowHitParticles(nx, ny, nz);
@@ -6292,10 +6607,15 @@
           if (hitMob) break;
         }
 
-        // Hit solid block -> stick briefly & emit vibration for Warden/Sculk
+        // Hit solid block -> stick with preserved impact orientation & shake, emit vibration for Warden/Sculk
         if (isSolidBlock(world, nx, ny, nz)) {
           a.stuck = true;
-          a.age = Math.max(a.age, a.maxAge - 3.0);
+          a.stuckBlock = [Math.floor(nx), Math.floor(ny), Math.floor(nz)];
+          a.shakeTimer = 0.35;
+          a.stuckYaw = Math.atan2(a.vx, -a.vz);
+          a.stuckPitch = Math.atan2(a.vy, Math.hypot(a.vx, a.vz) || 0.001);
+          a.vx = 0; a.vy = 0; a.vz = 0;
+          a.maxAge = Math.max(a.maxAge || 60.0, a.age + 60.0);
           this.notifyVibration(nx, ny, nz, 1.15, 'arrow');
           break;
         }
@@ -7797,15 +8117,18 @@
     }
   };
 
-  EntityManager.prototype.getRenderBoxes = function (world) {
+  EntityManager.prototype.getRenderBoxes = function (world, skipModeledEntities) {
     var activeWorld = world || this.world;
-    var out = [];
+    var out = this._renderBoxOut || (this._renderBoxOut = []);
+    out.length = 0;
 
-    // 1. Mobs (alive + dying tip-over animation)
-    for (var i = 0; i < this.mobs.length; i++) {
-      var m = this.mobs[i];
-      if (!m.alive && !m.dying) continue;
-      this._emitMobBoxes(out, m, activeWorld);
+    // 1. Mobs (skip fallback boxes when MC.Models renders articulated models)
+    if (!skipModeledEntities) {
+      for (var i = 0; i < this.mobs.length; i++) {
+        var m = this.mobs[i];
+        if (!m.alive && !m.dying) continue;
+        this._emitMobBoxes(out, m, activeWorld);
+      }
     }
 
     // 2. 3D Dropped Items (spinning + bobbing voxel cubes)
@@ -7869,17 +8192,18 @@
       var a = this.arrows[aIdx];
       if (!a.alive) continue;
       var hLen = Math.hypot(a.vx, a.vz) || 0.001;
-      var aYaw = Math.atan2(a.vx, -a.vz);
-      var aPitch = Math.atan2(a.vy, hLen);
+      var aYaw = a.stuck && typeof a.stuckYaw === 'number' ? a.stuckYaw : Math.atan2(a.vx, -a.vz);
+      var aPitch = a.stuck && typeof a.stuckPitch === 'number' ? a.stuckPitch : Math.atan2(a.vy, hLen);
+      var shake = (a.shakeTimer || 0) > 0 ? Math.sin(a.shakeTimer * 60.0) * 0.12 * a.shakeTimer : 0;
       var aLight = samplePackedLight(activeWorld, a.x, a.y, a.z);
       out.push({
         kind: 'arrow',
         pos: [a.x, a.y, a.z],
         size: [0.055, 0.055, 0.62],
         rotY: -aYaw,
-        rotX: aPitch,
+        rotX: aPitch + shake,
         rotZ: 0,
-        color: [0.56, 0.38, 0.18, 1],
+        color: a.isCrit ? [0.95, 0.85, 0.42, 1] : [0.56, 0.38, 0.18, 1],
         light: aLight,
         flash: 0
       });
@@ -7926,116 +8250,119 @@
       });
     }
 
-    // 4c. Oak Boats (fallback boxes)
-    for (var bIdx = 0; bIdx < this.boats.length; bIdx++) {
-      var bt = this.boats[bIdx];
-      if (!bt.alive) continue;
-      var bLight = samplePackedLight(activeWorld, bt.x, bt.y + 0.3, bt.z);
-      out.push({
-        kind: 'boat',
-        isBoat: true,
-        pos: [bt.x, bt.y + 0.25, bt.z],
-        size: [1.35, 0.45, 1.55],
-        rotY: -bt.yaw,
-        rotX: 0,
-        rotZ: 0,
-        color: [0.64, 0.48, 0.28, 1],
-        light: bLight,
-        flash: 0
-      });
-    }
+    // 4c..4h. Modeled entities fallback boxes (skip when MC.Models renders articulated models)
+    if (!skipModeledEntities) {
+      // 4c. Oak Boats (fallback boxes)
+      for (var bIdx = 0; bIdx < this.boats.length; bIdx++) {
+        var bt = this.boats[bIdx];
+        if (!bt.alive) continue;
+        var bLight = samplePackedLight(activeWorld, bt.x, bt.y + 0.3, bt.z);
+        out.push({
+          kind: 'boat',
+          isBoat: true,
+          pos: [bt.x, bt.y + 0.25, bt.z],
+          size: [1.35, 0.45, 1.55],
+          rotY: -bt.yaw,
+          rotX: 0,
+          rotZ: 0,
+          color: [0.64, 0.48, 0.28, 1],
+          light: bLight,
+          flash: 0
+        });
+      }
 
-    // 4d. End Crystals (fallback boxes)
-    for (var cIdx = 0; cIdx < this.endCrystals.length; cIdx++) {
-      var cr = this.endCrystals[cIdx];
-      if (!cr.alive) continue;
-      var cBob = Math.sin(cr.phase) * 0.25;
-      out.push({
-        kind: 'crystal',
-        isCrystal: true,
-        pos: [cr.x, cr.y + 0.85 + cBob, cr.z],
-        size: [0.85, 0.85, 0.85],
-        rotY: cr.spin,
-        rotX: cr.spin * 0.7,
-        rotZ: 0,
-        color: [0.88, 0.34, 0.98, 0.92],
-        light: 255,
-        flash: 0
-      });
-    }
+      // 4d. End Crystals (fallback boxes)
+      for (var cIdx = 0; cIdx < this.endCrystals.length; cIdx++) {
+        var cr = this.endCrystals[cIdx];
+        if (!cr.alive) continue;
+        var cBob = Math.sin(cr.phase) * 0.25;
+        out.push({
+          kind: 'crystal',
+          isCrystal: true,
+          pos: [cr.x, cr.y + 0.85 + cBob, cr.z],
+          size: [0.85, 0.85, 0.85],
+          rotY: cr.spin,
+          rotX: cr.spin * 0.7,
+          rotZ: 0,
+          color: [0.88, 0.34, 0.98, 0.92],
+          light: 255,
+          flash: 0
+        });
+      }
 
-    // 4e. Wither Skulls (fallback boxes)
-    for (var wsIdx = 0; wsIdx < this.witherSkulls.length; wsIdx++) {
-      var ws = this.witherSkulls[wsIdx];
-      if (!ws.alive) continue;
-      out.push({
-        kind: 'wither_skull',
-        isWitherSkull: true,
-        pos: [ws.x, ws.y, ws.z],
-        size: [0.42, 0.42, 0.42],
-        rotY: -ws.yaw,
-        rotX: ws.pitch,
-        rotZ: 0,
-        color: ws.isBlue ? [0.42, 0.74, 1.0, 0.95] : [0.16, 0.15, 0.18, 1],
-        light: ws.isBlue ? 255 : samplePackedLight(activeWorld, ws.x, ws.y, ws.z),
-        flash: 0
-      });
-    }
+      // 4e. Wither Skulls (fallback boxes)
+      for (var wsIdx = 0; wsIdx < this.witherSkulls.length; wsIdx++) {
+        var ws = this.witherSkulls[wsIdx];
+        if (!ws.alive) continue;
+        out.push({
+          kind: 'wither_skull',
+          isWitherSkull: true,
+          pos: [ws.x, ws.y, ws.z],
+          size: [0.42, 0.42, 0.42],
+          rotY: -ws.yaw,
+          rotX: ws.pitch,
+          rotZ: 0,
+          color: ws.isBlue ? [0.42, 0.74, 1.0, 0.95] : [0.16, 0.15, 0.18, 1],
+          light: ws.isBlue ? 255 : samplePackedLight(activeWorld, ws.x, ws.y, ws.z),
+          flash: 0
+        });
+      }
 
-    // 4f. Minecarts (fallback boxes)
-    for (var mcIdx = 0; mcIdx < this.minecarts.length; mcIdx++) {
-      var mc = this.minecarts[mcIdx];
-      if (!mc.alive) continue;
-      var mcLight = samplePackedLight(activeWorld, mc.x, mc.y + 0.35, mc.z);
-      out.push({
-        kind: 'minecart',
-        isMinecart: true,
-        pos: [mc.x, mc.y + 0.35, mc.z],
-        size: [0.98, 0.62, 1.24],
-        rotY: -mc.yaw,
-        rotX: mc.pitch || 0,
-        rotZ: 0,
-        color: [0.48, 0.50, 0.54, 1],
-        light: mcLight,
-        flash: 0
-      });
-    }
+      // 4f. Minecarts (fallback boxes)
+      for (var mcIdx = 0; mcIdx < this.minecarts.length; mcIdx++) {
+        var mc = this.minecarts[mcIdx];
+        if (!mc.alive) continue;
+        var mcLight = samplePackedLight(activeWorld, mc.x, mc.y + 0.35, mc.z);
+        out.push({
+          kind: 'minecart',
+          isMinecart: true,
+          pos: [mc.x, mc.y + 0.35, mc.z],
+          size: [0.98, 0.62, 1.24],
+          rotY: -mc.yaw,
+          rotX: mc.pitch || 0,
+          rotZ: 0,
+          color: [0.48, 0.50, 0.54, 1],
+          light: mcLight,
+          flash: 0
+        });
+      }
 
-    // 4g. Thrown Eyes of Ender (fallback boxes)
-    for (var eyIdx = 0; eyIdx < this.thrownEyes.length; eyIdx++) {
-      var ey = this.thrownEyes[eyIdx];
-      if (!ey.alive) continue;
-      out.push({
-        kind: 'thrown_eye',
-        isThrownEye: true,
-        pos: [ey.x, ey.y, ey.z],
-        size: [0.32, 0.32, 0.32],
-        rotY: ey.spin,
-        rotX: ey.spin * 0.5,
-        rotZ: 0,
-        color: [0.18, 0.88, 0.68, 0.96],
-        light: 255,
-        flash: 0
-      });
-    }
+      // 4g. Thrown Eyes of Ender (fallback boxes)
+      for (var eyIdx = 0; eyIdx < this.thrownEyes.length; eyIdx++) {
+        var ey = this.thrownEyes[eyIdx];
+        if (!ey.alive) continue;
+        out.push({
+          kind: 'thrown_eye',
+          isThrownEye: true,
+          pos: [ey.x, ey.y, ey.z],
+          size: [0.32, 0.32, 0.32],
+          rotY: ey.spin,
+          rotX: ey.spin * 0.5,
+          rotZ: 0,
+          color: [0.18, 0.88, 0.68, 0.96],
+          light: 255,
+          flash: 0
+        });
+      }
 
-    // 4h. Fishing Bobbers (fallback boxes)
-    for (var fbIdx = 0; fbIdx < this.bobbers.length; fbIdx++) {
-      var fb = this.bobbers[fbIdx];
-      if (!fb.alive) continue;
-      var fbLight = samplePackedLight(activeWorld, fb.x, fb.y + 0.15, fb.z);
-      out.push({
-        kind: 'bobber',
-        isBobber: true,
-        pos: [fb.x, fb.y + 0.10, fb.z],
-        size: [0.22, 0.22, 0.22],
-        rotY: 0,
-        rotX: 0,
-        rotZ: 0,
-        color: fb.state === 'biting' ? [1.0, 0.22, 0.18, 1] : [0.95, 0.28, 0.24, 1],
-        light: fbLight,
-        flash: 0
-      });
+      // 4h. Fishing Bobbers (fallback boxes)
+      for (var fbIdx = 0; fbIdx < this.bobbers.length; fbIdx++) {
+        var fb = this.bobbers[fbIdx];
+        if (!fb.alive) continue;
+        var fbLight = samplePackedLight(activeWorld, fb.x, fb.y + 0.15, fb.z);
+        out.push({
+          kind: 'bobber',
+          isBobber: true,
+          pos: [fb.x, fb.y + 0.10, fb.z],
+          size: [0.22, 0.22, 0.22],
+          rotY: 0,
+          rotX: 0,
+          rotZ: 0,
+          color: fb.state === 'biting' ? [1.0, 0.22, 0.18, 1] : [0.95, 0.28, 0.24, 1],
+          light: fbLight,
+          flash: 0
+        });
+      }
     }
 
     // 5. Particles

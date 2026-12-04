@@ -25,12 +25,18 @@
   var MOB_REACH = 3.8;
   var DOUBLE_TAP_WINDOW = 0.3;
 
+  var STEP_STRIDE = 1.65;
+  var LIMB_SWING_FREQ = 0.6662;
+  var LIMB_SWING_PER_BLOCK = Math.PI / (STEP_STRIDE * LIMB_SWING_FREQ);
+  var SPRINT_FOV_BOOST = 9.0;
+
   function getBlocks() {
     return MC.BLOCKS || {
       AIR: 0,
       GRASS: 1,
       DIRT: 2,
       COBBLESTONE: 4,
+      ICE: 10,
       WATER: 12,
       LAVA: 13,
       OAK_LOG: 17,
@@ -270,7 +276,7 @@
     347: { disc: 'mellohi', discTitle: 'OpenVoxel - Mellohi' }
   };
 
-  var LOG_BLOCK_SET = { 17: true, 18: true, 19: true, 190: true, 194: true, 199: true, 203: true, 208: true };
+  var LOG_BLOCK_SET = { 14: true, 17: true, 20: true, 190: true, 194: true, 199: true, 203: true, 208: true };
 
   function isRawCampfireFood(id) {
     var I = getItems();
@@ -304,7 +310,7 @@
     if (belowId === (B.SAND || 11) || belowId === (B.RED_SAND || 198) || belowId === (B.GRAVEL || 14) || belowId === (B.SOUL_SAND || 78)) return 'snare';
     if (belowId === (B.GLASS || 20) || belowId === (B.GLASS_PANE || 95) || belowId === (B.GLOWSTONE || 45) || belowId === (B.LANTERN || 91)) return 'hat';
     if (belowId === (B.CLAY || 33) || belowId === (B.BRICKS || 34) || belowId === (B.TERRACOTTA || 197)) return 'flute';
-    if (belowId === (B.ICE || 21) || belowId === (B.SNOW || 22)) return 'chime';
+    if (belowId === (B.ICE || 10) || belowId === (B.SNOW || 22)) return 'chime';
     if (
       LOG_BLOCK_SET[belowId] ||
       belowId === (B.OAK_PLANKS || 5) || belowId === (B.BIRCH_PLANKS || 6) || belowId === (B.SPRUCE_PLANKS || 7) ||
@@ -632,6 +638,11 @@
     return f < 0 ? 0 : (f > 1 ? 1 : f);
   }
 
+  function wrapAngle(a) {
+    var twoPi = Math.PI * 2;
+    return (((a + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+  }
+
   function isInteractiveBlock(blockId) {
     var B = getBlocks();
     return (
@@ -808,6 +819,7 @@
     var hitFluids = (includeFluids && typeof includeFluids === 'object')
       ? !!includeFluids.includeFluids
       : !!includeFluids;
+    var hitFluidSourcesOnly = !!(includeFluids && typeof includeFluids === 'object' && includeFluids.fluidSourcesOnly);
     var len = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (len < 1e-9) return null;
     dx /= len;
@@ -836,7 +848,15 @@
 
     for (var step = 0; step < maxSteps && t <= maxDist; step++) {
       var id = world.getBlock(bx, by, bz);
-      if (id > 0 && (hitFluids || !isFluidBlock(id))) {
+      var fluidHitOk = !isFluidBlock(id) || (
+        hitFluids && (
+          !hitFluidSourcesOnly ||
+          (MC.Fluids && typeof MC.Fluids.canScoopFluid === 'function'
+            ? MC.Fluids.canScoopFluid(world, bx, by, bz)
+            : (typeof world.getMeta === 'function' ? ((world.getMeta(bx, by, bz) & 15) === 0) : true))
+        )
+      );
+      if (id > 0 && fluidHitOk) {
         return {
           x: bx,
           y: by,
@@ -892,7 +912,9 @@
     this.vy = 0;
     this.vz = 0;
     this.yaw = opts.yaw || 0;
+    this.bodyYaw = this.yaw;
     this.pitch = opts.pitch || 0;
+    this.viewBobbing = opts.viewBobbing !== undefined ? !!opts.viewBobbing : true;
 
     this.onGround = false;
     this.inWater = false;
@@ -1027,6 +1049,7 @@
     this.lavaTimer = 0;
     this.exhaustion = 0;
     this.stepDist = 0;
+    this.stepCount = 0;
 
     // Double-tap Space tracking (using deterministic elapsedTime)
     this.elapsedTime = 0;
@@ -1035,11 +1058,23 @@
     this._prevAttackDown = false;
     this._prevUseDown = false;
 
-    // First-person hand animation
+    // Locomotion kinematics & tactile first-person walking feel
+    this.walkDist = 0;
+    this.limbSwing = 0;
+    this.limbSwingAmount = 0;
+    this.airBlend = 0;
     this.walkPhase = 0;
+    this.bobPhase = 0;
     this.walkAmp = 0;
     this.bobX = 0;
     this.bobY = 0;
+    this.bobRoll = 0;
+    this.handBobX = 0;
+    this.handBobY = 0;
+    this.landDip = 0;
+    this.landDipVel = 0;
+    this.lastLandImpact = 0;
+    this.sprintFovOffset = 0;
     this.swingProgress = 0;
     this.swinging = false;
   }
@@ -1070,6 +1105,10 @@
   Player.HEIGHT = HEIGHT;
   Player.EYE_HEIGHT = EYE_HEIGHT;
   Player.CROUCH_EYE_HEIGHT = CROUCH_EYE_HEIGHT;
+  Player.STEP_STRIDE = STEP_STRIDE;
+  Player.LIMB_SWING_FREQ = LIMB_SWING_FREQ;
+  Player.LIMB_SWING_PER_BLOCK = LIMB_SWING_PER_BLOCK;
+  Player.SPRINT_FOV_BOOST = SPRINT_FOV_BOOST;
   Player.raycastVoxel = raycastVoxel;
   Player.xpForNextLevel = xpForNextLevel;
 
@@ -1153,6 +1192,9 @@
       maxDurability: off.maxDurability,
       bobX: this.bobX,
       bobY: this.bobY,
+      handBobX: this.handBobX * 0.85,
+      handBobY: this.handBobY * 0.85,
+      landDip: this.landDip,
       light: light,
       isBlocking: !!(this.isBlocking && isOffShield && this.blockingHand !== 'main'),
       blocking: !!(this.isBlocking && isOffShield && this.blockingHand !== 'main')
@@ -1177,6 +1219,9 @@
       equipBob: this.equipBob,
       bobX: this.bobX,
       bobY: this.bobY,
+      handBobX: this.handBobX,
+      handBobY: this.handBobY,
+      landDip: this.landDip,
       light: light,
       bowCharge: this.bowCharge,
       bowDrawing: this.bowDrawing,
@@ -1223,7 +1268,18 @@
       damageTilt: this.damageTilt,
       portalAlpha: this.portalAlpha,
       sleepFade: this.sleepFade,
-      sprinting: this.sprinting
+      sprinting: this.sprinting,
+      bodyYaw: this.bodyYaw,
+      walkDist: this.walkDist,
+      limbSwing: this.limbSwing,
+      limbSwingAmount: this.limbSwingAmount,
+      airBlend: this.airBlend,
+      bobPhase: this.bobPhase,
+      bobX: this.bobX,
+      bobY: this.bobY,
+      bobRoll: this.bobRoll,
+      landDip: this.landDip,
+      sprintFovOffset: this.sprintFovOffset
     };
   };
 
@@ -1282,13 +1338,19 @@
     return false;
   };
 
-  Player.prototype.overlapsBlock = function(bx, by, bz, blockId) {
-    var h = blockId !== undefined ? getBlockHeightById(blockId) : 1.0;
+  Player.prototype.overlapsBlock = function(bx, by, bz, blockId, meta) {
+    var bInfo = blockId !== undefined ? getBlockInfo(blockId) : null;
+    var yMin = by;
+    var yMax = by + (blockId !== undefined ? getBlockHeightById(blockId) : 1.0);
+    if (bInfo && bInfo.slab && ((meta | 0) & 1) === 1) {
+      yMin = by + 0.5;
+      yMax = by + 1.0;
+    }
     return (
       bx < this.x + HALF_W - EPS &&
       bx + 1 > this.x - HALF_W + EPS &&
-      by < this.y + HEIGHT - EPS &&
-      by + h > this.y + EPS &&
+      yMin < this.y + HEIGHT - EPS &&
+      yMax > this.y + EPS &&
       bz < this.z + HALF_W - EPS &&
       bz + 1 > this.z - HALF_W + EPS
     );
@@ -1736,12 +1798,13 @@
     return Math.min(16, total);
   };
 
-  Player.prototype.damage = function(amount, source, audio, knockback) {
+  Player.prototype.damage = function(amount, source, audio, knockback, opts) {
     if (Array.isArray(source)) {
       var origKnockback = knockback;
       knockback = source;
       source = (typeof origKnockback === 'string' && origKnockback) ? origKnockback : 'mob';
     }
+    var dmgOpts = (opts && typeof opts === 'object') ? opts : null;
     if (this.dead || this.gameMode === 'creative') return false;
     if (!isFinite(amount) || amount <= 0) return false;
     if ((source === 'fire' || source === 'lava') && this.hasEffect('fire_resistance')) return false;
@@ -1773,6 +1836,7 @@
         damage: rawAmount,
         source: source,
         knockback: knockback,
+        attackerPos: dmgOpts && dmgOpts.attackerPos ? dmgOpts.attackerPos : null,
         audio: audio,
         inventory: this.gameMode === 'survival' ? this.inventory : null,
         isAxe: source === 'axe' || source === 'vindicator'
@@ -1781,6 +1845,11 @@
         shielded = true;
         this.lastHitBlocked = true;
         effectiveAmount = 0;
+        if (dmgOpts && dmgOpts.attacker && hitRes.attackerKnockback && hitRes.attackerKnockback.length >= 3) {
+          if (typeof dmgOpts.attacker.vx === 'number') dmgOpts.attacker.vx += hitRes.attackerKnockback[0];
+          if (typeof dmgOpts.attacker.vy === 'number') dmgOpts.attacker.vy = Math.max(dmgOpts.attacker.vy, hitRes.attackerKnockback[1]);
+          if (typeof dmgOpts.attacker.vz === 'number') dmgOpts.attacker.vz += hitRes.attackerKnockback[2];
+        }
         if (hitRes.shieldBroken || hitRes.shieldDisabled) {
           this.isBlocking = false;
           this._shieldHeldManual = false;
@@ -1887,7 +1956,7 @@
     this.hurtFlash = shielded ? 0.35 : 1.0;
     this.damageTilt = shielded ? (this._damageTiltSign * 0.3) : this._damageTiltSign;
     this._damageTiltSign = -this._damageTiltSign;
-    this.invulnTimer = 0.45;
+    this.invulnTimer = MC.CombatAI ? MC.CombatAI.PLAYER_INVULN_SEC : 0.50;
 
     if (knockback && knockback.length >= 3) {
       var kbScale = shielded ? 0.25 : 1.0;
@@ -2148,6 +2217,11 @@
     this.lavaTimer = 0;
     this.fireTimer = 0;
     this.burnTimer = 0;
+    this.inWater = false;
+    this.inLava = false;
+    this.headInWater = false;
+    this.headInLava = false;
+    this.inFire = false;
     this.lastDamageSource = null;
     this.inEndPortal = false;
     this.portalTimer = 0;
@@ -2190,7 +2264,7 @@
   // =========================================================================
   // Combat, Mining & Right-Click Interaction
   // =========================================================================
-  Player.prototype._tryAttackMob = function(entities, audio) {
+  Player.prototype._tryAttackMob = function(entities, audio, world) {
     if (!entities) return false;
     if (this.attackCooldown > 0) return false;
 
@@ -2256,7 +2330,10 @@
     }
 
     if (typeof entities.raycastMob !== 'function') return false;
-    var hit = entities.raycastMob(eye, fwd, MOB_REACH);
+    var mobReach = (MC.CombatAI && typeof MC.CombatAI.getPlayerReach === 'function')
+      ? MC.CombatAI.getPlayerReach(this)
+      : (this.gameMode === 'creative' ? 5.0 : 3.0);
+    var hit = entities.raycastMob(eye, fwd, mobReach, world);
     if (!hit) return false;
 
     var mob = hit.mob || hit;
@@ -2281,8 +2358,16 @@
       dmg += sharpLvl * 1.25;
     }
 
-    // Knockback enchantment multiplier
+    // Knockback, Fire Aspect & Looting enchantment levels
     var kbLvl = getEnchantLevel(held, 'knockback');
+    var fireAspectLvl = getEnchantLevel(held, 'fire_aspect');
+    var lootingLvl = getEnchantLevel(held, 'looting');
+
+    // Do NOT reset weapon cooldown or emit crit/sweep if mob is completely immune to this hit (i-frames)
+    if (mob && mob.hurtCooldown > 0 && (dmg * 1.5) <= (mob.lastDamageTaken || 0) + 1e-4) {
+      return false;
+    }
+
     var isCrit = false;
     var kbDir;
     var combatRes = null;
@@ -2316,10 +2401,17 @@
 
     var wasAlive = !(mob.dead || (typeof mob.hp === 'number' && mob.hp <= 0));
     var playedByEntity = false;
+    var dmgOpts = {
+      attacker: this,
+      crit: isCrit,
+      weapon: held ? held.id : null,
+      fireAspectLevel: fireAspectLvl,
+      lootingLevel: lootingLvl
+    };
     if (typeof entities.hitMob === 'function') {
       if (entities.hitMob(mob, dmg, kbDir, this) === false) return false;
     } else if (typeof entities.damageMob === 'function') {
-      if (entities.damageMob(mob, dmg, kbDir, audio) === false) return false;
+      if (entities.damageMob(mob, dmg, kbDir, audio, dmgOpts) === false) return false;
       playedByEntity = true;
     } else if (typeof mob.hurt === 'function') {
       mob.hurt(dmg, kbDir[0] * 6, kbDir[2] * 6);
@@ -2335,12 +2427,12 @@
       emitAdvancement('mob_killed', { type: mob.type || 'mob', mob: mob.type || 'mob' });
     }
 
-    if (isCrit) {
+    if (isCrit && !combatRes) {
       var cx = mob.x !== undefined ? mob.x : (eye[0] + fwd[0] * dist);
       var cy = (mob.y !== undefined ? mob.y : eye[1]) + (mob.height ? mob.height * 0.6 : 0.9);
       var cz = mob.z !== undefined ? mob.z : (eye[2] + fwd[2] * dist);
       spawnEffectParticles(entities, cx, cy, cz, 'crit', 10);
-      if (!combatRes) playSound(audio, ['playCrit', 'playHit'], 'crit');
+      playSound(audio, ['playCrit', 'playHit'], 'crit');
     }
 
     if (this.gameMode === 'survival' && this.inventory && hInfo && hInfo.durability > 0) {
@@ -2458,7 +2550,19 @@
       world.deleteBlockEntity(bx, by, bz);
     }
 
-    setBlockWithMeta(world, bx, by, bz, B.AIR, 0);
+    var hasSilkTouch = getEnchantLevel(held, 'silk_touch') > 0;
+    if (blockId === (B.ICE || 10) && MC.Fluids && typeof MC.Fluids.onIceBroken === 'function') {
+      MC.Fluids.onIceBroken(world, bx, by, bz, {
+        hasSilkTouch: hasSilkTouch,
+        isCreative: this.gameMode === 'creative',
+        entities: entities,
+        audio: audio
+      });
+    } else if (blockId === B.BED && MC.BlockPhysics && typeof MC.BlockPhysics.breakBed === 'function') {
+      MC.BlockPhysics.breakBed(world, bx, by, bz);
+    } else {
+      setBlockWithMeta(world, bx, by, bz, B.AIR, 0);
+    }
 
     // 2-block Doors: remove partner half cleanly
     if (blockId === B.OAK_DOOR_CLOSED || blockId === B.OAK_DOOR_OPEN) {
@@ -2497,7 +2601,7 @@
     emitAdvancement('block_broken', { blockId: blockId, id: blockId });
     if (LOG_BLOCK_SET[blockId]) {
       emitAdvancement('mine_wood', { id: blockId });
-    } else if (blockId === B.DIAMOND_ORE) {
+    } else if (blockId === B.DIAMOND_ORE || blockId === B.DEEPSLATE_DIAMOND_ORE) {
       emitAdvancement('mine_diamond', { id: blockId });
     } else if (blockId === B.DRAGON_EGG) {
       emitAdvancement('dragon_egg', { id: blockId });
@@ -2520,8 +2624,10 @@
         entities.spawnDrop(bx + 0.5, by + 0.5, bz + 0.5, I.NETHER_WART_ITEM || 300, nwCount);
       } else {
         var drop = null;
-        if (MC.Registry && typeof MC.Registry.getBlockDrop === 'function') {
-          drop = MC.Registry.getBlockDrop(blockId, heldId, blockMeta);
+        if (blockId === (B.ICE || 10) && hasSilkTouch) {
+          drop = { id: B.ICE || 10, count: 1 };
+        } else if (MC.Registry && typeof MC.Registry.getBlockDrop === 'function') {
+          drop = MC.Registry.getBlockDrop(blockId, heldId, Math.random, blockMeta);
         } else if (canHarvestBlock(blockId, heldId)) {
           var dropId = blockId;
           var dropCount = 1;
@@ -2546,13 +2652,19 @@
         }
         if (drop && drop.id > 0 && drop.count > 0 && entities && typeof entities.spawnDrop === 'function') {
           entities.spawnDrop(bx + 0.5, by + 0.5, bz + 0.5, drop.id, drop.count);
+        } else if (!drop && bInfo && bInfo.minTier >= 1 && !canHarvestBlock(blockId, heldId)) {
+          var tierNames = ['', 'Wooden', 'Stone', 'Iron', 'Diamond'];
+          var reqTool = bInfo.tool ? (bInfo.tool.charAt(0).toUpperCase() + bInfo.tool.slice(1)) : 'Tool';
+          if (typeof this._lastOnActionbar === 'function') {
+            this._lastOnActionbar('Requires ' + (tierNames[bInfo.minTier] || 'better') + ' ' + reqTool + ' to harvest ' + (bInfo.name || 'block'));
+          }
         }
 
         // Ore mining XP in Survival
         var oreXP = 0;
         if (blockId === B.COAL_ORE) oreXP = 1;
         else if (blockId === B.REDSTONE_ORE || blockId === B.LAPIS_ORE) oreXP = 3;
-        else if (blockId === B.DIAMOND_ORE || blockId === B.EMERALD_ORE) oreXP = 5;
+        else if (blockId === B.DIAMOND_ORE || blockId === B.EMERALD_ORE || blockId === B.DEEPSLATE_DIAMOND_ORE || blockId === B.DEEPSLATE_EMERALD_ORE) oreXP = 5;
         if (oreXP > 0 && drop) {
           if (entities && typeof entities.spawnXP === 'function') {
             entities.spawnXP(bx + 0.5, by + 0.5, bz + 0.5, oreXP);
@@ -2608,7 +2720,7 @@
     if (this.mineCooldown > 0) this.mineCooldown = Math.max(0, this.mineCooldown - dt);
 
     if (attackJustPressed) {
-      if (this._tryAttackMob(entities, audio)) {
+      if (this._tryAttackMob(entities, audio, world)) {
         this.miningBlock = null;
         this.miningProgress = 0;
         this.crackStage = -1;
@@ -2631,6 +2743,9 @@
       this.miningSoundTimer = 0;
       if (attackJustPressed && !this.swinging) {
         this.startSwing();
+        if (this.combatPolish && typeof this.combatPolish.resetCooldown === 'function') {
+          this.combatPolish.resetCooldown(this.inventory ? this.inventory.getSelected() : null);
+        }
       }
       return;
     }
@@ -2695,6 +2810,12 @@
   };
 
   Player.prototype._hasBlockSupport = function(world, blockId, px, py, pz, hit) {
+    if (MC.BlockPhysics && typeof MC.BlockPhysics.canPlaceBlock === 'function') {
+      var metaCheck = typeof this._computePlacementMeta === 'function'
+        ? this._computePlacementMeta(world, blockId, px, py, pz, hit)
+        : 0;
+      return MC.BlockPhysics.canPlaceBlock(world, blockId, px, py, pz, metaCheck, hit);
+    }
     var B = getBlocks();
     if (blockId === B.TORCH || blockId === B.REDSTONE_TORCH) {
       if (hit && hit.ny < 0) return false;
@@ -3396,21 +3517,29 @@
 
     var heldBow = this.inventory ? this.inventory.getSelected() : null;
     var powerLvl = getEnchantLevel(heldBow, 'power');
+    var hasInfinity = getEnchantLevel(heldBow, 'infinity') > 0;
+    var shot = (MC.CombatAI && typeof MC.CombatAI.computeBowShot === 'function')
+      ? MC.CombatAI.computeBowShot(charge, powerLvl, hasInfinity)
+      : { fired: true, speed: 16 + 24 * charge, damage: Math.round(powerLvl > 0 ? (2 + 7 * charge) * (1 + 0.25 * (powerLvl + 1)) : (2 + 7 * charge)), isCrit: charge >= 0.99, pickupable: !hasInfinity };
     var eye = this.getEyePosition();
     var fwd = this.getForward();
-    var speed = 16 + 24 * charge;
-    var baseDmg = 2 + 7 * charge;
-    var dmg = Math.round(powerLvl > 0 ? baseDmg * (1 + 0.25 * (powerLvl + 1)) : baseDmg);
+    var speed = shot.speed;
+    var dmg = shot.damage;
 
     if (entities && typeof entities.spawnPlayerArrow === 'function') {
-      entities.spawnPlayerArrow(eye, fwd, speed, dmg);
+      var firedArrow = entities.spawnPlayerArrow(eye, fwd, speed, dmg);
+      if (firedArrow) {
+        firedArrow.isCrit = !!shot.isCrit;
+        firedArrow.critTrail = !!shot.isCrit;
+        firedArrow.pickupable = !!shot.pickupable;
+      }
     }
 
     playSound(audio, ['playBowRelease', 'playBowShoot'], 'bow');
     emitAdvancement('shoot_bow');
 
     if (this.gameMode === 'survival' && this.inventory) {
-      this.inventory.removeItem(I.ARROW, 1);
+      if (!hasInfinity) this.inventory.removeItem(I.ARROW, 1);
       if (shouldConsumeDurability(heldBow)) {
         var bowRes = this.inventory.damageSelectedTool(1);
         if (bowRes && bowRes.broken) {
@@ -3656,8 +3785,14 @@
       if (hit.blockId === B.BED) {
         var dim = (world && world.dimension) ? world.dimension : 'overworld';
         if (dim === 'nether' || dim === 'end') {
-          setBlockWithMeta(world, hit.x, hit.y, hit.z, B.AIR, 0);
-          if (entities && typeof entities.explode === 'function') {
+          if (MC.BlockPhysics && typeof MC.BlockPhysics.breakBed === 'function') {
+            MC.BlockPhysics.breakBed(world, hit.x, hit.y, hit.z);
+          } else {
+            setBlockWithMeta(world, hit.x, hit.y, hit.z, B.AIR, 0);
+          }
+          if (entities && typeof entities.triggerExplosion === 'function') {
+            entities.triggerExplosion(world, hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, 5.0, this, audio, { fire: true });
+          } else if (entities && typeof entities.explode === 'function') {
             entities.explode(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, 4.2, world, this, audio);
           } else {
             playSound(audio, ['playExplosion'], 'explosion');
@@ -3706,7 +3841,7 @@
         return { action: 'setSpawn', pos: [hit.x, hit.y, hit.z], spawnPoint: this.spawnPoint };
       }
 
-      if (hit.blockId === B.TNT) {
+      if (hit.blockId === B.TNT && heldId === I.FLINT_AND_STEEL) {
         setBlockWithMeta(world, hit.x, hit.y, hit.z, B.AIR, 0);
         if (entities) {
           if (typeof entities.spawnTNT === 'function') {
@@ -3862,7 +3997,9 @@
 
         if (cfLit && isRawCampfireFood(heldId)) {
           var addedFood = false;
-          if (typeof world.addCampfireFood === 'function') {
+          if (typeof world.addCampfireItem === 'function') {
+            addedFood = !!world.addCampfireItem(hit.x, hit.y, hit.z, heldId);
+          } else if (typeof world.addCampfireFood === 'function') {
             addedFood = !!world.addCampfireFood(hit.x, hit.y, hit.z, heldId);
           } else {
             var cfe = world.getBlockEntity ? world.getBlockEntity(hit.x, hit.y, hit.z) : null;
@@ -3959,13 +4096,21 @@
     var hInfo = getItemInfo(held.id);
     var maxY = (MC.CONST && MC.CONST.CHUNK_Y) ? MC.CONST.CHUNK_Y : 128;
 
-    // 2. Empty Bucket: scoop Water or Lava via fluid-inclusive raycast
+    // 2. Empty Bucket: scoop Water or Lava source block via fluid-source raycast
     if (held.id === I.BUCKET && world) {
-      var fHit = this.raycastBlock(world, this.getReach(), true);
+      var fHit = this.raycastBlock(world, this.getReach(), { includeFluids: true, fluidSourcesOnly: true });
       if (fHit && (fHit.blockId === B.WATER || fHit.blockId === B.LAVA)) {
-        var scoopedWater = fHit.blockId === B.WATER;
-        var filledId = scoopedWater ? I.WATER_BUCKET : I.LAVA_BUCKET;
-        setBlockWithMeta(world, fHit.x, fHit.y, fHit.z, B.AIR, 0);
+        var scoopRes = (MC.Fluids && typeof MC.Fluids.scoopFluid === 'function')
+          ? MC.Fluids.scoopFluid(world, fHit.x, fHit.y, fHit.z)
+          : null;
+        if (scoopRes && !scoopRes.ok) {
+          return null;
+        }
+        var scoopedWater = scoopRes ? (scoopRes.fluid === 'water') : (fHit.blockId === B.WATER);
+        var filledId = (scoopRes && scoopRes.itemId) ? scoopRes.itemId : (scoopedWater ? I.WATER_BUCKET : I.LAVA_BUCKET);
+        if (!scoopRes) {
+          setBlockWithMeta(world, fHit.x, fHit.y, fHit.z, B.AIR, 0);
+        }
 
         if (this.gameMode === 'survival' && this.inventory) {
           if (held.count <= 1) {
@@ -3994,7 +4139,7 @@
       return null;
     }
 
-    // 3. Water Bucket / Lava Bucket: place fluid & rely on world.js for water+lava reaction rules
+    // 3. Water Bucket / Lava Bucket: place fluid & trigger Nether evaporation / water+lava reactions
     if ((held.id === I.WATER_BUCKET || held.id === I.LAVA_BUCKET) && hit && world) {
       var bpx = hit.placeX !== undefined ? hit.placeX : (hit.x + hit.nx);
       var bpy = hit.placeY !== undefined ? hit.placeY : (hit.y + hit.ny);
@@ -4013,10 +4158,19 @@
 
       var isWaterB = (held.id === I.WATER_BUCKET);
       var fluidId = isWaterB ? B.WATER : B.LAVA;
-      setBlockWithMeta(world, bpx, bpy, bpz, fluidId, 0);
-      var afterId = world.getBlock(bpx, bpy, bpz);
-      var reacted = (afterId !== fluidId);
-      if (reacted) {
+      var reacted = false;
+      var evaporated = false;
+      if (MC.Fluids && typeof MC.Fluids.placeFluid === 'function') {
+        var placeRes = MC.Fluids.placeFluid(world, bpx, bpy, bpz, fluidId, { entities: entities, audio: audio });
+        if (!placeRes || !placeRes.ok) return null;
+        reacted = !!placeRes.reacted;
+        evaporated = !!placeRes.evaporated;
+      } else {
+        setBlockWithMeta(world, bpx, bpy, bpz, fluidId, 0);
+        var afterId = world.getBlock(bpx, bpy, bpz);
+        reacted = (afterId !== fluidId);
+      }
+      if (reacted || evaporated) {
         playSound(audio, ['playFizz'], 'fizz');
       } else {
         playSound(audio, isWaterB ? ['playSplash'] : ['playPlace'], isWaterB ? 'splash' : 'place');
@@ -4032,7 +4186,8 @@
         action: 'placeFluid',
         fluid: isWaterB ? 'water' : 'lava',
         pos: [bpx, bpy, bpz],
-        reacted: reacted
+        reacted: reacted,
+        evaporated: evaporated
       };
     }
 
@@ -4140,8 +4295,22 @@
       return null;
     }
 
-    // 4. Flint & Steel: ignite TNT, activate Nether Portal on Obsidian, or place Fire
+    // 4. Flint & Steel: ignite TNT, activate Nether Portal on Obsidian, relight Campfire, or place Fire
     if (held.id === I.FLINT_AND_STEEL && hit && world) {
+      if (MC.BlockPhysics && typeof MC.BlockPhysics.igniteWithFlintAndSteel === 'function') {
+        var fsRes = MC.BlockPhysics.igniteWithFlintAndSteel(world, hit, { entities: entities, audio: audio });
+        if (fsRes && fsRes.ok) {
+          if (this.gameMode === 'survival' && this.inventory && shouldConsumeDurability(held)) {
+            var durFs = this.inventory.damageSelectedTool(1);
+            if (durFs && durFs.broken) playSound(audio, ['playBreakTool', 'playBreak'], 'break');
+          }
+          this.startSwing();
+          playSound(audio, fsRes.action === 'activatePortal' ? ['playPortal', 'playFlint', 'playFlintSteel'] : ['playFlint', 'playFlintSteel', 'playFuse'], fsRes.action === 'activatePortal' ? 'portal' : 'flint');
+          this.placeCooldown = 0.25;
+          return { action: fsRes.action, pos: fsRes.pos, blockId: fsRes.blockId };
+        }
+        return null;
+      }
       if (hit.blockId === B.TNT) {
         setBlockWithMeta(world, hit.x, hit.y, hit.z, B.AIR, 0);
         if (entities) {
@@ -4423,8 +4592,22 @@
       return null;
     }
 
-    // 4.5. White Dye acts as Bone Meal (grows Wheat, Nether Wart, Grass flora, Bamboo)
+    // 4.5. White Dye acts as Bone Meal (grows Saplings, Wheat, Nether Wart, Grass flora, Bamboo)
     if (held.id === (I.DYE_WHITE || 339) && hit && world) {
+      if (MC.BlockPhysics && typeof MC.BlockPhysics.applyBonemeal === 'function') {
+        var bmRes = MC.BlockPhysics.applyBonemeal(world, hit.x, hit.y, hit.z, { entities: entities, audio: audio });
+        if (bmRes && bmRes.consumed) {
+          if (this.gameMode === 'survival' && this.inventory) {
+            this.inventory.consumeSelected(1);
+          }
+          spawnBoneMealParticles(entities, hit.x, hit.y, hit.z);
+          playSound(audio, ['playPop', 'playPlace'], 'place', 'grass');
+          this.startSwing();
+          this.placeCooldown = 0.25;
+          return { action: 'boneMeal', pos: [hit.x, hit.y, hit.z], result: bmRes.action };
+        }
+        return null;
+      }
       var bmUsed = false;
       if (hit.blockId === B.WHEAT) {
         var wm = getBlockMetaSafe(world, hit.x, hit.y, hit.z);
@@ -4637,11 +4820,23 @@
       var placeInfo = getBlockInfo(held.id);
       var isSolidPlace = placeInfo ? !!placeInfo.solid : true;
       var meta = this._computePlacementMeta(world, held.id, px, py, pz, hit);
-      if (isSolidPlace && this.overlapsBlock(px, py, pz, held.id)) {
+      if (isSolidPlace && (this.overlapsBlock(px, py, pz, held.id, meta) || (isDoor && this.overlapsBlock(px, py + 1, pz, held.id, meta | 4)))) {
         return null;
       }
 
-      setBlockWithMeta(world, px, py, pz, held.id, meta);
+      // Persistent bit for player-placed leaf blocks so they don't decay
+      if (held.id === B.OAK_LEAVES || held.id === B.BIRCH_LEAVES || held.id === B.SPRUCE_LEAVES ||
+          held.id === B.JUNGLE_LEAVES || held.id === B.ACACIA_LEAVES || held.id === B.DARK_OAK_LEAVES ||
+          held.id === B.CHERRY_LEAVES || held.id === B.MANGROVE_LEAVES) {
+        meta = (meta | 1) & 15;
+      }
+
+      if (held.id === B.BED && MC.BlockPhysics && typeof MC.BlockPhysics.placeBed === 'function') {
+        var bedRes = MC.BlockPhysics.placeBed(world, px, py, pz, this.yaw);
+        if (!bedRes || !bedRes.ok) return null;
+      } else {
+        setBlockWithMeta(world, px, py, pz, held.id, meta);
+      }
       emitAdvancement('block_placed', { blockId: held.id, id: held.id });
 
       if (isDoor) {
@@ -5121,6 +5316,7 @@
 
     this.elapsedTime += dt;
     input = input || {};
+    this._lastOnActionbar = (callbacks && typeof callbacks.onActionbar === 'function') ? callbacks.onActionbar : null;
 
     if (input.lookDx || input.lookDy) {
       this.look(input.lookDx || 0, input.lookDy || 0);
@@ -5173,6 +5369,19 @@
     if (this.dead) {
       this._decayCameraEffects(dt);
       this._updateDarknessAndEmote(dt, false);
+      this.limbSwingAmount += (0 - this.limbSwingAmount) * expBlend(10.0, dt);
+      if (this.limbSwingAmount < 1e-4) this.limbSwingAmount = 0;
+      this.walkAmp += (0 - this.walkAmp) * expBlend(10.0, dt);
+      if (this.walkAmp < 1e-4) this.walkAmp = 0;
+      this.bobX = 0;
+      this.bobY = 0;
+      this.bobRoll = 0;
+      this.handBobX = 0;
+      this.handBobY = 0;
+      this.landDip = 0;
+      this.landDipVel = 0;
+      this.sprintFovOffset += (0 - this.sprintFovOffset) * expBlend(10.0, dt);
+      if (this.sprintFovOffset < 1e-3) this.sprintFovOffset = 0;
       this.targetHit = null;
       this.targetBlock = null;
       this.crackStage = -1;
@@ -5348,8 +5557,19 @@
       if (speedLvl > 0 && !this.flying) {
         targetSpeed *= (1 + 0.2 * speedLvl);
       }
-      // Soul Sand (78): 0.55x walk speed multiplier when standing on Soul Sand
-      if (this.onGround && !this.flying) {
+      // Special block physics (Soul Sand, Cobweb, Cactus, Berry Bush, Magma, Campfire, Powder Snow)
+      if (!this.flying && MC.BlockPhysics && typeof MC.BlockPhysics.evaluateSpecialBlockPhysics === 'function') {
+        var specPhys = MC.BlockPhysics.evaluateSpecialBlockPhysics(world, this, dt, { audio: audio });
+        if (specPhys) {
+          if (typeof specPhys.speedMult === 'number' && specPhys.speedMult < 0.999) {
+            targetSpeed *= specPhys.speedMult;
+          }
+          if (specPhys.resetFall) {
+            this.fallDistance = 0;
+          }
+        }
+      } else if (this.onGround && !this.flying) {
+        // Fallback Soul Sand (78) speed reduction
         var Bwalk = getBlocks();
         var underWalk = world.getBlock(Math.floor(this.x), Math.floor(this.y - 0.1), Math.floor(this.z));
         var feetWalk = world.getBlock(Math.floor(this.x), Math.floor(this.y + 0.05), Math.floor(this.z));
@@ -5358,7 +5578,16 @@
         }
       }
 
-      var accel = this.flying ? 12.0 : (this.onGround ? 18.0 : (this.inWater || this.inLava ? 7.0 : 5.0));
+      var groundAccel = 18.0;
+      var groundDrag = 18.0;
+      if (this.onGround && !this.flying && MC.Fluids && typeof MC.Fluids.getGroundPhysics === 'function') {
+        var gp = MC.Fluids.getGroundPhysics(world, this.x, this.y, this.z);
+        if (gp) {
+          groundAccel = gp.accel;
+          groundDrag = gp.drag;
+        }
+      }
+      var accel = this.flying ? 12.0 : (this.onGround ? (wishLen > 1e-6 ? groundAccel : groundDrag) : (this.inWater || this.inLava ? 7.0 : 5.0));
       var blend = expBlend(accel, dt);
       this.vx += (wishX * targetSpeed - this.vx) * blend;
       this.vz += (wishZ * targetSpeed - this.vz) * blend;
@@ -5419,6 +5648,8 @@
       var prevX = this.x;
       var prevY = this.y;
       var prevZ = this.z;
+      var prevOnGround = this.onGround;
+      var preMoveVy = this.vy;
 
       this.moveAndCollide(world, this.vx * dt, stepDy !== null ? stepDy : (this.vy * dt), this.vz * dt);
 
@@ -5431,6 +5662,17 @@
         this.fallDistance = 0;
       }
 
+      // Trigger spring-damped landing impact dip on air -> ground touchdown
+      if (!prevOnGround && this.onGround && !this.flying && !this.inWater && !this.inLava && !this.onLadder) {
+        var impactSpeed = Math.max(0, -preMoveVy);
+        if (impactSpeed > 1.8) {
+          var normImpact = Math.min(1.0, (impactSpeed - 1.8) / 14.0);
+          var dipImpulse = -(1.4 + normImpact * 4.2);
+          if (dipImpulse < this.landDipVel) this.landDipVel = dipImpulse;
+          this.lastLandImpact = impactSpeed;
+        }
+      }
+
       // Fall distance tracking & landing damage / soft thud
       if (!this.flying && !this.onLadder && !this.inWater && !this.inLava) {
         if (dyActual < 0) {
@@ -5439,15 +5681,32 @@
           this.fallDistance = 0;
         }
         if (this.onGround) {
-          if (this.fallDistance > 3.0) {
-            var fallDmg = Math.floor(this.fallDistance - 3.0);
-            if (fallDmg > 0) {
-              this.damage(fallDmg, 'fall', audio);
+          var landFx = (MC.BlockPhysics && typeof MC.BlockPhysics.computeLandingEffects === 'function')
+            ? MC.BlockPhysics.computeLandingEffects(world, this, this.fallDistance, preMoveVy)
+            : null;
+          if (landFx) {
+            if (landFx.damage > 0) {
+              this.damage(landFx.damage, 'fall', audio);
+            } else if (this.fallDistance >= 1.0 && !landFx.bounceVy) {
+              var landIdFx = world.getBlock(Math.floor(this.x), Math.floor(this.y - 0.1), Math.floor(this.z));
+              var landInfoFx = getBlockInfo(landIdFx);
+              playSound(audio, ['playStep', 'playFootstep'], 'step', landInfoFx ? landInfoFx.material : null);
             }
-          } else if (this.fallDistance >= 1.0) {
-            var landId = world.getBlock(Math.floor(this.x), Math.floor(this.y - 0.1), Math.floor(this.z));
-            var landInfo = getBlockInfo(landId);
-            playSound(audio, ['playStep', 'playFootstep'], 'step', landInfo ? landInfo.material : null);
+            if (landFx.bounceVy > 0) {
+              this.vy = landFx.bounceVy;
+              this.onGround = false;
+            }
+          } else {
+            if (this.fallDistance > 3.0) {
+              var fallDmg = Math.floor(this.fallDistance - 3.0);
+              if (fallDmg > 0) {
+                this.damage(fallDmg, 'fall', audio);
+              }
+            } else if (this.fallDistance >= 1.0) {
+              var landId = world.getBlock(Math.floor(this.x), Math.floor(this.y - 0.1), Math.floor(this.z));
+              var landInfo = getBlockInfo(landId);
+              playSound(audio, ['playStep', 'playFootstep'], 'step', landInfo ? landInfo.material : null);
+            }
           }
           this.fallDistance = 0;
         }
@@ -5455,7 +5714,29 @@
         this.fallDistance = 0;
       }
 
-      // Horizontal distance moved -> footsteps, exhaustion & hand bobbing
+      // Advance damped spring for grounded landing weight (camera + held hand impact dip)
+      if (this.landDip !== 0 || this.landDipVel !== 0) {
+        var springSteps = dt > 0.02 ? Math.ceil(dt / 0.016) : 1;
+        var springDt = dt / springSteps;
+        for (var spI = 0; spI < springSteps; spI++) {
+          var springAcc = -400.0 * this.landDip - 34.0 * this.landDipVel;
+          this.landDipVel += springAcc * springDt;
+          this.landDip += this.landDipVel * springDt;
+        }
+        if (this.landDip < -0.14) {
+          this.landDip = -0.14;
+          if (this.landDipVel < 0) this.landDipVel = 0;
+        } else if (this.landDip > 0.03) {
+          this.landDip = 0.03;
+          if (this.landDipVel > 0) this.landDipVel = 0;
+        }
+        if (Math.abs(this.landDip) < 1e-4 && Math.abs(this.landDipVel) < 1e-3) {
+          this.landDip = 0;
+          this.landDipVel = 0;
+        }
+      }
+
+      // Horizontal distance moved -> continuous walkDist, limbSwing, stride-synced footsteps & view bobbing
       var moveDx = this.x - prevX;
       var moveDz = this.z - prevZ;
       var horizDist = Math.sqrt(moveDx * moveDx + moveDz * moveDz);
@@ -5467,33 +5748,122 @@
         } else {
           this.addExhaustion(horizDist * 0.01);
         }
-        this.stepDist += horizDist;
-        if (this.stepDist >= 1.8) {
-          this.stepDist = 0;
+        var prevWalkDist = this.walkDist;
+        var prevStepIdx = Math.floor(prevWalkDist / STEP_STRIDE);
+        this.walkDist += horizDist;
+        this.limbSwing = this.walkDist * LIMB_SWING_PER_BLOCK;
+        this.stepDist = this.walkDist % STEP_STRIDE;
+        var nextStepIdx = Math.floor(this.walkDist / STEP_STRIDE);
+        if (nextStepIdx > prevStepIdx) {
+          this.stepCount += (nextStepIdx - prevStepIdx);
           var belowId = world.getBlock(Math.floor(this.x), Math.floor(this.y - 0.1), Math.floor(this.z));
           var belowInfo = getBlockInfo(belowId);
           playSound(audio, ['playStep', 'playFootstep'], 'step', belowInfo ? belowInfo.material : null);
         }
+      } else if (this.inWater && !this.flying && horizDist > 1e-4) {
+        this.walkDist += horizDist * 0.65;
+        this.limbSwing = this.walkDist * LIMB_SWING_PER_BLOCK;
       }
 
-      // First-person hand walk bobbing
-      if (this.onGround && !this.flying && horizSpeed > 0.2) {
-        this.walkPhase += dt * horizSpeed * 2.1;
-        var targetAmp = Math.min(1.0, horizSpeed / SPRINT_SPEED);
-        this.walkAmp += (targetAmp - this.walkAmp) * expBlend(10.0, dt);
-      } else {
-        this.walkAmp += (0 - this.walkAmp) * expBlend(10.0, dt);
+      // Smoothly damped limbSwingAmount (0 at rest -> 0.76 walk -> 1.0 sprint; tighter when sneaking)
+      var targetLimbAmt = 0;
+      if (this.onGround && !this.flying && horizSpeed > 0.08) {
+        if (this.sneaking) {
+          targetLimbAmt = Math.min(0.42, (horizSpeed / SNEAK_SPEED) * 0.36);
+        } else if (this.sprinting) {
+          targetLimbAmt = Math.min(1.0, 0.78 + Math.max(0, (horizSpeed - WALK_SPEED) / Math.max(0.1, SPRINT_SPEED - WALK_SPEED)) * 0.22);
+        } else {
+          targetLimbAmt = Math.min(0.82, (horizSpeed / WALK_SPEED) * 0.76);
+        }
+      } else if (this.inWater && !this.flying && horizSpeed > 0.12) {
+        targetLimbAmt = Math.min(0.65, (horizSpeed / SWIM_SPEED) * 0.55);
       }
-      this.bobX = Math.sin(this.walkPhase) * 0.04 * this.walkAmp;
-      this.bobY = -Math.abs(Math.cos(this.walkPhase)) * 0.035 * this.walkAmp;
+      var limbDampRate = (targetLimbAmt > this.limbSwingAmount) ? 14.0 : (this.onGround ? 11.0 : 8.5);
+      this.limbSwingAmount += (targetLimbAmt - this.limbSwingAmount) * expBlend(limbDampRate, dt);
+      if (targetLimbAmt === 0 && this.limbSwingAmount < 1e-4) this.limbSwingAmount = 0;
+
+      // Smooth airborne leg pose blend (prevents mid-air freeze or frantic spinning)
+      var targetAir = (!this.onGround && !this.flying && !this.inWater && !this.inLava && !this.onLadder) ? 1.0 : 0.0;
+      this.airBlend += (targetAir - this.airBlend) * expBlend(10.0, dt);
+      if (targetAir === 0 && this.airBlend < 1e-4) this.airBlend = 0;
+
+      // Natural Minecraft body yaw following movement direction with smooth head-turn separation
+      if (horizDist > 0.002 && !this.flying) {
+        var moveYaw = Math.atan2(moveDx, -moveDz);
+        var relMove = wrapAngle(moveYaw - this.yaw);
+        var targetBodyYaw = Math.abs(relMove) > Math.PI * 0.65 ? wrapAngle(moveYaw + Math.PI) : moveYaw;
+        this.bodyYaw = wrapAngle(this.bodyYaw + wrapAngle(targetBodyYaw - this.bodyYaw) * expBlend(10.0, dt));
+      } else if (this.swinging || this.bowDrawing || this.isBlocking || this.isEating || this.flying) {
+        this.bodyYaw = wrapAngle(this.bodyYaw + wrapAngle(this.yaw - this.bodyYaw) * expBlend(10.0, dt));
+      } else {
+        var headDiff = wrapAngle(this.yaw - this.bodyYaw);
+        if (Math.abs(headDiff) > 0.72) {
+          var excess = headDiff - (headDiff > 0 ? 0.72 : -0.72);
+          this.bodyYaw = wrapAngle(this.bodyYaw + excess * expBlend(12.0, dt));
+        }
+      }
+      var clampedHeadDiff = wrapAngle(this.yaw - this.bodyYaw);
+      if (clampedHeadDiff > 1.05) this.bodyYaw = wrapAngle(this.yaw - 1.05);
+      else if (clampedHeadDiff < -1.05) this.bodyYaw = wrapAngle(this.yaw + 1.05);
+
+      // Unified first-person view bobbing + held-hand figure-8 cadence synced 1:1 to walkDist & footsteps
+      this.bobPhase = this.walkDist * (Math.PI / STEP_STRIDE);
+      this.walkPhase = this.bobPhase;
+      var bobEnabled = this.viewBobbing !== false;
+      var targetBobAmp = 0;
+      if (bobEnabled && this.onGround && !this.flying && horizSpeed > 0.08) {
+        if (this.sneaking) {
+          targetBobAmp = Math.min(0.45, (horizSpeed / SNEAK_SPEED) * 0.42);
+        } else if (this.sprinting) {
+          targetBobAmp = Math.min(1.15, 0.85 + Math.max(0, (horizSpeed - WALK_SPEED) / Math.max(0.1, SPRINT_SPEED - WALK_SPEED)) * 0.30);
+        } else {
+          targetBobAmp = Math.min(0.85, (horizSpeed / WALK_SPEED) * 0.80);
+        }
+      }
+      this.walkAmp += (targetBobAmp - this.walkAmp) * expBlend(11.0, dt);
+      if (targetBobAmp === 0 && this.walkAmp < 1e-4) this.walkAmp = 0;
+
+      var bobSin = Math.sin(this.bobPhase);
+      var bobCosAbs = Math.abs(Math.cos(this.bobPhase));
+      if (bobEnabled && this.walkAmp > 0) {
+        this.bobX = bobSin * 0.055 * this.walkAmp;
+        this.bobY = -bobCosAbs * 0.052 * this.walkAmp;
+        this.bobRoll = bobSin * 0.0072 * this.walkAmp;
+        this.handBobX = bobSin * 0.95 * this.walkAmp;
+        this.handBobY = -bobCosAbs * 0.85 * this.walkAmp + this.landDip * 4.5;
+      } else {
+        this.bobX = 0;
+        this.bobY = 0;
+        this.bobRoll = 0;
+        this.handBobX = 0;
+        this.handBobY = this.landDip * 4.5;
+      }
+
+      // Smooth sprint FOV boost (+9 deg, eased cleanly in & out)
+      var targetSprintFov = this.sprinting ? SPRINT_FOV_BOOST : 0.0;
+      this.sprintFovOffset += (targetSprintFov - this.sprintFovOffset) * expBlend(10.0, dt);
+      if (targetSprintFov === 0 && this.sprintFovOffset < 1e-3) this.sprintFovOffset = 0;
     } else {
       this.sneaking = false;
       this.sprinting = false;
       this.currentEyeHeight += (CROUCH_EYE_HEIGHT - this.currentEyeHeight) * (1 - Math.exp(-16 * dt));
       this.eyeHeight = this.currentEyeHeight;
+      this.bodyYaw = this.yaw;
+      this.limbSwingAmount += (0 - this.limbSwingAmount) * expBlend(10.0, dt);
+      if (this.limbSwingAmount < 1e-4) this.limbSwingAmount = 0;
+      this.airBlend += (0 - this.airBlend) * expBlend(10.0, dt);
+      if (this.airBlend < 1e-4) this.airBlend = 0;
       this.walkAmp += (0 - this.walkAmp) * expBlend(10.0, dt);
+      if (this.walkAmp < 1e-4) this.walkAmp = 0;
       this.bobX = 0;
       this.bobY = 0;
+      this.bobRoll = 0;
+      this.handBobX = 0;
+      this.handBobY = 0;
+      this.landDip = 0;
+      this.landDipVel = 0;
+      this.sprintFovOffset += (0 - this.sprintFovOffset) * expBlend(10.0, dt);
+      if (this.sprintFovOffset < 1e-3) this.sprintFovOffset = 0;
     }
 
     // Redstone button release & pressure plate stepping
@@ -5586,7 +5956,7 @@
       var canDraw = this._canDrawBow();
       if (bowUseDown && canDraw && (this.bowDrawing || !targetingInteractive)) {
         this.bowDrawing = true;
-        this.bowCharge = Math.min(1, this.bowCharge + dt / 0.85);
+        this.bowCharge = Math.min(1, this.bowCharge + dt / 1.0);
       } else if (!bowUseDown && this.bowDrawing) {
         interactResult = this._releaseBow(entities, audio);
       } else if (this.bowDrawing && !canDraw) {
@@ -5763,7 +6133,10 @@
     if (typeof data.x === 'number' && isFinite(data.x)) this.x = data.x;
     if (typeof data.y === 'number' && isFinite(data.y)) this.y = data.y;
     if (typeof data.z === 'number' && isFinite(data.z)) this.z = data.z;
-    if (typeof data.yaw === 'number' && isFinite(data.yaw)) this.yaw = data.yaw;
+    if (typeof data.yaw === 'number' && isFinite(data.yaw)) {
+      this.yaw = data.yaw;
+      this.bodyYaw = data.yaw;
+    }
     if (typeof data.pitch === 'number' && isFinite(data.pitch)) this.pitch = data.pitch;
     if (typeof data.health === 'number' && isFinite(data.health)) {
       this.health = Math.max(0, Math.min(this.maxHealth, data.health));

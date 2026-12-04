@@ -3,11 +3,12 @@
 
 const ROOM_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 const SIGNAL_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const RELAY_TTL_MS = 2 * 60 * 1000; // 2 minutes
-const PEER_STALE_MS = 90 * 1000; // 90 seconds (3x 30s heartbeat)
+const RELAY_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const PEER_STALE_MS = 5 * 60 * 1000; // 5 minutes (safe across background-tab timer throttling)
 const DEFAULT_MAX_PLAYERS = 8;
 const MAX_ALLOWED_PLAYERS = 32;
-const MAX_BODY_BYTES = 65536; // 64 KB
+const MAX_BODY_BYTES = 131072; // 128 KB (allows initial room world diffs on create)
+const MAX_INITIAL_BLOCK_DIFFS = 500;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excludes 0, 1, I, O
 const VALID_DIMENSIONS = new Set(['overworld', 'nether', 'end']);
 const VALID_MODES = new Set([
@@ -165,6 +166,55 @@ function generateRoomCode() {
 
 function generatePeerId() {
   return `p_${bytesToHex(randomBytes(6))}`;
+}
+
+function sanitizeInitialWorldMeta(body, now) {
+  const meta = {
+    dayTime: 0.14,
+    dayCount: 1,
+    weather: 'clear',
+    diffSeq: 0,
+    blockDiffs: []
+  };
+  if (!body || typeof body !== 'object') return meta;
+  const src = (body.worldState && typeof body.worldState === 'object') ? body.worldState : body;
+  if (typeof src.dayTime === 'number' && Number.isFinite(src.dayTime)) {
+    meta.dayTime = ((src.dayTime % 1) + 1) % 1;
+  }
+  if (typeof src.dayCount === 'number' && Number.isFinite(src.dayCount) && src.dayCount >= 1) {
+    meta.dayCount = Math.min(1000000, Math.floor(src.dayCount));
+  }
+  if (src.weather === 'clear' || src.weather === 'rain' || src.weather === 'snow') {
+    meta.weather = src.weather;
+  }
+  const rawDiffs = Array.isArray(src.blockDiffs) ? src.blockDiffs : [];
+  if (rawDiffs.length > 0) {
+    const byKey = new Map();
+    const limit = Math.min(rawDiffs.length, MAX_INITIAL_BLOCK_DIFFS);
+    for (let i = 0; i < limit; i++) {
+      const d = rawDiffs[i];
+      if (!d || typeof d !== 'object') continue;
+      const x = Number(d.x);
+      const y = Number(d.y);
+      const z = Number(d.z);
+      const id = Number(d.id);
+      if (
+        !Number.isInteger(x) || Math.abs(x) > 30000000 ||
+        !Number.isInteger(y) || y < 0 || y >= 128 ||
+        !Number.isInteger(z) || Math.abs(z) > 30000000 ||
+        !Number.isInteger(id) || id < 0 || id > 255
+      ) {
+        continue;
+      }
+      const dim = normalizeDimension(d.dim || d.dimension);
+      const bMeta = Number.isFinite(Number(d.meta)) ? (Math.floor(Number(d.meta)) & 255) : 0;
+      const k = `${dim}:${x}:${y}:${z}`;
+      meta.diffSeq++;
+      byKey.set(k, { seq: meta.diffSeq, dim, x, y, z, id, meta: bMeta, ts: now });
+    }
+    meta.blockDiffs = Array.from(byKey.values());
+  }
+  return meta;
 }
 
 function generateRoomToken() {
@@ -443,6 +493,7 @@ export async function POST(request, context) {
 
     const hostToken = generateRoomToken();
     const hostTokenHash = await sha256Hex(hostToken);
+    const initialWorldMeta = sanitizeInitialWorldMeta(body, now);
 
     const initialPlayers = [{
       peerId: hostId,
@@ -452,7 +503,8 @@ export async function POST(request, context) {
       dimension,
       joinedAt: now,
       lastSeenAt: now,
-      tokenHash: hostTokenHash
+      tokenHash: hostTokenHash,
+      _roomWorld: initialWorldMeta
     }];
     const playersJson = JSON.stringify(initialPlayers);
 
@@ -508,6 +560,17 @@ export async function POST(request, context) {
       playerCount: initialPlayers.length,
       maxPlayers,
       players: initialPlayers.map(sanitizePublicPlayerEntry),
+      worldState: {
+        seed,
+        worldMode,
+        gameMode,
+        dimension,
+        dayTime: initialWorldMeta.dayTime,
+        dayCount: initialWorldMeta.dayCount,
+        weather: initialWorldMeta.weather,
+        diffSeq: initialWorldMeta.diffSeq,
+        blockDiffs: initialWorldMeta.blockDiffs
+      },
       createdAt: now,
       updatedAt: now,
       serverTime: now

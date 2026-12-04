@@ -8,8 +8,9 @@
   var SSE_RECONNECT_DELAY_MS = 350;
   var SSE_FAILURE_THRESHOLD = 2;
   var SSE_RETRY_AFTER_POLLS = 4;
-  var TOAST_LIFETIME_MS = 25 * 1000;
-  var MAX_TOASTS = 4;
+  var TOAST_LIFETIME_MS = 10 * 1000;
+  var TOAST_DEDUP_WINDOW_MS = 15 * 1000;
+  var MAX_TOASTS = 3;
   var VISIBILITY_STORAGE_KEY = 'openvoxel_presence_v1_visibility';
   var STYLE_ID = 'ov-presence-styles-v1';
   var TOAST_STACK_ID = 'ov-presence-toast-stack';
@@ -40,6 +41,8 @@
     platformAuthUnsub: null,
     seenInviteIds: Object.create(null),
     seenDmIds: Object.create(null),
+    recentToastKeys: Object.create(null),
+    inviteModalCloseFn: null,
     toastTimers: [],
     mountedBadgeContainers: [],
     listeners: {
@@ -440,22 +443,37 @@
     }
   }
 
+  var _dmToastDeduper = null;
+  function getDmToastDeduper() {
+    if (!_dmToastDeduper && MC.BlockPhysics && typeof MC.BlockPhysics.createDmToastDeduplicator === 'function') {
+      _dmToastDeduper = MC.BlockPhysics.createDmToastDeduplicator({ windowMs: 12000 });
+    }
+    return _dmToastDeduper;
+  }
+
   function applyDmDelta(dms) {
     if (!dms || typeof dms !== 'object') return;
     if (typeof dms.unreadCount === 'number' && isFinite(dms.unreadCount)) {
       state.unreadDmCount = Math.max(0, Math.floor(dms.unreadCount));
     }
     var latest = Array.isArray(dms.latest) ? dms.latest : [];
+    var deduper = getDmToastDeduper();
     for (var i = 0; i < latest.length; i++) {
       var dm = latest[i];
       if (!dm || !dm.id) continue;
       if (dm.createdAt && dm.createdAt > state.cursor) {
         state.cursor = dm.createdAt;
       }
+      if (dm.readAt && Number(dm.readAt) > 0) {
+        state.seenDmIds[dm.id] = true;
+        continue;
+      }
       if (!state.seenDmIds[dm.id]) {
         state.seenDmIds[dm.id] = true;
         emitListeners('dm', dm);
-        showDmToast(dm);
+        if (!deduper || deduper.shouldShow(dm)) {
+          showDmToast(dm);
+        }
       }
     }
   }
@@ -930,7 +948,8 @@
     var style = doc.createElement('style');
     style.id = STYLE_ID;
     style.textContent = [
-      '.ov-pres-toast-stack{position:fixed;top:14px;right:14px;z-index:9990;display:flex;flex-direction:column;gap:8px;width:min(340px,calc(100vw - 28px));pointer-events:none;font-family:\'Minecraft\',monospace}',
+      '.ov-pres-toast-stack{position:fixed;bottom:16px;right:14px;z-index:9990;display:flex;flex-direction:column-reverse;gap:8px;width:min(312px,calc(100vw - 28px));pointer-events:none;font-family:\'Minecraft\',monospace}',
+      '@media(max-width:1360px){.ov-pres-toast-stack{bottom:120px}}',
       '.ov-pres-toast{pointer-events:auto;background:rgba(16,16,16,0.95);border:2px solid #ffff55;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.14),0 6px 20px rgba(0,0,0,0.75);padding:10px 12px;color:#ffffff;display:flex;flex-direction:column;gap:6px;border-radius:0}',
       '.ov-pres-toast.dm{border-color:#55ffff}',
       '.ov-pres-toast-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#ffffa0;text-shadow:1px 1px 0 #000000}',
@@ -971,6 +990,53 @@
     }
   }
 
+  function isDuplicateToast(stack, idAttr, idVal, contentKey) {
+    var now = Date.now();
+    // Prune expired entries occasionally
+    var keys = Object.keys(state.recentToastKeys);
+    if (keys.length > 64) {
+      for (var k = 0; k < keys.length; k++) {
+        if (now - state.recentToastKeys[keys[k]] > TOAST_DEDUP_WINDOW_MS) {
+          delete state.recentToastKeys[keys[k]];
+        }
+      }
+    }
+    if (stack && stack.children) {
+      for (var i = 0; i < stack.children.length; i++) {
+        var child = stack.children[i];
+        if (!child || typeof child.getAttribute !== 'function') continue;
+        if (idVal && child.getAttribute(idAttr) === idVal) return true;
+        if (contentKey && child.getAttribute('data-toast-key') === contentKey) return true;
+      }
+    }
+    if (idVal) {
+      var idKey = idAttr + ':' + idVal;
+      if (state.recentToastKeys[idKey] && (now - state.recentToastKeys[idKey]) < TOAST_DEDUP_WINDOW_MS) {
+        return true;
+      }
+      state.recentToastKeys[idKey] = now;
+    }
+    if (contentKey) {
+      if (state.recentToastKeys[contentKey] && (now - state.recentToastKeys[contentKey]) < TOAST_DEDUP_WINDOW_MS) {
+        return true;
+      }
+      state.recentToastKeys[contentKey] = now;
+    }
+    return false;
+  }
+
+  function isMessagesViewActive(doc) {
+    if (!doc || typeof doc.getElementById !== 'function') return false;
+    var mount = doc.getElementById('ov-hub-messages-mount');
+    if (!mount) return false;
+    var p = mount.parentNode;
+    while (p) {
+      if (p.className && String(p.className).indexOf('open') !== -1) return true;
+      p = p.parentNode;
+    }
+    return false;
+  }
+
   function ensureToastStack(doc) {
     if (!doc) return null;
     injectStyles(doc);
@@ -985,7 +1051,12 @@
       }
     }
     while (stack.children && stack.children.length >= MAX_TOASTS) {
-      stack.removeChild(stack.children[0]);
+      var oldest = stack.children[0];
+      if (oldest && typeof oldest.__ovRemove === 'function') {
+        oldest.__ovRemove();
+      } else {
+        stack.removeChild(oldest);
+      }
     }
     return stack;
   }
@@ -993,12 +1064,19 @@
   function showInviteToast(invite) {
     var doc = getDoc();
     if (!doc || !invite) return null;
+    var idStr = invite.id ? String(invite.id) : '';
+    var contentKey = 'inv:' + String(invite.fromUsername || '').trim().toLowerCase() + '|' +
+      String(invite.joinType || '').trim().toLowerCase() + '|' +
+      String(invite.joinTarget || '').trim().toLowerCase();
+    var existingStack = typeof doc.getElementById === 'function' ? doc.getElementById(TOAST_STACK_ID) : null;
+    if (isDuplicateToast(existingStack, 'data-invite-id', idStr, contentKey)) return null;
     var stack = ensureToastStack(doc);
     if (!stack) return null;
 
     var el = doc.createElement('div');
     el.className = 'ov-pres-toast invite';
-    el.setAttribute('data-invite-id', String(invite.id || ''));
+    el.setAttribute('data-invite-id', idStr);
+    el.setAttribute('data-toast-key', contentKey);
 
     var fromName = escapeHtml(invite.fromUsername || 'Friend');
     var worldName = escapeHtml(invite.worldName || 'World');
@@ -1028,6 +1106,7 @@
       }
       if (el.parentNode) el.parentNode.removeChild(el);
     }
+    el.__ovRemove = removeEl;
 
     timer = setTimeout(removeEl, TOAST_LIFETIME_MS);
     state.toastTimers.push(timer);
@@ -1056,12 +1135,19 @@
   function showDmToast(dm) {
     var doc = getDoc();
     if (!doc || !dm) return null;
+    if (isMessagesViewActive(doc)) return null;
+    var idStr = dm.id ? String(dm.id) : '';
+    var rawBody = String(dm.preview || dm.body || '').trim().toLowerCase();
+    var contentKey = 'dm:' + String(dm.senderUsername || '').trim().toLowerCase() + '|' + rawBody;
+    var existingStack = typeof doc.getElementById === 'function' ? doc.getElementById(TOAST_STACK_ID) : null;
+    if (isDuplicateToast(existingStack, 'data-dm-id', idStr, contentKey)) return null;
     var stack = ensureToastStack(doc);
     if (!stack) return null;
 
     var el = doc.createElement('div');
     el.className = 'ov-pres-toast dm';
-    el.setAttribute('data-dm-id', String(dm.id || ''));
+    el.setAttribute('data-dm-id', idStr);
+    el.setAttribute('data-toast-key', contentKey);
 
     var sender = escapeHtml(dm.senderUsername || 'Player');
     var preview = escapeHtml(dm.preview || dm.body || '');
@@ -1087,6 +1173,7 @@
       }
       if (el.parentNode) el.parentNode.removeChild(el);
     }
+    el.__ovRemove = removeEl;
 
     timer = setTimeout(removeEl, TOAST_LIFETIME_MS);
     state.toastTimers.push(timer);
@@ -1218,6 +1305,10 @@
 
     var existing = typeof doc.getElementById === 'function' ? doc.getElementById(INVITE_MODAL_ID) : null;
     if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    if (typeof state.inviteModalCloseFn === 'function') {
+      try { state.inviteModalCloseFn(); } catch (_) {}
+      state.inviteModalCloseFn = null;
+    }
 
     var backdrop = doc.createElement('div');
     backdrop.id = INVITE_MODAL_ID;
@@ -1225,9 +1316,26 @@
 
     var notice = null;
     var modalFriends = Array.isArray(o.friends) ? o.friends.slice() : state.friends.slice();
+    var win = getWin();
+
+    function onModalKeyDown(ev) {
+      if (ev && ev.key === 'Escape') {
+        if (typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        close();
+      }
+    }
 
     function close() {
+      if (win && typeof win.removeEventListener === 'function') {
+        try { win.removeEventListener('keydown', onModalKeyDown, true); } catch (_) {}
+      }
+      if (state.inviteModalCloseFn === close) state.inviteModalCloseFn = null;
       if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+    }
+    state.inviteModalCloseFn = close;
+    if (win && typeof win.addEventListener === 'function') {
+      try { win.addEventListener('keydown', onModalKeyDown, true); } catch (_) {}
     }
 
     function renderModal() {
@@ -1491,6 +1599,11 @@
     state.pollCyclesSinceSse = 0;
     state.seenInviteIds = Object.create(null);
     state.seenDmIds = Object.create(null);
+    state.recentToastKeys = Object.create(null);
+    if (typeof state.inviteModalCloseFn === 'function') {
+      try { state.inviteModalCloseFn(); } catch (_) {}
+      state.inviteModalCloseFn = null;
+    }
     state.listeners = { friends: [], invite: [], dm: [], state: [] };
     state.callbacks = { onJoinInvite: null, onQuickReply: null, onEnsureJoinTarget: null };
     state.env = { fetchFn: null, EventSourceCtor: null, documentRef: null, windowRef: null };
@@ -1523,6 +1636,23 @@
     onStateChange: onStateChange,
     renderFriendBadges: renderFriendBadges,
     openInviteModal: openInviteModal,
+    closeInviteModal: function () {
+      if (typeof state.inviteModalCloseFn === 'function') {
+        state.inviteModalCloseFn();
+        return true;
+      }
+      var doc = getDoc();
+      var el = doc && typeof doc.getElementById === 'function' ? doc.getElementById(INVITE_MODAL_ID) : null;
+      if (el && el.parentNode) {
+        el.parentNode.removeChild(el);
+        return true;
+      }
+      return false;
+    },
+    isInviteModalOpen: function () {
+      var doc = getDoc();
+      return !!(doc && typeof doc.getElementById === 'function' && doc.getElementById(INVITE_MODAL_ID));
+    },
     showInviteToast: showInviteToast,
     showDmToast: showDmToast,
     escapeHtml: escapeHtml

@@ -855,7 +855,7 @@ await test('Visitors are read-only; member management and deletion are strictly 
 // 4. Host Lease Election, Secret Token Verification, Release & Stale-Lease Handoff
 // -----------------------------------------------------------------------------
 
-await test('Host lease election, SHA-256 secret token auth, voluntary release, and >25s stale auto-handoff', async () => {
+await test('Host lease election, SHA-256 secret token auth, voluntary release, and >45s stale auto-handoff', async () => {
   const db = createMockMySqlDB();
   const ctx = { env: { DB: db } };
 
@@ -958,8 +958,8 @@ await test('Host lease election, SHA-256 secret token auth, voluntary release, a
   assert.equal(okHb.ok, true);
   assert.equal(okHb.host.playerCount, 2);
 
-  // Simulate Alice crashing (heartbeat > 25s stale)
-  rawDbRow.host_heartbeat_at = Date.now() - 30000;
+  // Simulate Alice crashing (heartbeat > 45s stale)
+  rawDbRow.host_heartbeat_at = Date.now() - 50000;
 
   // GET automatically expires the stale lease
   const staleGet = await readJson(await realmByIdFn.GET(
@@ -1312,7 +1312,7 @@ await test('MC.Realms UI escapes all user strings (zero XSS) and coalesces batch
   assert.equal(detailHtml.includes('<img'), false);
 });
 
-await test('MC.Realms end-to-end Auto Host-Handoff: Host A -> stale >25s -> Guest B promotes seamlessly', async () => {
+await test('MC.Realms end-to-end Auto Host-Handoff: Host A -> stale >45s -> Guest B promotes seamlessly', async () => {
   const db = createMockMySqlDB();
   const storage = createMockStorage();
   const ctx = { env: { DB: db, STORAGE: storage } };
@@ -1435,15 +1435,15 @@ await test('MC.Realms end-to-end Auto Host-Handoff: Host A -> stale >25s -> Gues
   assert.equal(replayedByB[1].x, 11);
   assert.ok(mpRoomsJoined.some((j) => j.who === 'B' && j.code === 'ROOMA1'));
 
-  // Simulate Alice abruptly disconnecting (tab crash -> lease becomes >25s stale)
+  // Simulate Alice abruptly disconnecting (tab crash -> lease becomes >45s stale)
   const realmRow = db._tables.get('ov_realms').rows.find((r) => r.id === realmId);
-  realmRow.host_heartbeat_at = Date.now() - 30000;
+  realmRow.host_heartbeat_at = Date.now() - 50000;
 
   // Bob's lease watchdog polls -> detects expired host -> automatically claims host & promotes!
   await realmsB.pollRealmOnce();
 
   const sessB = realmsB.getActiveSession();
-  assert.equal(sessB.isHost, true, 'Bob must seamlessly promote to Host after >25s stale lease');
+  assert.equal(sessB.isHost, true, 'Bob must seamlessly promote to Host after >45s stale lease');
   assert.equal(sessB.roomCode, 'ROOMB2');
   assert.equal(handoffEventsB.length, 1);
   assert.equal(handoffEventsB[0].type, 'promoted');
@@ -1513,7 +1513,7 @@ await test('Direct stale-lease takeover without prior GET, host revocation on ki
 
   // Force stale lease and let friend claim directly WITHOUT calling GET first
   const row = db._tables.get('ov_realms').rows.find((r) => r.id === realm.id);
-  row.host_heartbeat_at = Date.now() - 28000;
+  row.host_heartbeat_at = Date.now() - 48000;
 
   const friendClaim = await readJson(await realmByIdFn.POST(
     makeReq(`/api/realms/${realm.id}`, {

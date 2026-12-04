@@ -60,6 +60,10 @@
   var activeSyncPromise = null;
   var lastAutoSyncedUserId = null;
   var platformUnsub = null;
+  var worldWriteQueues = new Map();
+  var lastStorageError = null;
+  var LS_BACKUP_PREFIX = LS_PREFIX + 'backup:';
+  var UNSAFE_KEYS = { __proto__: true, constructor: true, prototype: true };
 
   // ---------------------------------------------------------------------------
   // Environment & Utility Helpers
@@ -71,18 +75,42 @@
     return {};
   }
 
-  function getLocalStorageSafe() {
+  function isQuotaError(err) {
+    if (!err) return false;
+    var name = String(err.name || '');
+    var code = err.code;
+    var msg = String(err.message || '').toLowerCase();
+    return name === 'QuotaExceededError' ||
+      name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      code === 22 ||
+      code === 1014 ||
+      msg.indexOf('quota') !== -1 ||
+      msg.indexOf('storage full') !== -1;
+  }
+
+  function getLocalStorageRaw() {
     try {
       var g = getGlobal();
       var ls = g && g.localStorage;
       if (!ls || typeof ls.getItem !== 'function' || typeof ls.setItem !== 'function') {
         return null;
       }
+      return ls;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getLocalStorageSafe() {
+    var ls = getLocalStorageRaw();
+    if (!ls) return null;
+    try {
       var probe = LS_PREFIX + '__probe__';
       ls.setItem(probe, '1');
       ls.removeItem(probe);
       return ls;
-    } catch (_) {
+    } catch (err) {
+      if (isQuotaError(err)) return ls;
       return null;
     }
   }
@@ -95,14 +123,32 @@
     return null;
   }
 
+  function safeJsonParse(raw) {
+    if (typeof raw !== 'string') return null;
+    try {
+      return JSON.parse(raw, function (k, v) {
+        if (UNSAFE_KEYS[k]) return undefined;
+        return v;
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   function safeClone(val) {
     if (val === null || val === undefined) return val;
     try {
-      return JSON.parse(JSON.stringify(val, function (_k, v) {
+      var json = JSON.stringify(val, function (k, v) {
+        if (UNSAFE_KEYS[k]) return undefined;
         if (ArrayBuffer.isView(v)) return Array.from(v);
         if (typeof v === 'number' && !Number.isFinite(v)) return 0;
         return v;
-      }));
+      });
+      if (json === undefined) return null;
+      return JSON.parse(json, function (k, v) {
+        if (UNSAFE_KEYS[k]) return undefined;
+        return v;
+      });
     } catch (_) {
       return null;
     }
@@ -479,9 +525,12 @@
       }
       out.dimensions = dimsOut;
 
-      // Deduplicate top-level Overworld mirror fields (restored identically on decode)
+      // Deduplicate top-level Overworld mirror fields ONLY when chunks, chunkMeta, AND blockEntities all match
       var ow = ws.dimensions.overworld;
-      if (ow && ws.chunks && JSON.stringify(ws.chunks) === JSON.stringify(ow.chunks)) {
+      if (ow && ws.chunks &&
+          JSON.stringify(ws.chunks) === JSON.stringify(ow.chunks) &&
+          JSON.stringify(ws.chunkMeta || {}) === JSON.stringify(ow.chunkMeta || {}) &&
+          JSON.stringify(ws.blockEntities || {}) === JSON.stringify(ow.blockEntities || {})) {
         delete out.chunks;
         delete out.chunkMeta;
         delete out.blockEntities;
@@ -838,10 +887,65 @@
     };
   }
 
+  function enqueueWorldWrite(worldId, taskFn) {
+    var key = String(worldId || '__new__');
+    var prev = worldWriteQueues.get(key) || Promise.resolve();
+    var next = prev.catch(function () {}).then(taskFn);
+    var cleanup = next.then(function () {
+      if (worldWriteQueues.get(key) === cleanup) worldWriteQueues.delete(key);
+    }, function () {
+      if (worldWriteQueues.get(key) === cleanup) worldWriteQueues.delete(key);
+    });
+    worldWriteQueues.set(key, cleanup);
+    return next;
+  }
+
+  function flushPendingWrites() {
+    if (worldWriteQueues.size === 0) return Promise.resolve();
+    return Promise.all(Array.from(worldWriteQueues.values()).map(function (p) {
+      return p.catch(function () {});
+    })).then(function () {});
+  }
+
+  function pickNewerRecord(a, b) {
+    if (!a) return b || null;
+    if (!b) return a;
+    var at = Number(a.updatedAt) || 0;
+    var bt = Number(b.updatedAt) || 0;
+    return bt > at ? b : a;
+  }
+
+  function compactRecordForLocalStorage(record) {
+    var out = safeClone(record);
+    if (!out || typeof out !== 'object') return record;
+    try {
+      if (out.worldState && out.modifications &&
+          typeof out.worldState === 'object' && typeof out.modifications === 'object' &&
+          JSON.stringify(out.worldState) === JSON.stringify(out.modifications)) {
+        delete out.worldState;
+        out.__mirrorWorldState = 1;
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  function expandRecordFromLocalStorage(record) {
+    if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
+    var out = safeClone(record);
+    if (!out || typeof out !== 'object' || Array.isArray(out)) return null;
+    if (out.__mirrorWorldState === 1) {
+      delete out.__mirrorWorldState;
+      if (!out.worldState && out.modifications && typeof out.modifications === 'object') {
+        out.worldState = safeClone(out.modifications);
+      }
+    }
+    return out;
+  }
+
   function normalizeFullWorldRecord(input, existing, opts) {
     var now = Date.now();
-    var src = (input && typeof input === 'object') ? input : {};
-    var prev = (existing && typeof existing === 'object') ? existing : null;
+    var src = (input && typeof input === 'object' && !Array.isArray(input)) ? input : {};
+    var prev = (existing && typeof existing === 'object' && !Array.isArray(existing)) ? existing : null;
     var options = opts || {};
 
     var id = sanitizeWorldId(src.id) || (prev && prev.id) || generateWorldId();
@@ -862,7 +966,27 @@
       updatedAt = now;
     }
 
-    var record = safeClone(src) || {};
+    // Preserve previous fields before overlaying incoming fields so partial updates never wipe world/player data
+    var record = {};
+    if (prev) {
+      var prevCopy = safeClone(prev) || {};
+      var pKeys = Object.keys(prevCopy);
+      for (var pi = 0; pi < pKeys.length; pi++) {
+        var pk = pKeys[pi];
+        if (!UNSAFE_KEYS[pk] && pk !== '__mirrorWorldState') {
+          record[pk] = prevCopy[pk];
+        }
+      }
+    }
+    var srcCopy = safeClone(src) || {};
+    var sKeys = Object.keys(srcCopy);
+    for (var si = 0; si < sKeys.length; si++) {
+      var sk = sKeys[si];
+      if (!UNSAFE_KEYS[sk] && sk !== '__mirrorWorldState' && srcCopy[sk] !== undefined) {
+        record[sk] = srcCopy[sk];
+      }
+    }
+
     record.id = id;
     record.name = normalizeName(src.name !== undefined ? src.name : (prev ? prev.name : 'New World'));
     record.seed = normalizeSeed(src.seed !== undefined ? src.seed : (prev ? prev.seed : undefined));
@@ -886,7 +1010,7 @@
       1000000000,
       0
     );
-    var computedBlocks = countModifiedBlocks(src);
+    var computedBlocks = countModifiedBlocks(record);
     record.blocksModified = computedBlocks > 0
       ? computedBlocks
       : clampInt(
@@ -901,9 +1025,22 @@
     record.createdAt = createdAt;
     record.updatedAt = updatedAt;
 
+    if (record.player && typeof record.player === 'object' && !Array.isArray(record.player)) {
+      if (record.player.inventory && (!record.inventory || typeof record.inventory !== 'object')) {
+        record.inventory = safeClone(record.player.inventory);
+      } else if ((!record.player.inventory || typeof record.player.inventory !== 'object') && record.inventory && typeof record.inventory === 'object') {
+        record.player.inventory = safeClone(record.inventory);
+      }
+      if (!record.player.gameMode && record.gameMode) {
+        record.player.gameMode = record.gameMode;
+      }
+    }
+
     if (!Array.isArray(record.enderChest)) {
       if (record.worldState && Array.isArray(record.worldState.enderChest)) {
         record.enderChest = safeClone(record.worldState.enderChest);
+      } else if (record.modifications && Array.isArray(record.modifications.enderChest)) {
+        record.enderChest = safeClone(record.modifications.enderChest);
       } else if (prev && Array.isArray(prev.enderChest)) {
         record.enderChest = safeClone(prev.enderChest);
       }
@@ -917,19 +1054,20 @@
   // ---------------------------------------------------------------------------
 
   function lsReadJson(key, fallback) {
-    var ls = getLocalStorageSafe();
+    var ls = getLocalStorageRaw();
     if (!ls) return fallback;
     try {
       var raw = ls.getItem(key);
       if (!raw) return fallback;
-      return JSON.parse(raw);
+      var parsed = safeJsonParse(raw);
+      return parsed !== null ? parsed : fallback;
     } catch (_) {
       return fallback;
     }
   }
 
   function lsWriteJson(key, value) {
-    var ls = getLocalStorageSafe();
+    var ls = getLocalStorageRaw();
     if (!ls) return false;
     try {
       ls.setItem(key, JSON.stringify(value));
@@ -939,50 +1077,158 @@
     }
   }
 
-  function lsPutWorld(record) {
-    var ls = getLocalStorageSafe();
-    if (!ls) return false;
+  function lsPurgeBackups(ls, keepId) {
     try {
-      ls.setItem(LS_WORLD_PREFIX + record.id, JSON.stringify(record));
+      if (typeof ls.length !== 'number' || typeof ls.key !== 'function') return;
+      var keys = [];
+      for (var i = 0; i < ls.length; i++) {
+        var k = ls.key(i);
+        if (k && k.indexOf(LS_BACKUP_PREFIX) === 0 && k !== LS_BACKUP_PREFIX + keepId) {
+          keys.push(k);
+        }
+      }
+      for (var j = 0; j < keys.length; j++) {
+        try { ls.removeItem(keys[j]); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  function lsPutWorld(record) {
+    var ls = getLocalStorageRaw();
+    if (!ls) return false;
+    var primaryKey = LS_WORLD_PREFIX + record.id;
+    var backupKey = LS_BACKUP_PREFIX + record.id;
+    var compact = compactRecordForLocalStorage(record);
+
+    // Best-effort backup of previous valid entry before overwriting
+    try {
+      var prevRaw = ls.getItem(primaryKey);
+      if (prevRaw && safeJsonParse(prevRaw)) {
+        try { ls.setItem(backupKey, prevRaw); } catch (_) {}
+      }
+    } catch (_) {}
+
+    function writeWithIndex(obj) {
+      ls.setItem(primaryKey, JSON.stringify(obj));
       var idx = lsReadJson(LS_INDEX_KEY, {});
       if (!idx || typeof idx !== 'object' || Array.isArray(idx)) idx = {};
       idx[record.id] = extractMetadata(record);
-      return lsWriteJson(LS_INDEX_KEY, idx);
-    } catch (_) {
+      if (!lsWriteJson(LS_INDEX_KEY, idx)) {
+        lsPurgeBackups(ls, record.id);
+        lsWriteJson(LS_INDEX_KEY, idx);
+      }
+      return true;
+    }
+
+    try {
+      var ok = writeWithIndex(compact);
+      if (lastStorageError && lastStorageError.worldId === record.id) lastStorageError = null;
+      return ok;
+    } catch (err) {
+      if (isQuotaError(err)) {
+        // Retry without backups and thumbnail (and RLE-encode if still large)
+        lsPurgeBackups(ls, record.id);
+        try { ls.removeItem(backupKey); } catch (_) {}
+        var slim = safeClone(compact) || {};
+        slim.thumbnail = '';
+        try {
+          var ok2 = writeWithIndex(slim);
+          lastStorageError = {
+            code: 'quota_compacted',
+            worldId: record.id,
+            message: 'Storage near quota; saved without thumbnail',
+            at: Date.now()
+          };
+          return ok2;
+        } catch (err2) {
+          lastStorageError = {
+            code: 'quota_exceeded',
+            worldId: record.id,
+            message: (err2 && err2.message) ? err2.message : 'Local storage quota exceeded',
+            at: Date.now()
+          };
+          return false;
+        }
+      }
+      lastStorageError = {
+        code: 'storage_write_failed',
+        worldId: record.id,
+        message: (err && err.message) ? err.message : 'Local storage write failed',
+        at: Date.now()
+      };
       return false;
     }
   }
 
   function lsGetWorld(id) {
-    var ls = getLocalStorageSafe();
+    var ls = getLocalStorageRaw();
     if (!ls) return null;
+    var primaryKey = LS_WORLD_PREFIX + id;
+    var backupKey = LS_BACKUP_PREFIX + id;
     try {
-      var raw = ls.getItem(LS_WORLD_PREFIX + id);
-      if (!raw) return null;
-      var parsed = JSON.parse(raw);
-      return (parsed && typeof parsed === 'object') ? parsed : null;
-    } catch (_) {
-      return null;
-    }
+      var raw = ls.getItem(primaryKey);
+      if (raw) {
+        var parsed = safeJsonParse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return expandRecordFromLocalStorage(parsed);
+        }
+      }
+    } catch (_) {}
+    // Fallback to backup copy if primary is missing or corrupted
+    try {
+      var bRaw = ls.getItem(backupKey);
+      if (bRaw) {
+        var bParsed = safeJsonParse(bRaw);
+        if (bParsed && typeof bParsed === 'object' && !Array.isArray(bParsed)) {
+          try { ls.setItem(primaryKey, bRaw); } catch (_) {}
+          return expandRecordFromLocalStorage(bParsed);
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   function lsListWorldMetas() {
+    var ls = getLocalStorageRaw();
+    if (!ls) return [];
     var idx = lsReadJson(LS_INDEX_KEY, {});
-    if (!idx || typeof idx !== 'object') return [];
-    var out = [];
+    if (!idx || typeof idx !== 'object' || Array.isArray(idx)) idx = {};
+    var byId = new Map();
     var keys = Object.keys(idx);
     for (var i = 0; i < keys.length; i++) {
       var item = idx[keys[i]];
-      if (item && item.id) out.push(extractMetadata(item));
+      if (item && item.id) byId.set(String(item.id), extractMetadata(item));
     }
-    return out;
+    // Recover orphaned world blobs if index was corrupted or truncated
+    var repaired = false;
+    try {
+      if (typeof ls.length === 'number' && typeof ls.key === 'function') {
+        for (var j = 0; j < ls.length; j++) {
+          var k = ls.key(j);
+          if (!k || k.indexOf(LS_WORLD_PREFIX) !== 0) continue;
+          var wid = k.slice(LS_WORLD_PREFIX.length);
+          if (!wid || byId.has(wid)) continue;
+          var rec = lsGetWorld(wid);
+          if (rec && typeof rec === 'object') {
+            if (!rec.id) rec.id = wid;
+            var meta = extractMetadata(rec);
+            byId.set(meta.id, meta);
+            idx[meta.id] = meta;
+            repaired = true;
+          }
+        }
+      }
+    } catch (_) {}
+    if (repaired) lsWriteJson(LS_INDEX_KEY, idx);
+    return Array.from(byId.values());
   }
 
   function lsDeleteWorld(id) {
-    var ls = getLocalStorageSafe();
+    var ls = getLocalStorageRaw();
     if (!ls) return;
     try {
       ls.removeItem(LS_WORLD_PREFIX + id);
+      ls.removeItem(LS_BACKUP_PREFIX + id);
       var idx = lsReadJson(LS_INDEX_KEY, {});
       if (idx && typeof idx === 'object' && Object.prototype.hasOwnProperty.call(idx, id)) {
         delete idx[id];
@@ -1084,15 +1330,29 @@
         reject(new Error('IndexedDB unavailable'));
         return;
       }
+      var settled = false;
+      function done(err, value) {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve(value);
+      }
       try {
         var tx = idbInstance.transaction(IDB_STORE, mode);
+        var waitTxComplete = mode !== 'readonly' && ('oncomplete' in tx);
         var store = tx.objectStore(IDB_STORE);
         var req = fn(store);
-        req.onsuccess = function () { resolve(req.result); };
-        req.onerror = function () { reject(req.error || new Error('IndexedDB error')); };
-        tx.onabort = function () { reject(tx.error || new Error('IndexedDB aborted')); };
+        var reqResult;
+        req.onsuccess = function () {
+          reqResult = req.result;
+          if (!waitTxComplete) done(null, reqResult);
+        };
+        req.onerror = function () { done(req.error || new Error('IndexedDB error')); };
+        tx.oncomplete = function () { done(null, reqResult); };
+        tx.onerror = function () { done(tx.error || req.error || new Error('IndexedDB transaction error')); };
+        tx.onabort = function () { done(tx.error || new Error('IndexedDB aborted')); };
       } catch (err) {
-        reject(err);
+        done(err);
       }
     });
   }
@@ -1126,14 +1386,36 @@
     return ensureLocalBackend().then(function (backend) {
       if (backend === 'indexeddb') {
         return idbOp('readwrite', function (store) { return store.put(record); })
-          .then(function () { return record; })
-          .catch(function () {
+          .then(function () {
+            if (lastStorageError && lastStorageError.worldId === record.id) lastStorageError = null;
+            return record;
+          })
+          .catch(function (err) {
+            if (isQuotaError(err)) {
+              var slim = compactRecordForLocalStorage(record);
+              slim.thumbnail = '';
+              return idbOp('readwrite', function (store) { return store.put(slim); })
+                .then(function () {
+                  lastStorageError = {
+                    code: 'quota_compacted',
+                    worldId: record.id,
+                    message: 'IndexedDB near quota; saved without thumbnail',
+                    at: Date.now()
+                  };
+                  return record;
+                })
+                .catch(function () {
+                  demoteFromIDB();
+                  if (activeBackend === 'localStorage' || getLocalStorageRaw()) lsPutWorld(record);
+                  return record;
+                });
+            }
             demoteFromIDB();
-            if (activeBackend === 'localStorage') lsPutWorld(record);
+            if (activeBackend === 'localStorage' || getLocalStorageRaw()) lsPutWorld(record);
             return record;
           });
       }
-      if (activeBackend === 'localStorage') {
+      if (activeBackend === 'localStorage' || getLocalStorageRaw()) {
         lsPutWorld(record);
       }
       return record;
@@ -1142,26 +1424,27 @@
 
   function localGetRecord(id) {
     return ensureLocalBackend().then(function (backend) {
+      var best = null;
+      var p = Promise.resolve();
       if (backend === 'indexeddb') {
-        return idbOp('readonly', function (store) { return store.get(id); })
+        p = idbOp('readonly', function (store) { return store.get(id); })
           .then(function (rec) {
-            if (rec && typeof rec === 'object') return safeClone(rec);
-            return memoryWorlds.has(id) ? safeClone(memoryWorlds.get(id)) : null;
+            if (rec && typeof rec === 'object') {
+              best = pickNewerRecord(best, expandRecordFromLocalStorage(rec));
+            }
           })
           .catch(function () {
             demoteFromIDB();
-            if (activeBackend === 'localStorage') {
-              var lsRec = lsGetWorld(id);
-              if (lsRec) return safeClone(lsRec);
-            }
-            return memoryWorlds.has(id) ? safeClone(memoryWorlds.get(id)) : null;
           });
       }
-      if (activeBackend === 'localStorage') {
-        var rec = lsGetWorld(id);
-        if (rec) return safeClone(rec);
-      }
-      return memoryWorlds.has(id) ? safeClone(memoryWorlds.get(id)) : null;
+      return p.then(function () {
+        var lsRec = lsGetWorld(id);
+        if (lsRec) best = pickNewerRecord(best, lsRec);
+        if (memoryWorlds.has(id)) {
+          best = pickNewerRecord(best, safeClone(memoryWorlds.get(id)));
+        }
+        return best ? safeClone(best) : null;
+      });
     });
   }
 
@@ -1183,9 +1466,11 @@
           });
       }
       return p.then(function () {
-        if (activeBackend === 'localStorage') {
-          var list = lsListWorldMetas();
-          for (var j = 0; j < list.length; j++) {
+        // Reconcile localStorage (captures fallback & beforeunload sync saves)
+        var list = lsListWorldMetas();
+        for (var j = 0; j < list.length; j++) {
+          var prevLs = byId.get(list[j].id);
+          if (!prevLs || list[j].updatedAt > prevLs.updatedAt) {
             byId.set(list[j].id, list[j]);
           }
         }
@@ -1382,11 +1667,11 @@
       return resp.text().then(function (txt) {
         var json = null;
         try {
-          json = txt ? JSON.parse(txt) : null;
+          json = txt ? safeJsonParse(txt) : null;
         } catch (_) {
           json = null;
         }
-        if (status === 503 || !json || typeof json !== 'object') {
+        if (status === 503 || status === 502 || status === 504 || !json || typeof json !== 'object' || Array.isArray(json)) {
           return {
             networkError: true,
             status: status,
@@ -1395,6 +1680,12 @@
           };
         }
         return { networkError: false, status: status, data: json };
+      }).catch(function () {
+        return {
+          networkError: true,
+          status: status,
+          error: 'Failed to read server response'
+        };
       });
     }).catch(function (err) {
       return {
@@ -1618,11 +1909,17 @@
           return { ok: false, offline: true, status: res.status, error: res.error };
         }
         if (res.status === 409 && res.data && res.data.conflict) {
+          var srvMeta = res.data.serverWorld ? extractMetadata(res.data.serverWorld) : null;
+          if (srvMeta && srvMeta.id) {
+            var conflictCache = loadCloudCache(userId);
+            conflictCache[srvMeta.id] = srvMeta;
+            saveCloudCache(userId, conflictCache);
+          }
           return {
             ok: false,
             conflict: true,
             status: 409,
-            serverWorld: res.data.serverWorld ? extractMetadata(res.data.serverWorld) : null,
+            serverWorld: srvMeta,
             error: res.data.error || 'Conflict'
           };
         }
@@ -1656,6 +1953,26 @@
     });
   }
 
+  function saveWorldSync(worldRecord, options) {
+    var opts = options || {};
+    var input = safeClone(worldRecord) || {};
+    if (!input.thumbnail && opts.canvas) {
+      input.thumbnail = captureThumbnail(opts.canvas);
+    }
+    var incomingId = sanitizeWorldId(input.id);
+    var prevMem = incomingId && memoryWorlds.has(incomingId) ? memoryWorlds.get(incomingId) : null;
+    var prevLs = incomingId ? lsGetWorld(incomingId) : null;
+    var existing = pickNewerRecord(prevMem ? safeClone(prevMem) : null, prevLs);
+    var normalized = normalizeFullWorldRecord(input, existing, {
+      preserveTimestamp: Boolean(opts.preserveTimestamp),
+      useProvidedUpdatedAt: opts.useProvidedUpdatedAt !== false
+    });
+    memoryWorlds.set(normalized.id, safeClone(normalized));
+    lsPutWorld(normalized);
+    normalized.syncState = isSignedIn() ? 'local-newer' : 'local-only';
+    return normalized;
+  }
+
   function saveWorld(worldRecord, options) {
     var opts = options || {};
     var input = safeClone(worldRecord) || {};
@@ -1665,43 +1982,47 @@
     }
 
     var incomingId = sanitizeWorldId(input.id);
-    return (incomingId ? localGetRecord(incomingId) : Promise.resolve(null)).then(function (existing) {
-      var normalized = normalizeFullWorldRecord(input, existing, {
-        preserveTimestamp: Boolean(opts.preserveTimestamp),
-        useProvidedUpdatedAt: opts.useProvidedUpdatedAt !== false
-      });
+    var queueKey = incomingId || '__create__';
 
-      // Always save locally immediately (instant, offline-safe)
-      return localPutRecord(normalized).then(function (savedLocal) {
-        var signed = isSignedIn();
-        if (!signed || opts.localOnly) {
-          savedLocal.syncState = 'local-only';
-          return savedLocal;
-        }
-
-        var syncTask = pushRecordToCloud(savedLocal, opts).then(function (cloudRes) {
-          if (cloudRes.ok) {
-            savedLocal.syncState = 'synced';
-            savedLocal.syncedAt = cloudRes.syncedAt;
-          } else {
-            var userId = getCurrentUserId() || '_default';
-            var cached = loadCloudCache(userId)[savedLocal.id];
-            savedLocal.syncState = cached ? 'local-newer' : 'local-only';
-            savedLocal.cloudError = cloudRes.error || 'Sync pending';
-          }
-          return savedLocal;
-        }).catch(function (err) {
-          savedLocal.syncState = 'local-only';
-          savedLocal.cloudError = err && err.message ? err.message : 'Sync failed';
-          return savedLocal;
+    return enqueueWorldWrite(queueKey, function () {
+      return (incomingId ? localGetRecord(incomingId) : Promise.resolve(null)).then(function (existing) {
+        var normalized = normalizeFullWorldRecord(input, existing, {
+          preserveTimestamp: Boolean(opts.preserveTimestamp),
+          useProvidedUpdatedAt: opts.useProvidedUpdatedAt !== false
         });
 
-        if (opts.background) {
-          savedLocal.syncState = 'local-newer';
-          savedLocal.cloudSyncPromise = syncTask;
-          return savedLocal;
-        }
-        return syncTask;
+        // Always save locally immediately (instant, offline-safe)
+        return localPutRecord(normalized).then(function (savedLocal) {
+          var signed = isSignedIn();
+          if (!signed || opts.localOnly) {
+            savedLocal.syncState = 'local-only';
+            return savedLocal;
+          }
+
+          var syncTask = pushRecordToCloud(savedLocal, opts).then(function (cloudRes) {
+            if (cloudRes.ok) {
+              savedLocal.syncState = 'synced';
+              savedLocal.syncedAt = cloudRes.syncedAt;
+            } else {
+              var userId = getCurrentUserId() || '_default';
+              var cached = loadCloudCache(userId)[savedLocal.id];
+              savedLocal.syncState = cached ? 'local-newer' : 'local-only';
+              savedLocal.cloudError = cloudRes.error || 'Sync pending';
+            }
+            return savedLocal;
+          }).catch(function (err) {
+            savedLocal.syncState = 'local-only';
+            savedLocal.cloudError = err && err.message ? err.message : 'Sync failed';
+            return savedLocal;
+          });
+
+          if (opts.background) {
+            savedLocal.syncState = 'local-newer';
+            savedLocal.cloudSyncPromise = syncTask;
+            return savedLocal;
+          }
+          return syncTask;
+        });
       });
     });
   }
@@ -1719,7 +2040,10 @@
       }
       var w = res.data.world;
       return decodeWorldPayloadAsync(w.worldData, w.payloadEncoding).then(function (decoded) {
-        var merged = Object.assign({}, decoded || {}, {
+        if (!decoded || typeof decoded !== 'object') {
+          return { ok: false, status: res.status, error: 'Corrupt cloud world payload' };
+        }
+        var merged = Object.assign({}, decoded, {
           id: w.id,
           name: w.name,
           seed: w.seed,
@@ -1741,6 +2065,12 @@
           cachedLocal.syncState = 'synced';
           return { ok: true, world: cachedLocal };
         });
+      }).catch(function (err) {
+        return {
+          ok: false,
+          status: res.status,
+          error: (err && err.message) ? err.message : 'Failed to decode cloud world payload'
+        };
       });
     });
   }
@@ -1802,27 +2132,66 @@
     var shouldDeleteCloud = opts.deleteCloud !== undefined ? Boolean(opts.deleteCloud) : true;
     var userId = getCurrentUserId() || '_default';
 
-    return localDeleteRecord(id).then(function () {
-      var cache = loadCloudCache(userId);
-      if (Object.prototype.hasOwnProperty.call(cache, id)) {
-        delete cache[id];
-        saveCloudCache(userId, cache);
-      }
-
-      if (!shouldDeleteCloud || !isSignedIn()) {
-        return { ok: true, id: id, deletedLocal: true, deletedCloud: false };
-      }
-
-      return apiRequest('/api/worlds/' + encodeURIComponent(id), { method: 'DELETE' }).then(function (res) {
-        if (res.networkError) {
-          syncStatus.lastError = res.error || 'Offline';
-          notifyStatusListeners();
-          return { ok: true, id: id, deletedLocal: true, deletedCloud: false, offline: true };
+    return enqueueWorldWrite(id, function () {
+      return localDeleteRecord(id).then(function () {
+        var cache = loadCloudCache(userId);
+        if (Object.prototype.hasOwnProperty.call(cache, id)) {
+          delete cache[id];
+          saveCloudCache(userId, cache);
         }
-        var deletedCloud = Boolean((res.data && res.data.ok) || res.status === 404);
-        return { ok: true, id: id, deletedLocal: true, deletedCloud: deletedCloud };
+
+        if (!shouldDeleteCloud || !isSignedIn()) {
+          return { ok: true, id: id, deletedLocal: true, deletedCloud: false };
+        }
+
+        return apiRequest('/api/worlds/' + encodeURIComponent(id), { method: 'DELETE' }).then(function (res) {
+          if (res.networkError) {
+            syncStatus.lastError = res.error || 'Offline';
+            notifyStatusListeners();
+            return { ok: true, id: id, deletedLocal: true, deletedCloud: false, offline: true };
+          }
+          var deletedCloud = Boolean((res.data && res.data.ok) || res.status === 404);
+          return { ok: true, id: id, deletedLocal: true, deletedCloud: deletedCloud };
+        });
       });
     });
+  }
+
+  function importWorldJSON(jsonString, options) {
+    var parsed;
+    if (typeof jsonString === 'string') {
+      parsed = safeJsonParse(jsonString);
+      if (!parsed) return Promise.reject(new Error('Invalid world JSON: parse failed'));
+    } else if (jsonString && typeof jsonString === 'object' && !Array.isArray(jsonString)) {
+      parsed = safeClone(jsonString);
+    } else {
+      return Promise.reject(new Error('Invalid world JSON: expected a JSON string'));
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return Promise.reject(new Error('Invalid world data: root value must be an object'));
+    }
+    if (parsed.format !== undefined && parsed.format !== 'open-minecraft-world' && parsed.format !== 'openvoxel-world') {
+      return Promise.reject(new Error('Invalid world data: unsupported format'));
+    }
+    if (parsed.seed === undefined && !(typeof parsed.name === 'string' && parsed.name.trim().length > 0)) {
+      return Promise.reject(new Error('Invalid world data: missing required world fields'));
+    }
+    delete parsed.format;
+    delete parsed.schemaVersion;
+    delete parsed.exportedAt;
+    var incomingId = sanitizeWorldId(parsed.id);
+    return (incomingId ? localGetRecord(incomingId) : Promise.resolve(null)).then(function (existing) {
+      if (!incomingId || existing) {
+        parsed.id = generateWorldId();
+      } else {
+        parsed.id = incomingId;
+      }
+      return saveWorld(parsed, options);
+    });
+  }
+
+  function getLastStorageError() {
+    return lastStorageError ? Object.assign({}, lastStorageError) : null;
   }
 
   function renameWorld(worldId, newName) {
@@ -2098,9 +2467,13 @@
     listWorlds: listWorlds,
     createWorld: createWorld,
     saveWorld: saveWorld,
+    saveWorldSync: saveWorldSync,
     loadWorld: loadWorld,
     deleteWorld: deleteWorld,
     renameWorld: renameWorld,
+    importWorldJSON: importWorldJSON,
+    getLastStorageError: getLastStorageError,
+    flushPendingWrites: flushPendingWrites,
     syncAllLocalToCloud: syncAllLocalToCloud,
     getSyncStatus: getSyncStatus,
     onStatusChange: onStatusChange,

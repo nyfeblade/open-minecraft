@@ -846,7 +846,157 @@ try {
     return 'Realms, WorldMap, Replays, Snapshots, Presence, Packs OK';
   });
 
-  await step('9. Verify /map.html loads cleanly and renders map canvas', async () => {
+  await step('9. Verify video-style Replay Player hides gameplay HUD, renders controls cleanly, captures screenshot, and restores HUD on exit', async () => {
+    // Launch a rich deterministic sample replay positioned at the live player's scenic voxel overlook
+    const replayInfo = await cdp.eval(`(async () => {
+      const g = window.__MC_GAME__;
+      const p = g.player;
+      const baseX = p.x;
+      const baseY = p.y;
+      const baseZ = p.z;
+      const sampleReplay = {
+        version: 1,
+        durationMs: 36000,
+        header: {
+          dayTime: 0.16,
+          dayCount: 1,
+          weather: 'clear',
+          worldSeed: g.world.seed || 133742,
+          worldMode: g.world.worldMode || 'default',
+          dimension: g.game.dimension || 'overworld',
+          playerName: 'Steve',
+          skin: 'steve',
+          anchor: { x: baseX, y: baseY, z: baseZ, yaw: 0.45, pitch: -0.14 }
+        },
+        poses: [
+          { t: 0,     x: baseX,       y: baseY,     z: baseZ,       yaw: 0.45, pitch: -0.14, sneak: false, heldItem: 2, swing: 0 },
+          { t: 9000,  x: baseX + 4.5, y: baseY + 1, z: baseZ - 4.0, yaw: 0.72, pitch: -0.18, sneak: false, heldItem: 2, swing: 0.2 },
+          { t: 18000, x: baseX + 8.0, y: baseY + 2, z: baseZ - 9.0, yaw: 1.05, pitch: -0.12, sneak: false, heldItem: 3, swing: 0 },
+          { t: 27000, x: baseX + 3.0, y: baseY + 1, z: baseZ - 11.0,yaw: 1.40, pitch: -0.10, sneak: false, heldItem: 3, swing: 0.1 },
+          { t: 36000, x: baseX,       y: baseY,     z: baseZ - 6.0, yaw: 0.60, pitch: -0.14, sneak: false, heldItem: 2, swing: 0 }
+        ],
+        blocks: [],
+        envEvents: []
+      };
+
+      const started = await window.MC.Replays.startPlayback(g.game, sampleReplay, {
+        id: 'smoke-sample-replay',
+        title: 'Sunset Survival Overlook — Build Timelapse',
+        ownerName: 'Steve',
+        views: 428,
+        likes: 64
+      });
+      // Seek to ~38% so progress bar, time readout (0:13 / 0:36), and live interpolated POV frame look great
+      window.MC.Replays.seek(13800);
+      window.MC.Replays.showControls();
+      const st = window.MC.Replays.getPlaybackStatus();
+      return {
+        started: Boolean(started && started.durationMs === 36000),
+        camMode: window.MC.Replays.getCameraState().mode,
+        studioOpen: window.MC.Replays.isStudioOpen(),
+        playing: window.MC.Replays.isPlaying(),
+        paused: st.paused
+      };
+    })()`);
+
+    assert.equal(replayInfo.started, true, 'Sample replay must start');
+    assert.equal(replayInfo.playing, true, 'MC.Replays.isPlaying() must be true');
+    assert.equal(replayInfo.camMode, 'pov', 'Default replay camera mode must be pov');
+    assert.equal(replayInfo.studioOpen, false, 'Freecam studio drawer must be tucked away by default');
+    assert.equal(replayInfo.paused, false, 'Replay must autoplay immediately');
+
+    await cdp.waitFrames(18);
+    // Keep controls visible for inspection and screenshot
+    await cdp.eval(`window.MC.Replays.showControls()`);
+    await cdp.waitFrames(4);
+
+    const duringPlayback = await cdp.eval(`(() => {
+      const isHidden = (id) => {
+        const el = document.getElementById(id);
+        if (!el) return true;
+        const st = window.getComputedStyle(el);
+        return st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0;
+      };
+      const tl = document.getElementById('ov-replay-timeline');
+      const topbar = document.getElementById('ov-vp-topbar');
+      const studio = document.getElementById('ov-vp-studio-drawer');
+      const tlRect = tl ? tl.getBoundingClientRect() : null;
+      const topRect = topbar ? topbar.getBoundingClientRect() : null;
+      return {
+        theaterClass: document.body.classList.contains('ov-replay-theater'),
+        hudHidden: isHidden('hud'),
+        miniHudHidden: isHidden('mini-hud'),
+        fpsHidden: isHidden('fps-counter-hud'),
+        crosshairHidden: isHidden('crosshair'),
+        hotbarHidden: isHidden('hotbar'),
+        chatHidden: isHidden('chat-wrap'),
+        timelineExists: Boolean(tl),
+        timelineVisible: Boolean(tlRect && tlRect.width > 300 && tlRect.height > 40),
+        topbarVisible: Boolean(topRect && topRect.width > 300 && topRect.height > 30),
+        studioHidden: studio ? !studio.classList.contains('open') : true,
+        timeText: document.getElementById('ov-tl-time') ? document.getElementById('ov-tl-time').textContent.trim() : '',
+        camLabel: document.getElementById('ov-vp-cam-label') ? document.getElementById('ov-vp-cam-label').textContent.trim() : '',
+        speedLabel: document.getElementById('ov-vp-speed-btn') ? document.getElementById('ov-vp-speed-btn').textContent.trim() : ''
+      };
+    })()`);
+
+    assert.equal(duringPlayback.theaterClass, true, 'body.ov-replay-theater must be active during playback');
+    assert.equal(duringPlayback.hudHidden, true, '#hud must be hidden during replay playback');
+    assert.equal(duringPlayback.miniHudHidden, true, '#mini-hud must be hidden during replay playback');
+    assert.equal(duringPlayback.fpsHidden, true, '#fps-counter-hud must be hidden during replay playback');
+    assert.equal(duringPlayback.crosshairHidden, true, '#crosshair must be hidden during replay playback');
+    assert.equal(duringPlayback.hotbarHidden, true, '#hotbar must be hidden during replay playback');
+    assert.equal(duringPlayback.chatHidden, true, '#chat-wrap must be hidden during replay playback');
+    assert.equal(duringPlayback.timelineExists, true, '#ov-replay-timeline must exist');
+    assert.equal(duringPlayback.timelineVisible, true, '#ov-replay-timeline must be visible');
+    assert.equal(duringPlayback.topbarVisible, true, '#ov-vp-topbar must be visible');
+    assert.equal(duringPlayback.studioHidden, true, '3D Freecam studio drawer must stay hidden in POV mode');
+    assert.equal(duringPlayback.camLabel, 'POV', `Expected POV camera label, got "${duringPlayback.camLabel}"`);
+    assert.equal(duringPlayback.speedLabel, '1x', `Expected 1x speed label, got "${duringPlayback.speedLabel}"`);
+
+    // Capture screenshot of the live video-style replay player
+    const screenshotDir = path.resolve(ROOT_DIR, '..', '..', 'media');
+    fs.mkdirSync(screenshotDir, { recursive: true });
+    const screenshotPath = path.join(screenshotDir, 'replay-video-player.png');
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(screenshotPath, Buffer.from(shot.data, 'base64'));
+    assert.ok(fs.existsSync(screenshotPath) && fs.statSync(screenshotPath).size > 10000, 'Expected non-empty replay-video-player.png screenshot');
+
+    // Stop playback and verify gameplay HUD is restored cleanly
+    await cdp.eval(`window.MC.Replays.stopPlayback()`);
+    await cdp.waitFrames(8);
+
+    const afterStop = await cdp.eval(`(() => {
+      const isVisible = (id) => {
+        const el = document.getElementById(id);
+        if (!el) return false;
+        const st = window.getComputedStyle(el);
+        return st.display !== 'none' && st.visibility !== 'hidden';
+      };
+      return {
+        playing: window.MC.Replays.isPlaying(),
+        theaterClass: document.body.classList.contains('ov-replay-theater'),
+        hudVisible: isVisible('hud'),
+        hotbarVisible: isVisible('hotbar'),
+        miniHudVisible: isVisible('mini-hud'),
+        fpsVisible: isVisible('fps-counter-hud'),
+        playerOverlayHidden: !isVisible('ov-replay-player')
+      };
+    })()`);
+
+    assert.equal(afterStop.playing, false, 'MC.Replays.isPlaying() must be false after stopPlayback');
+    assert.equal(afterStop.theaterClass, false, 'body.ov-replay-theater must be removed after stopPlayback');
+    assert.equal(afterStop.hudVisible, true, '#hud must be restored after stopPlayback');
+    assert.equal(afterStop.hotbarVisible, true, '#hotbar must be restored after stopPlayback');
+    assert.equal(afterStop.miniHudVisible, true, '#mini-hud must be restored after stopPlayback');
+    assert.equal(afterStop.fpsVisible, true, '#fps-counter-hud must be restored after stopPlayback');
+    assert.equal(afterStop.playerOverlayHidden, true, '#ov-replay-player overlay must be hidden on exit');
+
+    await checkWebGL('replay-video-player');
+    return `POV video player OK (${duringPlayback.timeText}), HUD hidden & restored, screenshot saved`;
+  });
+
+  await step('10. Verify /map.html loads cleanly and renders map canvas', async () => {
     const mapNav = await cdp.send('Page.navigate', { url: new URL('/map.html', url).href });
     assert.ok(!mapNav.errorText, `Failed to navigate to /map.html: ${mapNav.errorText}`);
     await cdp.waitFor(
@@ -872,7 +1022,7 @@ try {
     return `/map.html canvas ${mapState.width}x${mapState.height}`;
   });
 
-  await step('10. Assert zero console, page, log, WebGL, and asset errors', async () => {
+  await step('11. Assert zero console, page, log, WebGL, and asset errors', async () => {
     assert.deepEqual(consoleErrors, [], `Console errors detected: ${JSON.stringify(consoleErrors)}`);
     assert.deepEqual(pageErrors, [], `Uncaught page errors detected: ${JSON.stringify(pageErrors)}`);
     assert.deepEqual(logErrors, [], `Browser log errors detected: ${JSON.stringify(logErrors)}`);

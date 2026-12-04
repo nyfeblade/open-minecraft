@@ -5,6 +5,7 @@
 
   var CHANNEL_NAME = 'openvoxel_mp_v1';
   var DATA_CHANNEL_NAME = 'openvoxel';
+  var STATE_CHANNEL_NAME = 'openvoxel-state';
   var PROTOCOL_VERSION = 1;
   var TOKEN_PREFIX = 'OV2:';
   var DEFAULT_API_BASE = '/api/rooms';
@@ -12,24 +13,35 @@
   var SYNC_INTERVAL_SEC = 1 / 20; // 20 Hz outbound player state sync
   var HEARTBEAT_INTERVAL_SEC = 2.0;
   var JOIN_RETRY_INTERVAL_SEC = 1.5;
-  var PEER_TIMEOUT_SEC = 8.0;
-  var RELAY_PEER_TIMEOUT_SEC = 20.0;
-  var INTERP_RATE = 15.0; // Frame-rate independent exponential smoothing
+  var PEER_TIMEOUT_SEC = 30.0;
+  var RELAY_PEER_TIMEOUT_SEC = 60.0;
+  var INTERP_RATE = 15.0; // Frame-rate independent smoothing fallback
+  var INTERP_DELAY_WEBRTC_MS = 90; // ~90ms jitter buffer for 20 Hz snapshots
+  var INTERP_DELAY_RELAY_MS = 620; // Smooth buffer matching ~600ms polite HTTP live-sync fallback
+  var MAX_EXTRAPOLATION_MS = 150; // Velocity dead-reckoning cap on packet loss
+  var SNAPSHOT_BUFFER_MAX = 24;
   var TELEPORT_SNAP_DIST_SQ = 100.0; // Snap instead of lerping across >10-block warps
   var ICE_GATHER_TIMEOUT_MS = 2500;
+  var ICE_DISCONNECT_GRACE_MS = 5000; // Wait 5s on transient ICE 'disconnected' before failover
   var RTC_CHUNK_LIMIT = 14000;
+  var RELAY_CHUNK_LIMIT = 11000; // Safe chunk size under 16KB server relay cap
   var MAX_CHAT_LEN = 256;
   var MAX_NAME_LEN = 24;
   var MAX_ROOM_LEN = 40;
+  var MAX_CONSECUTIVE_404 = 3;
+  var RATE_LIMIT_BASE_MS = 1000;
+  var RATE_LIMIT_MAX_MS = 8000;
 
-  // Spacefast Free-plan friendly polling & relay constants
+  // Spacefast Free-plan friendly polling & polite batched HTTP live-sync fallback constants
   var ONLINE_HOST_POLL_ACTIVE_MS = 2500;
   var ONLINE_HOST_POLL_IDLE_MS = 5000;
   var ONLINE_HOST_IDLE_THRESHOLD = 3;
-  var ONLINE_GUEST_HANDSHAKE_POLL_MS = 1000;
+  var ONLINE_GUEST_HANDSHAKE_POLL_MS = 750;
   var ONLINE_HEARTBEAT_MS = 30000;
-  var ONLINE_RELAY_INTERVAL_MS = 400;
-  var ONLINE_WEBRTC_TIMEOUT_MS = 8000;
+  var ONLINE_RELAY_INTERVAL_MS = 600; // ~600ms polite active batched HTTP live-sync (prevents 429s)
+  var ONLINE_RELAY_IDLE_MS = 1500; // ~1500ms relaxed interval when idle
+  var ONLINE_WEBRTC_TIMEOUT_MS = 4500;
+  var PAUSE_KEEPALIVE_MS = 4000;
 
   var VALID_DIMS = { overworld: true, nether: true, end: true };
   var VALID_GAME_MODES = {
@@ -448,22 +460,139 @@
       try { mods = fallbackWorld.exportModifications(); } catch (_) { mods = null; }
     }
 
-    var seed = raw.seed !== undefined
+    var seed = raw.seed !== undefined && raw.seed !== null
       ? raw.seed
-      : (fallbackWorld && fallbackWorld.seed !== undefined ? fallbackWorld.seed : 0);
+      : (fallbackWorld && fallbackWorld.seed !== undefined && fallbackWorld.seed !== null ? fallbackWorld.seed : 0);
 
     var dimension = normalizeDimension(
       raw.dimension || (fallbackWorld && fallbackWorld.dimension) || 'overworld'
     );
 
+    var gameMode = raw.gameMode
+      ? normalizeGameMode(raw.gameMode)
+      : (fallbackWorld && fallbackWorld.gameMode ? normalizeGameMode(fallbackWorld.gameMode) : null);
+
+    var worldMode = raw.worldMode
+      ? normalizeWorldMode(raw.worldMode, gameMode || 'survival')
+      : (fallbackWorld && fallbackWorld.worldMode ? normalizeWorldMode(fallbackWorld.worldMode, gameMode || 'survival') : null);
+
     return {
       seed: seed,
+      worldMode: worldMode,
+      gameMode: gameMode,
       dimension: dimension,
       worldMods: mods || null,
       dayTime: finiteOr(raw.dayTime, 0.14),
       dayCount: finiteOr(raw.dayCount, 1),
       weather: typeof raw.weather === 'string' ? raw.weather : 'clear'
     };
+  }
+
+  function extractDimChunksDiffs(dimName, dimObj, out, cap) {
+    if (!dimObj || typeof dimObj !== 'object' || !dimObj.chunks || typeof dimObj.chunks !== 'object') return;
+    var chunksIn = dimObj.chunks;
+    var metaIn = dimObj.chunkMeta || {};
+    var chunkKeys = Object.keys(chunksIn);
+    for (var i = 0; i < chunkKeys.length && out.length < cap; i++) {
+      var ck = chunkKeys[i];
+      var cp = ck.split(',');
+      if (cp.length < 2) continue;
+      var x0 = (parseInt(cp[0], 10) | 0) * 16;
+      var z0 = (parseInt(cp[1], 10) | 0) * 16;
+      var metaMap = {};
+      var mp = metaIn[ck];
+      if (Array.isArray(mp)) {
+        for (var m = 0; m + 1 < mp.length; m += 2) {
+          metaMap[mp[m] | 0] = mp[m + 1] & 255;
+        }
+      }
+      var pairs = chunksIn[ck];
+      if (Array.isArray(pairs)) {
+        for (var j = 0; j + 1 < pairs.length && out.length < cap; j += 2) {
+          var idx = pairs[j] | 0;
+          var rawVal = pairs[j + 1];
+          var bid = (rawVal && typeof rawVal === 'object') ? (rawVal.id & 255) : (rawVal & 255);
+          var bmeta = (rawVal && typeof rawVal === 'object' && typeof rawVal.meta === 'number')
+            ? (rawVal.meta & 255)
+            : (metaMap[idx] || 0);
+          var wy = idx >> 8;
+          var lz = (idx >> 4) & 15;
+          var lx = idx & 15;
+          if (wy >= 0 && wy < 128) {
+            out.push({ dim: dimName, x: x0 + lx, y: wy, z: z0 + lz, id: bid, meta: bmeta });
+          }
+        }
+      }
+    }
+  }
+
+  function extractCompactBlockDiffs(worldMods, limit) {
+    var out = [];
+    var cap = limit || 500;
+    if (!worldMods) return out;
+    if (Array.isArray(worldMods)) {
+      for (var i = 0; i < worldMods.length && out.length < cap; i++) {
+        var e = worldMods[i];
+        if (!e || typeof e !== 'object') continue;
+        if (typeof e.x === 'number' && typeof e.y === 'number' && typeof e.z === 'number' && typeof e.id === 'number') {
+          out.push({
+            dim: normalizeDimension(e.dim || e.dimension),
+            x: e.x | 0,
+            y: e.y | 0,
+            z: e.z | 0,
+            id: (e.id | 0) & 0xff,
+            meta: (e.meta | 0) & 0xff
+          });
+        }
+      }
+      return out;
+    }
+    if (typeof worldMods === 'object') {
+      // Native OpenVoxel World v4 exportModifications() format
+      if (worldMods.dimensions && typeof worldMods.dimensions === 'object') {
+        extractDimChunksDiffs('overworld', worldMods.dimensions.overworld, out, cap);
+        extractDimChunksDiffs('nether', worldMods.dimensions.nether, out, cap);
+        extractDimChunksDiffs('end', worldMods.dimensions.end, out, cap);
+        if (out.length > 0) return out;
+      } else if (worldMods.chunks && typeof worldMods.chunks === 'object') {
+        extractDimChunksDiffs(normalizeDimension(worldMods.dimension), worldMods, out, cap);
+        if (out.length > 0) return out;
+      }
+      var dims = Object.keys(worldMods);
+      // Also supports { "x,y,z": id } or { overworld: { "x,y,z": id }, ... }
+      for (var d = 0; d < dims.length && out.length < cap; d++) {
+        var key = dims[d];
+        var val = worldMods[key];
+        if (VALID_DIMS[key] && val && typeof val === 'object') {
+          var coords = Object.keys(val);
+          for (var c = 0; c < coords.length && out.length < cap; c++) {
+            var parts = coords[c].split(',');
+            if (parts.length !== 3) continue;
+            var bx = parseInt(parts[0], 10);
+            var by = parseInt(parts[1], 10);
+            var bz = parseInt(parts[2], 10);
+            var entry = val[coords[c]];
+            var bid = typeof entry === 'number' ? entry : (entry && typeof entry.id === 'number' ? entry.id : -1);
+            var bmeta = entry && typeof entry.meta === 'number' ? entry.meta : 0;
+            if (isFinite(bx) && isFinite(by) && isFinite(bz) && bid >= 0) {
+              out.push({ dim: key, x: bx | 0, y: by | 0, z: bz | 0, id: bid & 0xff, meta: bmeta & 0xff });
+            }
+          }
+        } else if (key.indexOf(',') !== -1) {
+          var p2 = key.split(',');
+          if (p2.length !== 3) continue;
+          var x2 = parseInt(p2[0], 10);
+          var y2 = parseInt(p2[1], 10);
+          var z2 = parseInt(p2[2], 10);
+          var id2 = typeof val === 'number' ? val : (val && typeof val.id === 'number' ? val.id : -1);
+          var meta2 = val && typeof val.meta === 'number' ? val.meta : 0;
+          if (isFinite(x2) && isFinite(y2) && isFinite(z2) && id2 >= 0) {
+            out.push({ dim: 'overworld', x: x2 | 0, y: y2 | 0, z: z2 | 0, id: id2 & 0xff, meta: meta2 & 0xff });
+          }
+        }
+      }
+    }
+    return out;
   }
 
   function createPeerRecord(peerId, name, skin, role, joinedAt) {
@@ -498,7 +627,11 @@
       swing: 0,
       tswing: 0,
       sneaking: false,
+      sprinting: false,
+      onGround: true,
       gliding: false,
+      flying: false,
+      inWater: false,
 
       heldId: 0,
       heldGlint: false,
@@ -506,6 +639,13 @@
       armorGlintMask: 0,
       cosmetics: {},
       connState: 'connected',
+
+      // Snapshot interpolation & velocity dead-reckoning buffer
+      snapshots: [],
+      interpDelayMs: INTERP_DELAY_WEBRTC_MS,
+      lastStateSeq: 0,
+      lastRemoteTs: 0,
+      lastSnapLocalTs: 0,
 
       ageSec: 0,
       lastSeenAt: nowMs(),
@@ -576,19 +716,42 @@
     this._onlineHeartbeatTimer = null;
     this._onlineRelayTimer = null;
     this._onlineWebRtcFallbackTimer = null;
+    this._pauseKeepaliveTimer = null;
+    this._welcomeFallbackTimer = null;
     this._relayActive = false;
     this._relayOutbox = [];
     this._relayFlushInFlight = false;
+    this._relayImmediateTimer = null;
     this._relayCursor = 0;
+    this._seenRelayEventIds = new Set();
     this._relayPeers = new Set();
+    this._relayMoving = false;
+    this._consecutive404s = 0;
+    this._rejoinInFlight = false;
+    this._rateLimitHits = 0;
+    this._rateLimitUntilMs = 0;
+    this._lastRateLimitDelayMs = 0;
+    this._customRelayInterval = false;
     this._onlineTimings = {
       hostPollActiveMs: ONLINE_HOST_POLL_ACTIVE_MS,
       hostPollIdleMs: ONLINE_HOST_POLL_IDLE_MS,
       guestHandshakePollMs: ONLINE_GUEST_HANDSHAKE_POLL_MS,
       heartbeatMs: ONLINE_HEARTBEAT_MS,
       relayIntervalMs: ONLINE_RELAY_INTERVAL_MS,
+      relayIdleMs: ONLINE_RELAY_IDLE_MS,
       webrtcTimeoutMs: ONLINE_WEBRTC_TIMEOUT_MS
     };
+
+    // State sequence, interpolation clock, optimistic block ordering & dedupe
+    this._stateSeq = 0;
+    this._interpClockMs = 0;
+    this._lastLocalState = null;
+    this._lastLocalStateDirty = false;
+    this._lastWorldMeta = null;
+    this._localBlockSeq = 0;
+    this._seenBlockEditIds = new Set();
+    this._pendingBlockEdits = [];
+    this._pendingHostDiffs = [];
 
     // WebRTC Audio Track hooks for MC.Voice
     this._localAudioStream = null;
@@ -615,6 +778,7 @@
     this._minigameListeners = [];
 
     this._unloadBound = null;
+    this._visibilityBound = null;
     this._bindUnloadHook();
   }
 
@@ -623,7 +787,9 @@
       return;
     }
     var self = this;
-    this._unloadBound = function () {
+    this._unloadBound = function (ev) {
+      // Never kill the room or leave when Safari/mobile puts the tab into BFCache
+      if (ev && ev.type === 'pagehide' && ev.persisted) return;
       try {
         if (self._mode !== 'none') {
           self._sendLeaveBestEffort();
@@ -632,6 +798,22 @@
     };
     window.addEventListener('pagehide', this._unloadBound);
     window.addEventListener('beforeunload', this._unloadBound);
+
+    if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+      this._visibilityBound = function () {
+        try {
+          if (document.visibilityState === 'visible' && self._mode === 'online' && self._onlineRoom) {
+            self._sendOnlineHeartbeat();
+            if (self._relayActive || self._relayPeers.size > 0) {
+              self._flushRelayOutbox(true);
+            } else if (self._pollActive) {
+              self._pollOnlineRoomOnce();
+            }
+          }
+        } catch (_) {}
+      };
+      document.addEventListener('visibilitychange', this._visibilityBound);
+    }
   };
 
   MultiplayerSession.prototype._addListener = function (list, cb) {
@@ -920,6 +1102,8 @@
       maxPlayers: roomMeta ? roomMeta.maxPlayers : 8,
       relayActive: this._relayActive,
       polling: this._pollActive,
+      rateLimited: this._rateLimitRemainingMs() > 0,
+      rateLimitBackoffMs: this._lastRateLimitDelayMs,
       peerId: this._peerId,
       playerName: this._playerName,
       hostId: this._hostId,
@@ -1133,16 +1317,145 @@
     return false;
   };
 
+  MultiplayerSession.prototype._startPauseKeepalive = function () {
+    if (this._pauseKeepaliveTimer !== null) return;
+    var self = this;
+    this._pauseKeepaliveTimer = unrefTimer(setInterval(function () {
+      if (self._mode === 'none') return;
+      // Send lightweight P2P-only ping over open DataChannels / BroadcastChannel so pausing
+      // (when main rAF stops calling tick) NEVER triggers peer inactivity eviction.
+      if (self._mode === 'local' && self._channel) {
+        try {
+          self._channel.postMessage(self._wrapPacket({
+            type: 'ping',
+            role: self._role,
+            hostId: self._hostId,
+            name: self._playerName,
+            skin: self._localSkin,
+            dim: self._localDim,
+            joinedAt: self._joinedAt
+          }));
+        } catch (_) {}
+      } else if ((self._mode === 'webrtc' || self._mode === 'online') && self._hasOpenRtcLink()) {
+        var pkt = self._wrapPacket({
+          type: 'ping',
+          role: self._role,
+          hostId: self._hostId,
+          name: self._playerName,
+          skin: normalizeWireSkinId(self._localSkin),
+          dim: self._localDim,
+          joinedAt: self._joinedAt
+        });
+        self._rtcLinks.forEach(function (link) {
+          if (link.open && link.dc && link.dc.readyState === 'open') {
+            self._sendOverDataChannel(link.dc, pkt);
+          }
+        });
+      }
+    }, PAUSE_KEEPALIVE_MS));
+    this._activeTimers.add(this._pauseKeepaliveTimer);
+  };
+
+  MultiplayerSession.prototype._stopPauseKeepalive = function () {
+    if (this._pauseKeepaliveTimer !== null) {
+      clearInterval(this._pauseKeepaliveTimer);
+      this._activeTimers.delete(this._pauseKeepaliveTimer);
+      this._pauseKeepaliveTimer = null;
+    }
+  };
+
+  MultiplayerSession.prototype._flushPendingBlockEdits = function () {
+    if (!this._pendingBlockEdits || this._pendingBlockEdits.length === 0) return;
+    if (!this.isConnected()) return;
+    var queued = this._pendingBlockEdits.splice(0, this._pendingBlockEdits.length);
+    for (var i = 0; i < queued.length; i++) {
+      this._broadcast(queued[i]);
+    }
+  };
+
+  MultiplayerSession.prototype._attachStateChannel = function (link, stateDc) {
+    if (!link || !stateDc) return;
+    var self = this;
+    link.stateDc = stateDc;
+
+    stateDc.onopen = function () {
+      if (!self._rtcLinks.has(link.key)) return;
+      link.stateOpen = true;
+      self._needsInitialState = true;
+    };
+
+    stateDc.onmessage = function (ev) {
+      if (!self._rtcLinks.has(link.key)) return;
+      var raw = ev && ev.data !== undefined ? ev.data : ev;
+      var packet = null;
+      if (typeof raw === 'string') {
+        try { packet = JSON.parse(raw); } catch (_) { return; }
+      } else if (raw && typeof raw === 'object') {
+        packet = raw;
+      }
+      if (!packet) return;
+      if (packet.from && !link.remotePeerId) {
+        link.remotePeerId = packet.from;
+      }
+      if (link.remotePeerId) {
+        packet.from = link.remotePeerId;
+      }
+      self._handlePacket(packet, link);
+    };
+
+    stateDc.onclose = function () {
+      link.stateOpen = false;
+    };
+
+    stateDc.onerror = function () {
+      link.stateOpen = false;
+    };
+
+    if (stateDc.readyState === 'open') {
+      stateDc.onopen();
+    }
+  };
+
+  MultiplayerSession.prototype._openDualDataChannels = function (link) {
+    if (!link || !link.pc || typeof link.pc.createDataChannel !== 'function') return;
+    // IMPORTANT: create unreliable state channel FIRST and reliable 'openvoxel' channel SECOND
+    // so single-channel test mocks keep their primary dc slot on 'openvoxel', while real browsers
+    // and multi-channel mocks open both channels simultaneously.
+    try {
+      var stateDc = link.pc.createDataChannel(STATE_CHANNEL_NAME, { ordered: false, maxRetransmits: 0 });
+      if (stateDc) {
+        this._attachStateChannel(link, stateDc);
+      }
+    } catch (_) {}
+    var dc = link.pc.createDataChannel(DATA_CHANNEL_NAME, { ordered: true });
+    this._attachDataChannel(link, dc);
+  };
+
+  MultiplayerSession.prototype._attachIncomingDataChannel = function (link, dc) {
+    if (!link || !dc) return;
+    if (dc.label === STATE_CHANNEL_NAME) {
+      this._attachStateChannel(link, dc);
+    } else {
+      this._attachDataChannel(link, dc);
+    }
+  };
+
   MultiplayerSession.prototype._attachDataChannel = function (link, dc) {
     var self = this;
     link.dc = dc;
 
     dc.onopen = function () {
       if (!self._rtcLinks.has(link.key)) return;
+      if (link.disconnectTimer !== null && link.disconnectTimer !== undefined) {
+        clearTimeout(link.disconnectTimer);
+        self._activeTimers.delete(link.disconnectTimer);
+        link.disconnectTimer = null;
+      }
       link.open = true;
       self._transport = 'webrtc';
       self._connState = 'connected';
       self._needsInitialState = true;
+      self._startPauseKeepalive();
 
       // Online mode cost-efficiency: once a guest's WebRTC DataChannel connects,
       // immediately stop polling GET /api/rooms/:code (keep only 30s heartbeat)
@@ -1155,7 +1468,11 @@
         } else if (link.remotePeerId) {
           self._relayPeers.delete(link.remotePeerId);
           if (self._relayPeers.size === 0) {
+            self._relayActive = false;
             self._stopRelayFlushTimer();
+            if (!self._pollActive) {
+              self._startOnlinePoll(self._computeNextPollDelay());
+            }
           }
         }
       }
@@ -1171,6 +1488,7 @@
         self._ensurePeer(link.remotePeerId, link.remoteName, 'steve', 'guest', nowMs());
       }
 
+      self._flushPendingBlockEdits();
       self._sendCosmeticsToLink(link);
       self._emitPeerChange('connected', link.remotePeerId ? clonePeerSummary(self._peers.get(link.remotePeerId)) : null);
     };
@@ -1228,18 +1546,54 @@
     }
   };
 
+  MultiplayerSession.prototype._clearLinkDisconnectTimer = function (link) {
+    if (link && link.disconnectTimer !== null && link.disconnectTimer !== undefined) {
+      clearTimeout(link.disconnectTimer);
+      this._activeTimers.delete(link.disconnectTimer);
+      link.disconnectTimer = null;
+    }
+  };
+
+  MultiplayerSession.prototype._scheduleLinkDisconnectGrace = function (link) {
+    if (!link || !this._rtcLinks.has(link.key)) return;
+    if (link.disconnectTimer !== null && link.disconnectTimer !== undefined) return;
+    var self = this;
+    link.disconnectTimer = unrefTimer(setTimeout(function () {
+      link.disconnectTimer = null;
+      if (!self._rtcLinks.has(link.key)) return;
+      var st = link.pc ? link.pc.connectionState : 'closed';
+      var iceSt = link.pc ? link.pc.iceConnectionState : 'closed';
+      if (st === 'connected' || iceSt === 'connected' || iceSt === 'completed') {
+        return;
+      }
+      self._handleRtcLinkClosed(link);
+    }, ICE_DISCONNECT_GRACE_MS));
+    this._activeTimers.add(link.disconnectTimer);
+  };
+
   MultiplayerSession.prototype._bindRtcLifecycle = function (link) {
     var self = this;
     var pc = link.pc;
     pc.onconnectionstatechange = function () {
       var st = pc.connectionState;
-      if (st === 'failed' || st === 'closed' || st === 'disconnected') {
+      if (st === 'connected') {
+        self._clearLinkDisconnectTimer(link);
+      } else if (st === 'disconnected') {
+        // Transient ICE blips often self-heal within 1-3s; never kick immediately
+        self._scheduleLinkDisconnectGrace(link);
+      } else if (st === 'failed' || st === 'closed') {
+        self._clearLinkDisconnectTimer(link);
         self._handleRtcLinkClosed(link);
       }
     };
     pc.oniceconnectionstatechange = function () {
       var st = pc.iceConnectionState;
-      if (st === 'failed' || st === 'closed') {
+      if (st === 'connected' || st === 'completed') {
+        self._clearLinkDisconnectTimer(link);
+      } else if (st === 'disconnected') {
+        self._scheduleLinkDisconnectGrace(link);
+      } else if (st === 'failed' || st === 'closed') {
+        self._clearLinkDisconnectTimer(link);
         self._handleRtcLinkClosed(link);
       }
     };
@@ -1270,10 +1624,12 @@
 
   MultiplayerSession.prototype._handleRtcLinkClosed = function (link) {
     if (!link || !this._rtcLinks.has(link.key)) return;
+    this._clearLinkDisconnectTimer(link);
     this._rtcLinks.delete(link.key);
     if (this._pendingOfferLink === link) {
       this._pendingOfferLink = null;
     }
+    try { if (link.stateDc) { link.stateDc.onopen = link.stateDc.onmessage = link.stateDc.onclose = link.stateDc.onerror = null; link.stateDc.close(); } } catch (_) {}
     try { if (link.dc) { link.dc.onopen = link.dc.onmessage = link.dc.onclose = link.dc.onerror = null; link.dc.close(); } } catch (_) {}
     try {
       if (link.pc) {
@@ -1289,9 +1645,25 @@
     }
 
     if (this._mode === 'online' && this._role === 'guest' && this._onlineRoom && this._rtcLinks.size === 0) {
-      // Guest lost WebRTC link while still in online room -> seamlessly fall back to HTTP relay
+      // Guest lost WebRTC link while still in online room -> seamlessly fail over to HTTP live-sync
       this._activateRelayFallback();
       return;
+    }
+
+    // Host in online mode: if a guest's WebRTC link drops without an explicit leave,
+    // seamlessly transition that guest to HTTP relay instead of kicking them!
+    if (this._mode === 'online' && this._role === 'host' && this._onlineRoom && link.remotePeerId && !link.explicitLeave) {
+      var peerRec = this._peers.get(link.remotePeerId);
+      if (peerRec) {
+        this._relayPeers.add(link.remotePeerId);
+        this._relayActive = true;
+        peerRec.connState = 'relay';
+        peerRec.interpDelayMs = INTERP_DELAY_RELAY_MS;
+        // Single batched POST per tick handles both state/events and signals in relay mode
+        this._stopOnlinePoll();
+        this._startRelayFlushTimer();
+        return;
+      }
     }
 
     var removedPeer = null;
@@ -1527,6 +1899,10 @@
       key: 'rtc_' + (++this._rtcSeq),
       pc: pc,
       dc: null,
+      stateDc: null,
+      stateOpen: false,
+      disconnectTimer: null,
+      explicitLeave: false,
       remotePeerId: null,
       remoteName: 'Guest',
       open: false,
@@ -1543,8 +1919,7 @@
     this._bindRtcLifecycle(link);
     this._attachLocalAudioTracks(link);
 
-    var dc = pc.createDataChannel(DATA_CHANNEL_NAME, { ordered: true });
-    this._attachDataChannel(link, dc);
+    this._openDualDataChannels(link);
 
     return Promise.resolve()
       .then(function () { return pc.createOffer(); })
@@ -1604,6 +1979,10 @@
       key: 'rtc_' + (++this._rtcSeq),
       pc: pc,
       dc: null,
+      stateDc: null,
+      stateOpen: false,
+      disconnectTimer: null,
+      explicitLeave: false,
       remotePeerId: decoded.peerId,
       remoteName: decoded.playerName,
       open: false,
@@ -1621,7 +2000,7 @@
 
     pc.ondatachannel = function (ev) {
       if (ev && ev.channel) {
-        self._attachDataChannel(link, ev.channel);
+        self._attachIncomingDataChannel(link, ev.channel);
       }
     };
 
@@ -1694,6 +2073,50 @@
     return base + (suffix.charAt(0) === '/' ? suffix : ('/' + suffix));
   };
 
+  function parseRetryAfterMs(headers) {
+    if (!headers || typeof headers.get !== 'function') return 0;
+    var raw = headers.get('Retry-After') || headers.get('retry-after');
+    if (!raw) return 0;
+    var trimmed = String(raw).trim();
+    if (!trimmed) return 0;
+    var secs = Number(trimmed);
+    if (isFinite(secs) && secs > 0) {
+      return clamp(Math.ceil(secs * 1000), RATE_LIMIT_BASE_MS, RATE_LIMIT_MAX_MS);
+    }
+    var dateMs = Date.parse(trimmed);
+    if (isFinite(dateMs)) {
+      var delta = dateMs - nowMs();
+      if (delta > 0) return clamp(delta, RATE_LIMIT_BASE_MS, RATE_LIMIT_MAX_MS);
+    }
+    return 0;
+  }
+
+  MultiplayerSession.prototype._recordRateLimit = function (retryAfterMs) {
+    this._rateLimitHits = Math.min(8, (this._rateLimitHits || 0) + 1);
+    var expDelay = Math.min(RATE_LIMIT_MAX_MS, RATE_LIMIT_BASE_MS * Math.pow(2, this._rateLimitHits - 1));
+    var delay = (typeof retryAfterMs === 'number' && isFinite(retryAfterMs) && retryAfterMs > 0)
+      ? clamp(retryAfterMs, RATE_LIMIT_BASE_MS, RATE_LIMIT_MAX_MS)
+      : expDelay;
+    this._lastRateLimitDelayMs = delay;
+    var until = nowMs() + delay;
+    if (until > this._rateLimitUntilMs) {
+      this._rateLimitUntilMs = until;
+    }
+    return delay;
+  };
+
+  MultiplayerSession.prototype._clearRateLimit = function () {
+    this._rateLimitHits = 0;
+    this._rateLimitUntilMs = 0;
+    this._lastRateLimitDelayMs = 0;
+  };
+
+  MultiplayerSession.prototype._rateLimitRemainingMs = function () {
+    if (!this._rateLimitUntilMs) return 0;
+    var rem = this._rateLimitUntilMs - nowMs();
+    return rem > 0 ? rem : 0;
+  };
+
   MultiplayerSession.prototype._fetchJson = function (url, options) {
     var fetchFn = getFetchFn();
     if (!fetchFn) {
@@ -1708,6 +2131,7 @@
     return Promise.resolve()
       .then(function () { return fetchFn(url, opts); })
       .then(function (resp) {
+        var retryAfterMs = resp.status === 429 ? parseRetryAfterMs(resp.headers) : 0;
         return resp.text().then(function (text) {
           var data = null;
           if (text && text.trim()) {
@@ -1716,6 +2140,7 @@
           return {
             ok: Boolean(resp.ok),
             status: resp.status,
+            retryAfterMs: retryAfterMs,
             data: data || { ok: Boolean(resp.ok) }
           };
         });
@@ -1750,6 +2175,10 @@
       key: 'rtc_' + (++this._rtcSeq),
       pc: pc,
       dc: null,
+      stateDc: null,
+      stateOpen: false,
+      disconnectTimer: null,
+      explicitLeave: false,
       remotePeerId: remotePeerId,
       remoteName: remoteName || 'Player',
       open: false,
@@ -1795,6 +2224,7 @@
     var sessionToken = this._onlineSessionToken;
     var existing = this._findRtcLinkByPeerId(guestPeerId);
     if (existing) {
+      existing.explicitLeave = true;
       this._handleRtcLinkClosed(existing);
     }
 
@@ -1808,8 +2238,7 @@
       return Promise.resolve(false);
     }
 
-    var dc = link.pc.createDataChannel(DATA_CHANNEL_NAME, { ordered: true });
-    this._attachDataChannel(link, dc);
+    this._openDualDataChannels(link);
 
     return Promise.resolve()
       .then(function () { return link.pc.createOffer(); })
@@ -1861,6 +2290,7 @@
     if (sigType === 'peer_leave') {
       var leavingLink = this._findRtcLinkByPeerId(fromPeerId);
       if (leavingLink) {
+        leavingLink.explicitLeave = true;
         this._handleRtcLinkClosed(leavingLink);
       } else {
         this._relayPeers.delete(fromPeerId);
@@ -1884,7 +2314,7 @@
         }
         link.pc.ondatachannel = function (ev) {
           if (ev && ev.channel) {
-            self._attachDataChannel(link, ev.channel);
+            self._attachIncomingDataChannel(link, ev.channel);
           }
         };
       }
@@ -1983,11 +2413,25 @@
     }
   };
 
+  MultiplayerSession.prototype._clearWelcomeFallbackTimer = function () {
+    if (this._welcomeFallbackTimer !== null) {
+      clearTimeout(this._welcomeFallbackTimer);
+      this._activeTimers.delete(this._welcomeFallbackTimer);
+      this._welcomeFallbackTimer = null;
+    }
+  };
+
   MultiplayerSession.prototype._stopRelayFlushTimer = function () {
     if (this._onlineRelayTimer !== null) {
+      clearTimeout(this._onlineRelayTimer);
       clearInterval(this._onlineRelayTimer);
       this._activeTimers.delete(this._onlineRelayTimer);
       this._onlineRelayTimer = null;
+    }
+    if (this._relayImmediateTimer !== null) {
+      clearTimeout(this._relayImmediateTimer);
+      this._activeTimers.delete(this._relayImmediateTimer);
+      this._relayImmediateTimer = null;
     }
   };
 
@@ -1995,6 +2439,111 @@
     this._relayActive = false;
     this._relayOutbox = [];
     this._stopRelayFlushTimer();
+  };
+
+  MultiplayerSession.prototype._attemptOnlineRejoin = function () {
+    if (this._rejoinInFlight || this._mode !== 'online' || !this._onlineRoom || this._role !== 'guest') {
+      return Promise.resolve(false);
+    }
+    var self = this;
+    var token = this._onlineSessionToken;
+    var code = this._onlineRoom.code;
+    this._rejoinInFlight = true;
+    return this._postRoomAction(code, {
+      action: 'join',
+      peerId: this._peerId,
+      name: this._playerName,
+      skin: normalizeWireSkinId(this._localSkin),
+      dimension: this._localDim
+    }).then(function (res) {
+      if (self._onlineSessionToken !== token || self._mode !== 'online') return false;
+      if (res && res.ok && res.data && res.data.ok) {
+        if (res.data.peerToken) self._roomToken = res.data.peerToken;
+        self._consecutive404s = 0;
+        self._needsInitialState = true;
+        return true;
+      }
+      return false;
+    }).catch(function () {
+      return false;
+    }).then(function (ok) {
+      self._rejoinInFlight = false;
+      return ok;
+    });
+  };
+
+  MultiplayerSession.prototype._applyServerPlayerStates = function (playerStates) {
+    if (!Array.isArray(playerStates) || playerStates.length === 0) return false;
+    var anyMoving = false;
+    for (var i = 0; i < playerStates.length; i++) {
+      var ps = playerStates[i];
+      if (!ps || !ps.peerId || ps.peerId === this._peerId) continue;
+      var ensured = this._ensurePeer(ps.peerId, ps.name, ps.skin, ps.role, ps.joinedAt);
+      if (ps.cosmetics && typeof ps.cosmetics === 'object') {
+        ensured.peer.cosmetics = clonePlainObject(ps.cosmetics);
+      }
+      if (ps.state && typeof ps.state === 'object') {
+        var st = Object.assign({}, ps.state, {
+          type: 'state',
+          from: ps.peerId,
+          name: ps.name || ensured.peer.name,
+          skin: ps.skin || ensured.peer.skin
+        });
+        this._applyInboundState(ps.peerId, st, true);
+        if (Math.abs(finiteOr(ps.state.vx, 0)) > 0.05 || Math.abs(finiteOr(ps.state.vz, 0)) > 0.05 || Math.abs(finiteOr(ps.state.vy, 0)) > 0.05) {
+          anyMoving = true;
+        }
+      }
+      if (ensured.isNew) {
+        this._emitPeerChange('join', clonePeerSummary(ensured.peer));
+      }
+    }
+    return anyMoving;
+  };
+
+  MultiplayerSession.prototype._ingestServerRelayEvents = function (relayEvents) {
+    if (!Array.isArray(relayEvents) || relayEvents.length === 0) return false;
+    var sawAny = false;
+    for (var j = 0; j < relayEvents.length; j++) {
+      var ev = relayEvents[j];
+      if (!ev || ev.fromPeerId === this._peerId) continue;
+      if (ev.id !== undefined && ev.id !== null) {
+        if (this._seenRelayEventIds.has(ev.id)) continue;
+        this._seenRelayEventIds.add(ev.id);
+        if (this._seenRelayEventIds.size > 512) {
+          var oldestRelay = this._seenRelayEventIds.values().next().value;
+          if (oldestRelay !== undefined) this._seenRelayEventIds.delete(oldestRelay);
+        }
+      }
+      sawAny = true;
+      if (this._role === 'host') {
+        var rtcLink = this._findRtcLinkByPeerId(ev.fromPeerId);
+        if (!rtcLink || !rtcLink.open) {
+          this._relayPeers.add(ev.fromPeerId);
+          this._relayActive = true;
+          // Switch to single batched POST sync per tick instead of running GET + POST in parallel
+          this._stopOnlinePoll();
+          this._startRelayFlushTimer();
+        }
+      }
+      var pkt = (ev.payload && typeof ev.payload === 'object' && ev.payload.type)
+        ? ev.payload
+        : {
+            type: ev.type,
+            from: ev.fromPeerId,
+            to: ev.toPeerId || undefined,
+            payload: ev.payload
+          };
+      // Reassemble chunked relay packets (e.g. large welcome with worldMods > 16KB)
+      if (pkt && pkt.type === '_chunk') {
+        pkt = this._reassembleChunk(pkt);
+        if (!pkt) continue;
+      }
+      // Always bind sender identity to server-verified ev.fromPeerId
+      pkt.from = ev.fromPeerId;
+      this._handlePacket(pkt, null);
+    }
+    return sawAny;
   };
 
   MultiplayerSession.prototype._activateRelayFallback = function () {
@@ -2007,11 +2556,16 @@
     this._transport = 'relay';
     this._connState = 'relay';
     this._needsInitialState = true;
+    this._startPauseKeepalive();
+    // Eliminate redundant GET polling in relay mode: single batched POST action=relay
+    // sends local state + events AND receives peer states + events + signals in 1 RTT!
+    this._stopOnlinePoll();
     this._startRelayFlushTimer();
 
-    if (!this._pollActive) {
-      this._startOnlinePoll(this._onlineTimings.relayIntervalMs);
-    }
+    // Update peer interpolation buffers for smooth HTTP relay timing
+    this._peers.forEach(function (p) {
+      p.interpDelayMs = INTERP_DELAY_RELAY_MS;
+    });
 
     if (!wasRelay && this._role === 'guest') {
       this._enqueueRelayPacket(this._wrapPacket({
@@ -2028,14 +2582,30 @@
           cosmetics: clonePlainObject(this._localCosmetics)
         }), '');
       }
+      this._flushPendingBlockEdits();
       this._emitPeerChange('connected', null);
     }
+  };
+
+  MultiplayerSession.prototype._scheduleImmediateRelayFlush = function () {
+    if (this._relayImmediateTimer !== null || this._relayFlushInFlight) return;
+    var self = this;
+    var token = this._onlineSessionToken;
+    // Coalesce burst edits (~40ms) and strictly honor any active HTTP 429 backoff window
+    var waitMs = Math.max(40, this._rateLimitRemainingMs());
+    this._relayImmediateTimer = unrefTimer(setTimeout(function () {
+      self._relayImmediateTimer = null;
+      if (self._onlineSessionToken !== token || self._mode !== 'online') return;
+      self._flushRelayOutbox(false);
+    }, waitMs));
+    this._activeTimers.add(this._relayImmediateTimer);
   };
 
   MultiplayerSession.prototype._enqueueRelayPacket = function (pkt, toPeerId) {
     if (this._mode !== 'online' || !this._onlineRoom) return false;
     var target = toPeerId || pkt.to || '';
-    // Coalesce consecutive outbound player 'state' snapshots so at most one state packet per ~400ms batch
+
+    // Coalesce consecutive outbound player 'state' snapshots so at most one state packet per batch
     if (pkt.type === 'state') {
       for (var i = this._relayOutbox.length - 1; i >= 0; i--) {
         if (this._relayOutbox[i].type === 'state' && this._relayOutbox[i].toPeerId === target) {
@@ -2044,64 +2614,219 @@
         }
       }
     }
-    this._relayOutbox.push({
-      type: pkt.type || 'event',
-      toPeerId: target,
-      payload: pkt
-    });
-    if (this._relayOutbox.length > 60) {
-      this._relayOutbox = this._relayOutbox.slice(-60);
+
+    // Chunk oversized packets (such as welcome with large worldMods) so they never get
+    // silently dropped by the server's 16 KB per-event relay limit!
+    var serialized = '';
+    try { serialized = JSON.stringify(pkt); } catch (_) { return false; }
+
+    if (serialized.length > RELAY_CHUNK_LIMIT) {
+      var cid = this._peerId + '_r_' + (++this._chunkSeq);
+      var total = Math.ceil(serialized.length / RELAY_CHUNK_LIMIT);
+      if (total > 64) return false;
+      for (var idx = 0; idx < total; idx++) {
+        var slice = serialized.slice(idx * RELAY_CHUNK_LIMIT, (idx + 1) * RELAY_CHUNK_LIMIT);
+        this._relayOutbox.push({
+          type: '_chunk',
+          toPeerId: target,
+          payload: {
+            v: PROTOCOL_VERSION,
+            room: this._room,
+            from: pkt.from || this._peerId,
+            to: target || undefined,
+            type: '_chunk',
+            cid: cid,
+            idx: idx,
+            tot: total,
+            data: slice
+          }
+        });
+      }
+    } else {
+      this._relayOutbox.push({
+        type: pkt.type || 'event',
+        toPeerId: target,
+        payload: pkt
+      });
+    }
+
+    if (this._relayOutbox.length > 96) {
+      this._relayOutbox = this._relayOutbox.slice(-96);
+    }
+
+    // Flush urgent reliable gameplay events (block edits, chat, join, welcome, dm) immediately
+    if (pkt.type === 'block' || pkt.type === 'chat' || pkt.type === 'welcome' || pkt.type === 'join' || pkt.type === 'dm') {
+      this._scheduleImmediateRelayFlush();
     }
     return true;
   };
 
-  MultiplayerSession.prototype._flushRelayOutbox = function () {
+  MultiplayerSession.prototype._computeRelayIntervalMs = function () {
+    var base = Math.max(80, finiteOr(this._onlineTimings.relayIntervalMs, ONLINE_RELAY_INTERVAL_MS));
+    var chosen = base;
+    if (!this._customRelayInterval) {
+      var idle = Math.max(base, finiteOr(this._onlineTimings.relayIdleMs, ONLINE_RELAY_IDLE_MS));
+      chosen = (this._relayMoving || this._lastLocalStateDirty || this._relayOutbox.length > 0) ? base : idle;
+    }
+    var rlWait = this._rateLimitRemainingMs();
+    return rlWait > chosen ? rlWait : chosen;
+  };
+
+  MultiplayerSession.prototype._flushRelayOutbox = function (forceSync) {
     if (this._relayFlushInFlight) return Promise.resolve();
     if (this._mode !== 'online' || !this._onlineRoom) return Promise.resolve();
-    if (this._relayOutbox.length === 0) return Promise.resolve();
+    if (this._rateLimitRemainingMs() > 0) {
+      // Wait out active Spacefast 429 backoff window cleanly without dropping events
+      if (this._relayOutbox.length > 0) {
+        this._scheduleImmediateRelayFlush();
+      }
+      return Promise.resolve();
+    }
+    var hasEvents = this._relayOutbox.length > 0;
+    var hasState = this._lastLocalStateDirty && this._lastLocalState !== null;
+    if (!hasEvents && !hasState && !forceSync) return Promise.resolve();
 
     var self = this;
     var token = this._onlineSessionToken;
     var batch = this._relayOutbox.splice(0, 40);
+    var statePayload = this._lastLocalState;
+    this._lastLocalStateDirty = false;
     this._relayFlushInFlight = true;
 
-    return this._postRoomAction(this._onlineRoom.code, {
+    var reqBody = {
       action: 'relay',
       fromPeerId: this._peerId,
-      events: batch
-    }).then(function (res) {
-      if (self._onlineSessionToken !== token) return;
-      if (res && res.data && res.data.latestEventId && res.data.latestEventId > self._relayCursor) {
-        // Keep cursor advancing only on received events to avoid skipping peer events
+      events: batch,
+      since: this._relayCursor,
+      includeUpdates: true,
+      includeSignals: this._role === 'host' || !this._hasOpenRtcLink()
+    };
+    if (statePayload) {
+      reqBody.state = statePayload;
+    }
+    if (this._role === 'host' && this._lastWorldMeta) {
+      reqBody.worldMeta = this._lastWorldMeta;
+    }
+    if (this._role === 'host' && this._pendingHostDiffs.length > 0) {
+      reqBody.blockDiffs = this._pendingHostDiffs.splice(0, 64);
+    }
+
+    return this._postRoomAction(this._onlineRoom.code, reqBody).then(function (res) {
+      if (self._onlineSessionToken !== token || self._mode !== 'online') return;
+      if (!res || !res.ok || !res.data || !res.data.ok) {
+        if (res && res.status === 429) {
+          // Transient Spacefast rate limit: honor Retry-After / exponential backoff, NEVER kick!
+          self._recordRateLimit(res.retryAfterMs);
+        } else if (res && res.status === 404) {
+          self._consecutive404s++;
+          if (self._consecutive404s >= MAX_CONSECUTIVE_404) {
+            self.disconnect();
+          }
+        } else if (res && (res.status === 401 || res.status === 403)) {
+          self._attemptOnlineRejoin();
+        }
+        // Re-queue critical reliable events (block/chat/welcome/join) on transient failure / 429
+        for (var r = batch.length - 1; r >= 0; r--) {
+          var item = batch[r];
+          if (item && item.type !== 'state') {
+            self._relayOutbox.unshift(item);
+          }
+        }
+        if (hasState) self._lastLocalStateDirty = true;
+        return;
       }
+
+      self._consecutive404s = 0;
+      self._clearRateLimit();
+      var data = res.data;
+      var hasBidirectionalSync = Array.isArray(data.relayEvents) ||
+        Array.isArray(data.playerStates) ||
+        typeof data.latestEventId === 'number';
+      if (!hasBidirectionalSync && self._onlinePollTimer === null) {
+        self._startOnlinePoll();
+        self._pollOnlineRoomOnce();
+      }
+      if (typeof data.latestEventId === 'number' && data.latestEventId > self._relayCursor) {
+        self._relayCursor = data.latestEventId;
+      }
+
+      var moving = false;
+      if (Array.isArray(data.playerStates)) {
+        moving = self._applyServerPlayerStates(data.playerStates) || moving;
+      }
+      if (Array.isArray(data.relayEvents) && data.relayEvents.length > 0) {
+        self._ingestServerRelayEvents(data.relayEvents);
+        moving = true;
+      }
+      if (Array.isArray(data.signals) && data.signals.length > 0) {
+        var sigChain = Promise.resolve();
+        for (var s = 0; s < data.signals.length; s++) {
+          (function (sig) {
+            sigChain = sigChain.then(function () {
+              if (self._onlineSessionToken !== token || self._mode !== 'online') return;
+              return self._handleRtcSignalingMessage(sig.fromPeerId, sig.type, sig.payload, null);
+            });
+          })(data.signals[s]);
+        }
+      }
+      self._relayMoving = moving || hasState || batch.length > 0;
     }).catch(function () {
-      // Drop silently on transient error; next state/event will recover
+      // Transient network hiccup: re-queue critical non-state events so block edits/welcomes never vanish
+      for (var r = batch.length - 1; r >= 0; r--) {
+        var item = batch[r];
+        if (item && item.type !== 'state') {
+          self._relayOutbox.unshift(item);
+        }
+      }
+      if (hasState) self._lastLocalStateDirty = true;
     }).then(function () {
       self._relayFlushInFlight = false;
+      if (self._relayOutbox.length > 0 && self._mode === 'online' && self._onlineSessionToken === token) {
+        self._scheduleImmediateRelayFlush();
+      }
     });
   };
 
   MultiplayerSession.prototype._startRelayFlushTimer = function () {
     if (this._onlineRelayTimer !== null) return;
     var self = this;
-    var interval = Math.max(100, finiteOr(this._onlineTimings.relayIntervalMs, ONLINE_RELAY_INTERVAL_MS));
-    this._onlineRelayTimer = unrefTimer(setInterval(function () {
-      self._flushRelayOutbox();
-    }, interval));
-    this._activeTimers.add(this._onlineRelayTimer);
+    var token = this._onlineSessionToken;
+    function scheduleNext() {
+      if (self._onlineSessionToken !== token || self._mode !== 'online') return;
+      if (!self._relayActive && self._relayPeers.size === 0) {
+        self._onlineRelayTimer = null;
+        return;
+      }
+      var interval = self._computeRelayIntervalMs();
+      self._onlineRelayTimer = unrefTimer(setTimeout(function () {
+        self._onlineRelayTimer = null;
+        if (self._onlineSessionToken !== token || self._mode !== 'online') return;
+        self._flushRelayOutbox(self._relayActive || self._relayPeers.size > 0).then(function () {
+          if (self._onlineSessionToken === token && (self._relayActive || self._relayPeers.size > 0)) {
+            scheduleNext();
+          }
+        });
+      }, interval));
+      self._activeTimers.add(self._onlineRelayTimer);
+    }
+    scheduleNext();
   };
 
   MultiplayerSession.prototype._computeNextPollDelay = function () {
+    var baseDelay;
     if (this._relayActive || this._relayPeers.size > 0) {
-      return Math.max(100, finiteOr(this._onlineTimings.relayIntervalMs, ONLINE_RELAY_INTERVAL_MS));
-    }
-    if (this._role === 'host') {
+      baseDelay = this._computeRelayIntervalMs();
+    } else if (this._role === 'host') {
       if (this._onlineIdlePolls >= ONLINE_HOST_IDLE_THRESHOLD) {
-        return Math.max(50, finiteOr(this._onlineTimings.hostPollIdleMs, ONLINE_HOST_POLL_IDLE_MS));
+        baseDelay = Math.max(50, finiteOr(this._onlineTimings.hostPollIdleMs, ONLINE_HOST_POLL_IDLE_MS));
+      } else {
+        baseDelay = Math.max(50, finiteOr(this._onlineTimings.hostPollActiveMs, ONLINE_HOST_POLL_ACTIVE_MS));
       }
-      return Math.max(50, finiteOr(this._onlineTimings.hostPollActiveMs, ONLINE_HOST_POLL_ACTIVE_MS));
+    } else {
+      baseDelay = Math.max(50, finiteOr(this._onlineTimings.guestHandshakePollMs, ONLINE_GUEST_HANDSHAKE_POLL_MS));
     }
-    return Math.max(50, finiteOr(this._onlineTimings.guestHandshakePollMs, ONLINE_GUEST_HANDSHAKE_POLL_MS));
+    var rlWait = this._rateLimitRemainingMs();
+    return rlWait > baseDelay ? rlWait : baseDelay;
   };
 
   MultiplayerSession.prototype._scheduleNextOnlinePoll = function (delayMs) {
@@ -2164,12 +2889,21 @@
     }).then(function (res) {
       if (self._onlineSessionToken !== token || self._mode !== 'online') return;
       if (!res || !res.ok || !res.data || !res.data.ok) {
-        if (res && res.status === 404) {
-          self.disconnect();
+        if (res && res.status === 429) {
+          self._recordRateLimit(res.retryAfterMs);
+        } else if (res && res.status === 404) {
+          self._consecutive404s++;
+          if (self._consecutive404s >= MAX_CONSECUTIVE_404) {
+            self.disconnect();
+          }
+        } else if (res && (res.status === 401 || res.status === 403)) {
+          self._attemptOnlineRejoin();
         }
         return;
       }
 
+      self._consecutive404s = 0;
+      self._clearRateLimit();
       var data = res.data;
       if (typeof data.latestEventId === 'number' && data.latestEventId > self._relayCursor) {
         self._relayCursor = data.latestEventId;
@@ -2177,6 +2911,7 @@
 
       var signals = Array.isArray(data.signals) ? data.signals : [];
       var relayEvents = Array.isArray(data.relayEvents) ? data.relayEvents : [];
+      var playerStates = Array.isArray(data.playerStates) ? data.playerStates : [];
 
       if (signals.length > 0 || relayEvents.length > 0) {
         self._onlineIdlePolls = 0;
@@ -2196,28 +2931,11 @@
 
       return chain.then(function () {
         if (self._onlineSessionToken !== token || self._mode !== 'online') return;
-        for (var j = 0; j < relayEvents.length; j++) {
-          var ev = relayEvents[j];
-          if (!ev || ev.fromPeerId === self._peerId) continue;
-          if (self._role === 'host') {
-            var rtcLink = self._findRtcLinkByPeerId(ev.fromPeerId);
-            if (!rtcLink || !rtcLink.open) {
-              self._relayPeers.add(ev.fromPeerId);
-              self._relayActive = true;
-              self._startRelayFlushTimer();
-            }
-          }
-          var pkt = (ev.payload && typeof ev.payload === 'object' && ev.payload.type)
-            ? ev.payload
-            : {
-                type: ev.type,
-                from: ev.fromPeerId,
-                to: ev.toPeerId || undefined,
-                payload: ev.payload
-              };
-          // Always bind sender identity to server-verified ev.fromPeerId
-          pkt.from = ev.fromPeerId;
-          self._handlePacket(pkt, null);
+        if (playerStates.length > 0 && (self._relayActive || self._relayPeers.size > 0)) {
+          self._applyServerPlayerStates(playerStates);
+        }
+        if (relayEvents.length > 0) {
+          self._ingestServerRelayEvents(relayEvents);
         }
       });
     }).catch(function () {
@@ -2229,6 +2947,9 @@
 
   MultiplayerSession.prototype._sendOnlineHeartbeat = function () {
     if (this._mode !== 'online' || !this._onlineRoom) return Promise.resolve();
+    if (this._rateLimitRemainingMs() > 0) return Promise.resolve(null);
+    var self = this;
+    var token = this._onlineSessionToken;
     var payload = {
       action: 'heartbeat',
       peerId: this._peerId,
@@ -2236,12 +2957,37 @@
       skin: normalizeWireSkinId(this._localSkin),
       dimension: this._localDim
     };
+    if (this._lastLocalState) {
+      payload.state = this._lastLocalState;
+    }
     if (this._role === 'host') {
       payload.playerCount = 1 + this._peers.size;
       payload.worldMode = this._onlineRoom.worldMode;
       payload.gameMode = this._onlineRoom.gameMode;
+      if (this._lastWorldMeta) {
+        payload.worldMeta = this._lastWorldMeta;
+      }
+      if (this._pendingHostDiffs.length > 0) {
+        payload.blockDiffs = this._pendingHostDiffs.splice(0, 64);
+      }
     }
-    return this._postRoomAction(this._onlineRoom.code, payload).catch(function () { return null; });
+    return this._postRoomAction(this._onlineRoom.code, payload).then(function (res) {
+      if (self._onlineSessionToken !== token || self._mode !== 'online') return null;
+      if (res && res.ok) {
+        self._consecutive404s = 0;
+        self._clearRateLimit();
+      } else if (res && res.status === 429) {
+        self._recordRateLimit(res.retryAfterMs);
+      } else if (res && (res.status === 401 || res.status === 403)) {
+        self._attemptOnlineRejoin();
+      } else if (res && res.status === 404) {
+        self._consecutive404s++;
+        if (self._consecutive404s >= MAX_CONSECUTIVE_404) {
+          self.disconnect();
+        }
+      }
+      return res;
+    }).catch(function () { return null; });
   };
 
   MultiplayerSession.prototype._startOnlineHeartbeat = function () {
@@ -2271,26 +3017,34 @@
     var token = ++this._onlineSessionToken;
     this._apiBase = (typeof opts.apiBase === 'string' && opts.apiBase) ? opts.apiBase : DEFAULT_API_BASE;
     this._iceServers = Array.isArray(opts.iceServers) ? opts.iceServers.slice() : [];
+    this._customRelayInterval = opts.relayIntervalMs !== undefined && isFinite(Number(opts.relayIntervalMs));
     this._onlineTimings = {
       hostPollActiveMs: finiteOr(opts.pollActiveMs, ONLINE_HOST_POLL_ACTIVE_MS),
       hostPollIdleMs: finiteOr(opts.pollIdleMs, ONLINE_HOST_POLL_IDLE_MS),
       guestHandshakePollMs: finiteOr(opts.handshakePollMs, ONLINE_GUEST_HANDSHAKE_POLL_MS),
       heartbeatMs: finiteOr(opts.heartbeatMs, ONLINE_HEARTBEAT_MS),
       relayIntervalMs: finiteOr(opts.relayIntervalMs, ONLINE_RELAY_INTERVAL_MS),
+      relayIdleMs: finiteOr(opts.relayIdleMs, ONLINE_RELAY_IDLE_MS),
       webrtcTimeoutMs: finiteOr(opts.webrtcTimeoutMs, ONLINE_WEBRTC_TIMEOUT_MS)
     };
 
     var ws = resolveWorldState(provider, this._lastWorld);
     var hostName = normalizePlayerName(opts.name || opts.hostName || this._playerName || 'Host');
-    var seed = opts.seed !== undefined && opts.seed !== null ? String(opts.seed) : String(ws.seed || '1337');
-    var gameMode = normalizeGameMode(opts.gameMode || opts.worldMode || 'survival');
-    var worldMode = normalizeWorldMode(opts.worldMode, gameMode);
+    var seed = opts.seed !== undefined && opts.seed !== null ? String(opts.seed) : String(ws.seed !== undefined ? ws.seed : '1337');
+    var gameMode = normalizeGameMode(opts.gameMode || ws.gameMode || opts.worldMode || 'survival');
+    var worldMode = normalizeWorldMode(opts.worldMode || ws.worldMode, gameMode);
     var dimension = normalizeDimension(opts.dimension || ws.dimension || 'overworld');
     var worldName = String(opts.worldName || (hostName + "'s World")).trim().slice(0, 96) || (hostName + "'s World");
     var isPublic = Boolean(opts.isPublic || opts.public);
     var maxPlayers = (typeof opts.maxPlayers === 'number' && isFinite(opts.maxPlayers) && opts.maxPlayers >= 2)
       ? Math.min(32, Math.floor(opts.maxPlayers))
       : 8;
+    var initialDiffs = extractCompactBlockDiffs(ws.worldMods, 400);
+    this._lastWorldMeta = {
+      dayTime: ws.dayTime,
+      dayCount: ws.dayCount,
+      weather: ws.weather
+    };
 
     this._mode = 'online';
     this._role = 'host';
@@ -2307,6 +3061,7 @@
     this._relayActive = false;
     this._relayOutbox = [];
     this._relayPeers.clear();
+    this._consecutive404s = 0;
 
     return this._fetchJson(this._apiUrl(''), {
       method: 'POST',
@@ -2321,7 +3076,13 @@
         worldName: worldName,
         skin: normalizeWireSkinId(this._localSkin),
         isPublic: isPublic,
-        maxPlayers: maxPlayers
+        maxPlayers: maxPlayers,
+        worldState: {
+          dayTime: ws.dayTime,
+          dayCount: ws.dayCount,
+          weather: ws.weather,
+          blockDiffs: initialDiffs
+        }
       })
     }).then(function (res) {
       if (self._onlineSessionToken !== token) {
@@ -2349,11 +3110,13 @@
         worldName: data.worldName || worldName,
         isPublic: Boolean(data.isPublic),
         playerCount: data.playerCount || 1,
-        maxPlayers: data.maxPlayers || maxPlayers
+        maxPlayers: data.maxPlayers || maxPlayers,
+        worldState: data.worldState || null
       };
 
       self._startOnlinePoll(self._onlineTimings.hostPollActiveMs);
       self._startOnlineHeartbeat();
+      self._startPauseKeepalive();
       self._emitPeerChange('connected', null);
 
       return {
@@ -2386,6 +3149,86 @@
     });
   };
 
+  MultiplayerSession.prototype._buildWorldModsFromServerDiffs = function (blockDiffs, seed, worldMode, dimension) {
+    if (!Array.isArray(blockDiffs) || blockDiffs.length === 0) return null;
+    var dims = {
+      overworld: { chunks: {}, chunkMeta: {}, blockEntities: {} },
+      nether: { chunks: {}, chunkMeta: {}, blockEntities: {} },
+      end: { chunks: {}, chunkMeta: {}, blockEntities: {} }
+    };
+    for (var i = 0; i < blockDiffs.length; i++) {
+      var d = blockDiffs[i];
+      if (!d || typeof d !== 'object') continue;
+      var dim = normalizeDimension(d.dim || d.dimension);
+      var bx = d.x | 0;
+      var by = d.y | 0;
+      var bz = d.z | 0;
+      if (by < 0 || by >= 128) continue;
+      var cx = Math.floor(bx / 16);
+      var cz = Math.floor(bz / 16);
+      var lx = ((bx % 16) + 16) % 16;
+      var lz = ((bz % 16) + 16) % 16;
+      var idx = (by << 8) | (lz << 4) | lx;
+      var ck = cx + ',' + cz;
+      var store = dims[dim];
+      if (!store.chunks[ck]) store.chunks[ck] = [];
+      store.chunks[ck].push(idx, (d.id | 0) & 0xff);
+      var bmeta = (d.meta | 0) & 0xff;
+      if (bmeta !== 0) {
+        if (!store.chunkMeta[ck]) store.chunkMeta[ck] = [];
+        store.chunkMeta[ck].push(idx, bmeta);
+      }
+    }
+    return {
+      version: 4,
+      seed: seed,
+      worldMode: worldMode || 'default',
+      dimension: normalizeDimension(dimension),
+      chunks: dims.overworld.chunks,
+      chunkMeta: dims.overworld.chunkMeta,
+      blockEntities: dims.overworld.blockEntities,
+      dimensions: dims
+    };
+  };
+
+  MultiplayerSession.prototype._emitServerFallbackWelcomeIfNeeded = function () {
+    if (this._welcomed || this._mode !== 'online' || this._role !== 'guest' || !this._onlineRoom) return;
+    var room = this._onlineRoom;
+    var ws = room.worldState || {};
+    var diffs = Array.isArray(ws.blockDiffs) ? ws.blockDiffs : [];
+    var resolvedSeed = ws.seed !== undefined ? ws.seed : room.seed;
+    var resolvedWorldMode = ws.worldMode || room.worldMode || 'survival';
+    var resolvedDim = normalizeDimension(ws.dimension || room.dimension || 'overworld');
+    var mods = this._buildWorldModsFromServerDiffs(diffs, resolvedSeed, resolvedWorldMode, resolvedDim);
+    this._welcomed = true;
+    this._needsInitialState = true;
+    var hostEntry = room.hostId
+      ? this._ensurePeer(room.hostId, room.hostName || 'Host', 'steve', 'host', nowMs())
+      : null;
+    var welcomePayload = {
+      seed: ws.seed !== undefined ? ws.seed : room.seed,
+      worldMode: ws.worldMode || room.worldMode || 'survival',
+      gameMode: ws.gameMode || room.gameMode || 'survival',
+      dimension: normalizeDimension(ws.dimension || room.dimension || 'overworld'),
+      worldMods: mods,
+      modifications: mods,
+      blockDiffs: diffs,
+      dayTime: finiteOr(ws.dayTime, 0.14),
+      dayCount: finiteOr(ws.dayCount, 1),
+      weather: typeof ws.weather === 'string' ? ws.weather : 'clear',
+      hostId: room.hostId,
+      hostName: normalizePlayerName(room.hostName || 'Host'),
+      room: this._room,
+      mode: this._mode,
+      fromServerSnapshot: true,
+      peers: this.getStatus().peers
+    };
+    this._emitWelcome(welcomePayload);
+    if (hostEntry && hostEntry.isNew) {
+      this._emitPeerChange('join', clonePeerSummary(hostEntry.peer));
+    }
+  };
+
   MultiplayerSession.prototype.joinOnlineRoom = function (code, options) {
     var cleanCode = normalizeRoomCode(code);
     if (!cleanCode) {
@@ -2395,6 +3238,31 @@
     var opts = typeof options === 'string'
       ? { name: options }
       : ((options && typeof options === 'object') ? options : {});
+
+    // Guard against redundant duplicate joins to the exact same active room (e.g. Realms re-sync)
+    if (!opts.force && this._mode === 'online' && this._onlineRoom && this._onlineRoom.code === cleanCode) {
+      return Promise.resolve({
+        ok: true,
+        alreadyConnected: true,
+        mode: 'online',
+        role: this._role,
+        peerId: this._peerId,
+        code: this._onlineRoom.code,
+        roomCode: this._onlineRoom.code,
+        roomUrl: this._onlineRoom.roomUrl,
+        hostId: this._onlineRoom.hostId,
+        hostName: this._onlineRoom.hostName,
+        seed: this._onlineRoom.seed,
+        worldMode: this._onlineRoom.worldMode,
+        gameMode: this._onlineRoom.gameMode,
+        dimension: this._onlineRoom.dimension,
+        worldName: this._onlineRoom.worldName,
+        isPublic: this._onlineRoom.isPublic,
+        playerCount: this._onlineRoom.playerCount,
+        maxPlayers: this._onlineRoom.maxPlayers,
+        worldState: this._onlineRoom.worldState || null
+      });
+    }
 
     this.disconnect();
 
@@ -2409,12 +3277,14 @@
     var token = ++this._onlineSessionToken;
     this._apiBase = (typeof opts.apiBase === 'string' && opts.apiBase) ? opts.apiBase : DEFAULT_API_BASE;
     this._iceServers = Array.isArray(opts.iceServers) ? opts.iceServers.slice() : [];
+    this._customRelayInterval = opts.relayIntervalMs !== undefined && isFinite(Number(opts.relayIntervalMs));
     this._onlineTimings = {
       hostPollActiveMs: finiteOr(opts.pollActiveMs, ONLINE_HOST_POLL_ACTIVE_MS),
       hostPollIdleMs: finiteOr(opts.pollIdleMs, ONLINE_HOST_POLL_IDLE_MS),
       guestHandshakePollMs: finiteOr(opts.handshakePollMs, ONLINE_GUEST_HANDSHAKE_POLL_MS),
       heartbeatMs: finiteOr(opts.heartbeatMs, ONLINE_HEARTBEAT_MS),
       relayIntervalMs: finiteOr(opts.relayIntervalMs, ONLINE_RELAY_INTERVAL_MS),
+      relayIdleMs: finiteOr(opts.relayIdleMs, ONLINE_RELAY_IDLE_MS),
       webrtcTimeoutMs: finiteOr(opts.webrtcTimeoutMs, ONLINE_WEBRTC_TIMEOUT_MS)
     };
 
@@ -2437,6 +3307,7 @@
     this._relayActive = false;
     this._relayOutbox = [];
     this._relayPeers.clear();
+    this._consecutive404s = 0;
 
     return this._postRoomAction(cleanCode, {
       action: 'join',
@@ -2471,7 +3342,8 @@
         worldName: data.worldName || 'OpenVoxel World',
         isPublic: Boolean(data.isPublic),
         playerCount: data.playerCount || 1,
-        maxPlayers: data.maxPlayers || 8
+        maxPlayers: data.maxPlayers || 8,
+        worldState: data.worldState || null
       };
 
       if (Array.isArray(data.players)) {
@@ -2482,9 +3354,13 @@
           if (p.dimension) pe.peer.dimension = normalizeDimension(p.dimension);
         }
       }
+      if (Array.isArray(data.playerStates)) {
+        self._applyServerPlayerStates(data.playerStates);
+      }
 
       self._startOnlineHeartbeat();
 
+      var fallbackMs = Math.max(50, finiteOr(self._onlineTimings.webrtcTimeoutMs, ONLINE_WEBRTC_TIMEOUT_MS));
       if (!getRTCPeerConnectionCtor()) {
         // Immediate HTTP relay fallback when WebRTC is unavailable
         self._activateRelayFallback();
@@ -2492,7 +3368,6 @@
         // Poll for host's SDP offer / ICE candidates; will STOP immediately when DC opens
         self._startOnlinePoll(0);
         self._clearWebRtcFallbackTimer();
-        var fallbackMs = Math.max(50, finiteOr(self._onlineTimings.webrtcTimeoutMs, ONLINE_WEBRTC_TIMEOUT_MS));
         self._onlineWebRtcFallbackTimer = unrefTimer(setTimeout(function () {
           self._onlineWebRtcFallbackTimer = null;
           if (self._onlineSessionToken !== token || self._mode !== 'online') return;
@@ -2502,6 +3377,16 @@
         }, fallbackMs));
         self._activeTimers.add(self._onlineWebRtcFallbackTimer);
       }
+
+      // Safety net: if host's P2P/relay welcome hasn't arrived after handshake + grace,
+      // emit host-authoritative worldState from the room API so the guest NEVER loads a wrong world!
+      self._clearWelcomeFallbackTimer();
+      self._welcomeFallbackTimer = unrefTimer(setTimeout(function () {
+        self._welcomeFallbackTimer = null;
+        if (self._onlineSessionToken !== token || self._mode !== 'online') return;
+        self._emitServerFallbackWelcomeIfNeeded();
+      }, Math.min(3500, fallbackMs + 1200)));
+      self._activeTimers.add(self._welcomeFallbackTimer);
 
       return {
         ok: true,
@@ -2521,7 +3406,8 @@
         isPublic: self._onlineRoom.isPublic,
         playerCount: self._onlineRoom.playerCount,
         maxPlayers: self._onlineRoom.maxPlayers,
-        players: Array.isArray(data.players) ? data.players : []
+        players: Array.isArray(data.players) ? data.players : [],
+        worldState: data.worldState || null
       };
     }).catch(function (err) {
       if (self._onlineSessionToken === token) {
@@ -2709,8 +3595,10 @@
     this._onlineSessionToken++;
     this._stopOnlinePoll();
     this._stopOnlineHeartbeat();
+    this._stopPauseKeepalive();
     this._stopRelayFallback();
     this._clearWebRtcFallbackTimer();
+    this._clearWelcomeFallbackTimer();
 
     this._activeTimers.forEach(function (timer) {
       clearTimeout(timer);
@@ -2727,6 +3615,18 @@
     }
 
     this._rtcLinks.forEach(function (link) {
+      try {
+        if (link.disconnectTimer !== null && link.disconnectTimer !== undefined) {
+          clearTimeout(link.disconnectTimer);
+          link.disconnectTimer = null;
+        }
+      } catch (_) {}
+      try {
+        if (link.stateDc) {
+          link.stateDc.onopen = link.stateDc.onmessage = link.stateDc.onclose = link.stateDc.onerror = null;
+          link.stateDc.close();
+        }
+      } catch (_) {}
       try {
         if (link.dc) {
           link.dc.onopen = link.dc.onmessage = link.dc.onclose = link.dc.onerror = null;
@@ -2748,9 +3648,23 @@
     this._seenSignalIds.clear();
     this._remoteAudioStreams.clear();
     this._relayPeers.clear();
+    this._seenRelayEventIds.clear();
     this._peers.clear();
     this._peerRates.clear();
+    this._seenBlockEditIds.clear();
+    this._pendingBlockEdits = [];
+    this._pendingHostDiffs = [];
     this._roomToken = null;
+    this._lastLocalState = null;
+    this._lastLocalStateDirty = false;
+    this._lastWorldMeta = null;
+    this._consecutive404s = 0;
+    this._rejoinInFlight = false;
+    this._rateLimitHits = 0;
+    this._rateLimitUntilMs = 0;
+    this._lastRateLimitDelayMs = 0;
+    this._relayMoving = false;
+    this._interpClockMs = 0;
 
     this._mode = 'none';
     this._role = 'none';
@@ -2883,6 +3797,21 @@
     return true;
   };
 
+  MultiplayerSession.prototype._sendLinkPacket = function (link, pkt) {
+    if (!link) return false;
+    // Route high-frequency player movement snapshots over the unreliable/unordered DataChannel
+    // so a single lost packet NEVER causes head-of-line blocking!
+    if (pkt && pkt.type === 'state' && link.stateOpen && link.stateDc && link.stateDc.readyState === 'open') {
+      if (this._sendOverDataChannel(link.stateDc, pkt)) {
+        return true;
+      }
+    }
+    if (link.open && link.dc && link.dc.readyState === 'open') {
+      return this._sendOverDataChannel(link.dc, pkt);
+    }
+    return false;
+  };
+
   MultiplayerSession.prototype._broadcast = function (fields, excludeLink) {
     var pkt = this._wrapPacket(fields);
     if (this._mode === 'local') {
@@ -2899,17 +3828,27 @@
       var self = this;
       this._rtcLinks.forEach(function (link) {
         if (excludeLink && link === excludeLink) return;
-        if (link.open && link.dc && link.dc.readyState === 'open') {
-          if (self._sendOverDataChannel(link.dc, pkt)) {
-            sentAny = true;
-          }
+        if (self._sendLinkPacket(link, pkt)) {
+          sentAny = true;
         }
       });
       if (this._mode === 'online' && this._onlineRoom) {
         if (this._role === 'guest' && this._relayActive && !sentAny) {
-          sentAny = this._enqueueRelayPacket(pkt, '') || sentAny;
+          // For live state over HTTP relay, piggyback on the adaptive sync payload instead of
+          // flooding ov_relay_events; keep reliable events in the relay outbox.
+          if (pkt.type === 'state') {
+            this._lastLocalStateDirty = true;
+            sentAny = true;
+          } else {
+            sentAny = this._enqueueRelayPacket(pkt, '') || sentAny;
+          }
         } else if (this._role === 'host' && this._relayPeers.size > 0) {
-          sentAny = this._enqueueRelayPacket(pkt, '') || sentAny;
+          if (pkt.type === 'state') {
+            this._lastLocalStateDirty = true;
+            sentAny = true;
+          } else {
+            sentAny = this._enqueueRelayPacket(pkt, '') || sentAny;
+          }
         }
       }
       return sentAny;
@@ -2930,14 +3869,14 @@
       }
     }
     if (this._mode === 'webrtc' || this._mode === 'online') {
-      if (directLink && directLink.open && directLink.dc && directLink.dc.readyState === 'open') {
-        return this._sendOverDataChannel(directLink.dc, pkt);
+      if (directLink && this._sendLinkPacket(directLink, pkt)) {
+        return true;
       }
       var sent = false;
       var self = this;
       this._rtcLinks.forEach(function (link) {
-        if (link.remotePeerId === targetPeerId && link.open && link.dc && link.dc.readyState === 'open') {
-          sent = self._sendOverDataChannel(link.dc, pkt) || sent;
+        if (link.remotePeerId === targetPeerId && self._sendLinkPacket(link, pkt)) {
+          sent = true;
         }
       });
       if (!sent && this._mode === 'online' && this._onlineRoom && (this._relayActive || this._relayPeers.has(targetPeerId))) {
@@ -2955,11 +3894,9 @@
     var self = this;
     this._rtcLinks.forEach(function (link) {
       if (link === sourceLink) return;
-      if (link.open && link.dc && link.dc.readyState === 'open') {
-        self._sendOverDataChannel(link.dc, pkt);
-      }
+      self._sendLinkPacket(link, pkt);
     });
-    if (this._mode === 'online' && this._relayPeers.size > 0 && sourceLink) {
+    if (this._mode === 'online' && this._relayPeers.size > 0 && sourceLink && pkt && pkt.type !== 'state') {
       this._enqueueRelayPacket(pkt, '');
     }
   };
@@ -3103,13 +4040,18 @@
       var joined = this._ensurePeer(from, msg.name, msg.skin, 'guest', msg.joinedAt);
       if (this._role === 'host') {
         var ws = resolveWorldState(this._worldStateProvider, this._lastWorld);
+        var hostSeed = (ws.seed !== undefined && ws.seed !== null && ws.seed !== 0)
+          ? ws.seed
+          : (this._onlineRoom && this._onlineRoom.seed !== undefined ? this._onlineRoom.seed : ws.seed);
+        var hostGameMode = ws.gameMode || (this._onlineRoom ? this._onlineRoom.gameMode : 'survival');
+        var hostWorldMode = ws.worldMode || (this._onlineRoom ? this._onlineRoom.worldMode : hostGameMode);
         this._sendToPeer(from, {
           type: 'welcome',
           hostId: this._peerId,
           hostName: this._playerName,
-          seed: ws.seed,
-          worldMode: this._onlineRoom ? this._onlineRoom.worldMode : 'survival',
-          gameMode: this._onlineRoom ? this._onlineRoom.gameMode : 'survival',
+          seed: hostSeed,
+          worldMode: hostWorldMode,
+          gameMode: hostGameMode,
           dimension: ws.dimension,
           worldMods: ws.worldMods,
           dayTime: ws.dayTime,
@@ -3174,9 +4116,10 @@
       // Reject duplicate welcomes or welcomes from non-host peers
       if (this._welcomed) return;
       if (this._hostId && from !== this._hostId) return;
+      this._clearWelcomeFallbackTimer();
       this._hostId = this._hostId || msg.hostId || from;
       this._welcomed = true;
-      this._connState = 'connected';
+      this._connState = this._relayActive ? 'relay' : 'connected';
       this._needsInitialState = true;
 
       var hostEntry = this._ensurePeer(this._hostId, msg.hostName || msg.name, null, 'host', msg.joinedAt);
@@ -3255,19 +4198,40 @@
       if (!this._allowPeerRate(from, 'block', 60, 1000)) {
         return;
       }
+      // Conflict-free deduplication so edits mirrored across WebRTC + HTTP relay never double-apply
+      var editId = typeof msg.editId === 'string' && msg.editId ? msg.editId.slice(0, 96) : '';
+      if (editId) {
+        if (this._seenBlockEditIds.has(editId)) return;
+        this._seenBlockEditIds.add(editId);
+        if (this._seenBlockEditIds.size > 512) {
+          var oldestEdit = this._seenBlockEditIds.values().next().value;
+          if (oldestEdit !== undefined) this._seenBlockEditIds.delete(oldestEdit);
+        }
+      }
       var bPeer = this._peers.get(from);
       if (bPeer) {
         bPeer.ageSec = 0;
         bPeer.lastSeenAt = nowMs();
       }
+      var bDim = normalizeDimension(msg.dim);
+      var bId = (msg.id | 0) & 0xff;
+      var bMeta = (msg.meta | 0) & 0xff;
+      if (this._role === 'host' && this._mode === 'online') {
+        this._pendingHostDiffs.push({ dim: bDim, x: bx, y: by, z: bz, id: bId, meta: bMeta });
+        if (this._pendingHostDiffs.length > 256) {
+          this._pendingHostDiffs = this._pendingHostDiffs.slice(-256);
+        }
+      }
       var blockEvt = {
-        dim: normalizeDimension(msg.dim),
-        dimension: normalizeDimension(msg.dim),
+        dim: bDim,
+        dimension: bDim,
         x: bx,
         y: by,
         z: bz,
-        id: (msg.id | 0) & 0xff,
-        meta: (msg.meta | 0) & 0xff,
+        id: bId,
+        meta: bMeta,
+        editId: editId || undefined,
+        seq: typeof msg.seq === 'number' && isFinite(msg.seq) ? (msg.seq | 0) : undefined,
         peerId: from,
         name: bPeer ? bPeer.name : normalizePlayerName(msg.name)
       };
@@ -3403,10 +4367,44 @@
     }
   };
 
-  MultiplayerSession.prototype._applyInboundState = function (peerId, msg) {
+  function hermiteInterp(p0, v0, p1, v1, dtSec, u) {
+    var chord = p1 - p0;
+    var linear = p0 + chord * u;
+    if (dtSec <= 0.001 || dtSec > 0.6) return linear;
+    // Guard against overshoot when velocity disagrees strongly with chord
+    var avgV = chord / dtSec;
+    if (Math.abs(v0 - avgV) > Math.max(6, Math.abs(avgV) * 1.5) ||
+        Math.abs(v1 - avgV) > Math.max(6, Math.abs(avgV) * 1.5)) {
+      return linear;
+    }
+    var u2 = u * u;
+    var u3 = u2 * u;
+    var h00 = 2 * u3 - 3 * u2 + 1;
+    var h10 = u3 - 2 * u2 + u;
+    var h01 = -2 * u3 + 3 * u2;
+    var h11 = u3 - u2;
+    return h00 * p0 + h10 * (v0 * dtSec) + h01 * p1 + h11 * (v1 * dtSec);
+  }
+
+  MultiplayerSession.prototype._applyInboundState = function (peerId, msg, fromRelay) {
     var res = this._ensurePeer(peerId, msg.name, msg.skin, null, msg.joinedAt);
     var p = res.peer;
-    var now = nowMs();
+    var wallNow = nowMs();
+    if (this._interpClockMs === 0) {
+      this._interpClockMs = wallNow;
+    } else if (wallNow > this._interpClockMs) {
+      this._interpClockMs = wallNow;
+    }
+    var clockNow = this._interpClockMs;
+
+    // Drop stale out-of-order packets arriving on the unreliable/unordered state channel
+    var seq = typeof msg.seq === 'number' && isFinite(msg.seq) ? (msg.seq | 0) : 0;
+    if (seq > 0 && p.lastStateSeq > 0 && seq <= p.lastStateSeq && (p.lastStateSeq - seq) < 10000) {
+      return;
+    }
+    if (seq > 0) {
+      p.lastStateSeq = seq;
+    }
 
     var nx = finiteOr(msg.x, p.tx);
     var ny = finiteOr(msg.y, p.ty);
@@ -3421,39 +4419,111 @@
     var dz = nz - p.tz;
     var distSq = dx * dx + dy * dy + dz * dz;
 
+    // Build jitter-smoothed monotonic snapshot timestamp using sender ts delta when valid
+    var snapTime = clockNow;
+    var remoteTs = typeof msg.ts === 'number' && isFinite(msg.ts) ? msg.ts : 0;
+    if (remoteTs > 0 && p.lastRemoteTs > 0 && p.lastSnapLocalTs > 0) {
+      var remoteDelta = remoteTs - p.lastRemoteTs;
+      if (remoteDelta > 5 && remoteDelta < 1000) {
+        var predicted = p.lastSnapLocalTs + remoteDelta;
+        // Softly pull toward local clock to avoid long-term clock drift while smoothing jitter
+        snapTime = predicted + clamp(clockNow - predicted, -40, 40);
+      }
+    }
+    if (p.snapshots.length > 0 && snapTime <= p.snapshots[p.snapshots.length - 1].t) {
+      snapTime = p.snapshots[p.snapshots.length - 1].t + 1;
+    }
+    if (remoteTs > 0) p.lastRemoteTs = remoteTs;
+    p.lastSnapLocalTs = snapTime;
+
+    var hasExplicitVel = (typeof msg.vx === 'number' && isFinite(msg.vx)) ||
+      (typeof msg.vy === 'number' && isFinite(msg.vy)) ||
+      (typeof msg.vz === 'number' && isFinite(msg.vz));
+    var nvx = 0;
+    var nvy = 0;
+    var nvz = 0;
+    if (hasExplicitVel) {
+      nvx = clamp(finiteOr(msg.vx, 0), -40, 40);
+      nvy = clamp(finiteOr(msg.vy, 0), -60, 60);
+      nvz = clamp(finiteOr(msg.vz, 0), -40, 40);
+    } else if (p.hasState && !dimChanged && distSq <= TELEPORT_SNAP_DIST_SQ) {
+      var prevSnap = p.snapshots.length > 0 ? p.snapshots[p.snapshots.length - 1] : null;
+      var elapsedSec = prevSnap
+        ? clamp((snapTime - prevSnap.t) / 1000, 0.015, 0.6)
+        : (p.lastStateAt > 0 ? clamp((wallNow - p.lastStateAt) / 1000, 0.015, 0.6) : SYNC_INTERVAL_SEC);
+      nvx = clamp(dx / elapsedSec, -40, 40);
+      nvy = clamp(dy / elapsedSec, -60, 60);
+      nvz = clamp(dz / elapsedSec, -40, 40);
+    }
+
+    var nwp = (typeof msg.wp === 'number' && isFinite(msg.wp)) ? msg.wp : p.twalkPhase;
+    var nsw = (typeof msg.sw === 'number' && isFinite(msg.sw)) ? clamp(msg.sw, 0, 1) : p.tswing;
+    var nsn = !!msg.sn;
+    var nsp = !!msg.sp;
+    var nog = msg.og === undefined ? p.onGround : !(msg.og === 0 || msg.og === false);
+    var ngl = !!msg.gl;
+    var nfl = !!msg.fl;
+    var niw = !!msg.iw;
+
+    var isRelay = Boolean(fromRelay || (this._mode === 'online' && (this._relayActive || this._relayPeers.has(peerId))));
+    p.interpDelayMs = isRelay ? INTERP_DELAY_RELAY_MS : INTERP_DELAY_WEBRTC_MS;
+
+    var snap = {
+      t: snapTime,
+      x: nx,
+      y: ny,
+      z: nz,
+      vx: nvx,
+      vy: nvy,
+      vz: nvz,
+      yaw: nyaw,
+      pitch: npitch,
+      wp: nwp,
+      sw: nsw,
+      sn: nsn,
+      sp: nsp,
+      og: nog,
+      gl: ngl,
+      fl: nfl,
+      iw: niw
+    };
+
     if (!p.hasState || dimChanged || distSq > TELEPORT_SNAP_DIST_SQ) {
       p.x = p.tx = nx;
       p.y = p.ty = ny;
       p.z = p.tz = nz;
       p.yaw = p.tyaw = nyaw;
       p.pitch = p.tpitch = npitch;
-      p.vx = 0;
-      p.vy = 0;
-      p.vz = 0;
+      p.vx = nvx;
+      p.vy = nvy;
+      p.vz = nvz;
       p.hasState = true;
+      p.snapshots = [snap];
     } else {
-      var elapsedSec = p.lastStateAt > 0 ? clamp((now - p.lastStateAt) / 1000, 0.01, 0.5) : SYNC_INTERVAL_SEC;
-      p.vx = clamp(dx / elapsedSec, -40, 40);
-      p.vy = clamp(dy / elapsedSec, -60, 60);
-      p.vz = clamp(dz / elapsedSec, -40, 40);
       p.tx = nx;
       p.ty = ny;
       p.tz = nz;
       p.tyaw = nyaw;
       p.tpitch = npitch;
+      p.vx = nvx;
+      p.vy = nvy;
+      p.vz = nvz;
+      p.snapshots.push(snap);
+      if (p.snapshots.length > SNAPSHOT_BUFFER_MAX) {
+        p.snapshots.splice(0, p.snapshots.length - SNAPSHOT_BUFFER_MAX);
+      }
     }
 
     p.dimension = ndim;
-    p.lastStateAt = now;
-
-    if (typeof msg.wp === 'number' && isFinite(msg.wp)) {
-      p.twalkPhase = msg.wp;
-    }
-    if (typeof msg.sw === 'number' && isFinite(msg.sw)) {
-      p.tswing = clamp(msg.sw, 0, 1);
-    }
-    p.sneaking = !!msg.sn;
-    p.gliding = !!msg.gl;
+    p.lastStateAt = wallNow;
+    p.twalkPhase = nwp;
+    p.tswing = nsw;
+    p.sneaking = nsn;
+    p.sprinting = nsp;
+    p.onGround = nog;
+    p.gliding = ngl;
+    p.flying = nfl;
+    p.inWater = niw;
     p.heldId = (msg.h | 0) > 0 ? (msg.h | 0) : 0;
     p.heldGlint = !!msg.hg;
 
@@ -3491,13 +4561,19 @@
       ? clamp(player.swingProgress, 0, 1)
       : (typeof player.swing === 'number' ? clamp(player.swing, 0, 1) : (player.swinging ? 0.5 : 0));
 
-    return this._broadcast({
+    var vx = round3(finiteOr(player.vx, 0));
+    var vy = round3(finiteOr(player.vy, 0));
+    var vz = round3(finiteOr(player.vz, 0));
+    var stateFields = {
       type: 'state',
       name: this._playerName,
       dim: dim,
       x: round3(player.x),
       y: round3(player.y),
       z: round3(player.z),
+      vx: vx,
+      vy: vy,
+      vz: vz,
       yaw: round4(player.yaw),
       pitch: round4(player.pitch),
       skin: normalizeWireSkinId(skin),
@@ -3508,8 +4584,41 @@
       wp: round3(player.walkPhase),
       sw: round3(swing),
       sn: (player.sneaking || player.crouching) ? 1 : 0,
-      gl: (player.gliding || player.elytra) ? 1 : 0
-    });
+      sp: player.sprinting ? 1 : 0,
+      og: player.onGround === false ? 0 : 1,
+      gl: (player.gliding || player.elytra) ? 1 : 0,
+      fl: player.flying ? 1 : 0,
+      iw: (player.inWater || player.swimming) ? 1 : 0,
+      seq: ++this._stateSeq,
+      ts: nowMs()
+    };
+
+    var prevLocal = this._lastLocalState;
+    var moved = !prevLocal ||
+      Math.abs(stateFields.x - prevLocal.x) > 0.004 ||
+      Math.abs(stateFields.y - prevLocal.y) > 0.004 ||
+      Math.abs(stateFields.z - prevLocal.z) > 0.004 ||
+      Math.abs(stateFields.yaw - prevLocal.yaw) > 0.004 ||
+      Math.abs(stateFields.pitch - prevLocal.pitch) > 0.004 ||
+      stateFields.sw !== prevLocal.sw ||
+      stateFields.sn !== prevLocal.sn ||
+      stateFields.sp !== prevLocal.sp ||
+      stateFields.h !== prevLocal.h;
+    this._lastLocalState = stateFields;
+    if (moved) {
+      this._lastLocalStateDirty = true;
+      this._relayMoving = true;
+    }
+
+    if (this._role === 'host' && world && typeof world === 'object') {
+      this._lastWorldMeta = {
+        dayTime: finiteOr(world.dayTime, 0.14),
+        dayCount: finiteOr(world.dayCount, 1),
+        weather: typeof world.weather === 'string' ? world.weather : 'clear'
+      };
+    }
+
+    return this._broadcast(stateFields);
   };
 
   MultiplayerSession.prototype.tick = function (dt, player, world) {
@@ -3518,6 +4627,18 @@
     if (this._mode === 'none') return;
 
     var stepDt = clamp(finiteOr(dt, 1 / 60), 0, 0.25);
+    var wallNow = nowMs();
+    if (this._interpClockMs === 0) {
+      this._interpClockMs = wallNow;
+    } else {
+      var stepped = this._interpClockMs + stepDt * 1000;
+      if (wallNow > stepped + 250) {
+        this._interpClockMs = wallNow;
+      } else {
+        this._interpClockMs = Math.max(wallNow, stepped);
+      }
+    }
+    var clockNow = this._interpClockMs;
 
     // 1. Outbound 20 Hz state sync
     if (player && this.isConnected()) {
@@ -3531,7 +4652,7 @@
       }
     }
 
-    // 2. Presence heartbeat & Mode 1 guest join retry while awaiting welcome
+    // 2. Presence heartbeat & guest join retry while awaiting welcome (ALL modes!)
     if (this.isConnected()) {
       this._hbAccum += stepDt;
       if (this._hbAccum >= HEARTBEAT_INTERVAL_SEC) {
@@ -3541,28 +4662,29 @@
           role: this._role,
           hostId: this._hostId,
           name: this._playerName,
-          skin: this._localSkin,
+          skin: normalizeWireSkinId(this._localSkin),
           dim: this._localDim,
           joinedAt: this._joinedAt
         });
       }
 
-      if (this._mode === 'local' && this._role === 'guest' && !this._welcomed) {
+      if (this._role === 'guest' && !this._welcomed) {
         this._joinRetryAccum += stepDt;
         if (this._joinRetryAccum >= JOIN_RETRY_INTERVAL_SEC) {
           this._joinRetryAccum = 0;
           this._broadcast({
             type: 'join',
             name: this._playerName,
-            skin: this._localSkin,
+            skin: normalizeWireSkinId(this._localSkin),
             joinedAt: this._joinedAt
           });
         }
       }
     }
 
-    // 3. Smooth 60 fps interpolation & timeout eviction for remote peers
+    // 3. Smooth 60 fps snapshot interpolation, velocity dead-reckoning & timeout eviction
     var alpha = 1 - Math.exp(-INTERP_RATE * stepDt);
+    var snapBlend = 1 - Math.exp(-28.0 * stepDt);
     var timeoutSec = (this._mode === 'online' && (this._relayActive || this._relayPeers.size > 0))
       ? RELAY_PEER_TIMEOUT_SEC
       : PEER_TIMEOUT_SEC;
@@ -3579,27 +4701,149 @@
 
       var prevX = p.x;
       var prevZ = p.z;
-      p.x += (p.tx - p.x) * alpha;
-      p.y += (p.ty - p.y) * alpha;
-      p.z += (p.tz - p.z) * alpha;
-      p.yaw = lerpAngle(p.yaw, p.tyaw, alpha);
-      p.pitch += (p.tpitch - p.pitch) * alpha;
+      var snaps = p.snapshots;
 
-      var moveDist = Math.hypot(p.x - prevX, p.z - prevZ);
-      var speed = stepDt > 1e-5 ? moveDist / stepDt : 0;
-      var targetAmp = clamp(speed / 4.3, 0, 1);
-      p.walkAmp += (targetAmp - p.walkAmp) * alpha;
-      if (speed > 0.05) {
-        p.walkPhase += moveDist * 2.2;
-      } else if (Math.abs(p.twalkPhase - p.walkPhase) > 0.001) {
-        p.walkPhase += (p.twalkPhase - p.walkPhase) * alpha;
-      }
+      if (snaps && snaps.length > 0) {
+        var renderTime = clockNow - p.interpDelayMs;
+        var targetX = p.tx;
+        var targetY = p.ty;
+        var targetZ = p.tz;
+        var targetYaw = p.tyaw;
+        var targetPitch = p.tpitch;
+        var targetSwing = p.tswing;
+        var targetWalkPhase = p.twalkPhase;
 
-      if (p.tswing > 0.001) {
-        p.swing += (p.tswing - p.swing) * clamp(alpha * 1.5, 0, 1);
+        // Prune snapshots far behind renderTime (keep at least 1 anchor before renderTime)
+        while (snaps.length > 2 && snaps[1].t <= renderTime) {
+          snaps.shift();
+        }
+
+        var first = snaps[0];
+        var last = snaps[snaps.length - 1];
+
+        if (snaps.length >= 2 && renderTime >= first.t && renderTime <= last.t) {
+          // Find bracketing pair [s0, s1] around renderTime
+          var s0 = first;
+          var s1 = snaps[1];
+          for (var k = 0; k < snaps.length - 1; k++) {
+            if (snaps[k].t <= renderTime && renderTime <= snaps[k + 1].t) {
+              s0 = snaps[k];
+              s1 = snaps[k + 1];
+              break;
+            }
+          }
+          var spanMs = Math.max(1, s1.t - s0.t);
+          var spanSec = spanMs / 1000;
+          var u = clamp((renderTime - s0.t) / spanMs, 0, 1);
+
+          targetX = hermiteInterp(s0.x, s0.vx, s1.x, s1.vx, spanSec, u);
+          targetY = hermiteInterp(s0.y, s0.vy, s1.y, s1.vy, spanSec, u);
+          targetZ = hermiteInterp(s0.z, s0.vz, s1.z, s1.vz, spanSec, u);
+          targetYaw = lerpAngle(s0.yaw, s1.yaw, u);
+          targetPitch = s0.pitch + (s1.pitch - s0.pitch) * u;
+          targetSwing = s0.sw + (s1.sw - s0.sw) * u;
+          targetWalkPhase = s0.wp + (s1.wp - s0.wp) * u;
+
+          p.vx = s0.vx + (s1.vx - s0.vx) * u;
+          p.vy = s0.vy + (s1.vy - s0.vy) * u;
+          p.vz = s0.vz + (s1.vz - s0.vz) * u;
+          var activeS = u < 0.5 ? s0 : s1;
+          p.sneaking = activeS.sn;
+          p.sprinting = activeS.sp;
+          p.onGround = activeS.og;
+          p.gliding = activeS.gl;
+          p.flying = activeS.fl;
+          p.inWater = activeS.iw;
+
+          p.x += (targetX - p.x) * snapBlend;
+          p.y += (targetY - p.y) * snapBlend;
+          p.z += (targetZ - p.z) * snapBlend;
+          p.yaw = lerpAngle(p.yaw, targetYaw, snapBlend);
+          p.pitch += (targetPitch - p.pitch) * snapBlend;
+        } else if (renderTime > last.t) {
+          // Velocity-aware dead-reckoning strictly clamped to MAX_EXTRAPOLATION_MS (~150ms)
+          var extrapMs = Math.min(renderTime - last.t, MAX_EXTRAPOLATION_MS);
+          var extrapSec = extrapMs / 1000;
+          var damp = 1 - 0.35 * (extrapMs / MAX_EXTRAPOLATION_MS);
+
+          targetX = last.x + last.vx * extrapSec * damp;
+          targetY = last.y + last.vy * extrapSec * damp;
+          targetZ = last.z + last.vz * extrapSec * damp;
+          targetYaw = last.yaw;
+          targetPitch = last.pitch;
+          targetSwing = last.sw;
+          targetWalkPhase = last.wp;
+
+          p.sneaking = last.sn;
+          p.sprinting = last.sp;
+          p.onGround = last.og;
+          p.gliding = last.gl;
+          p.flying = last.fl;
+          p.inWater = last.iw;
+
+          p.x += (targetX - p.x) * alpha;
+          p.y += (targetY - p.y) * alpha;
+          p.z += (targetZ - p.z) * alpha;
+          p.yaw = lerpAngle(p.yaw, targetYaw, alpha);
+          p.pitch += (targetPitch - p.pitch) * alpha;
+        } else {
+          // Buffer warmup (renderTime < first.t): ease smoothly toward first snapshot
+          targetX = first.x;
+          targetY = first.y;
+          targetZ = first.z;
+          targetYaw = first.yaw;
+          targetPitch = first.pitch;
+          targetSwing = first.sw;
+          targetWalkPhase = first.wp;
+
+          p.x += (targetX - p.x) * alpha;
+          p.y += (targetY - p.y) * alpha;
+          p.z += (targetZ - p.z) * alpha;
+          p.yaw = lerpAngle(p.yaw, targetYaw, alpha);
+          p.pitch += (targetPitch - p.pitch) * alpha;
+        }
+
+        if (targetSwing > 0.001) {
+          p.swing += (targetSwing - p.swing) * clamp(alpha * 1.5, 0, 1);
+        } else {
+          p.swing *= Math.max(0, 1 - stepDt * 12);
+          if (p.swing < 0.005) p.swing = 0;
+        }
+
+        var moveDist = Math.hypot(p.x - prevX, p.z - prevZ);
+        var renderedSpeed = stepDt > 1e-5 ? moveDist / stepDt : 0;
+        var velSpeed = Math.hypot(p.vx, p.vz);
+        var blendedSpeed = renderedSpeed > 0.05 ? renderedSpeed : velSpeed * 0.5;
+        var targetAmp = clamp(blendedSpeed / 4.3, 0, 1);
+        p.walkAmp += (targetAmp - p.walkAmp) * alpha;
+        if (renderedSpeed > 0.05) {
+          p.walkPhase += moveDist * 2.2;
+        } else if (Math.abs(targetWalkPhase - p.walkPhase) > 0.001) {
+          p.walkPhase += (targetWalkPhase - p.walkPhase) * alpha;
+        }
       } else {
-        p.swing *= Math.max(0, 1 - stepDt * 12);
-        if (p.swing < 0.005) p.swing = 0;
+        p.x += (p.tx - p.x) * alpha;
+        p.y += (p.ty - p.y) * alpha;
+        p.z += (p.tz - p.z) * alpha;
+        p.yaw = lerpAngle(p.yaw, p.tyaw, alpha);
+        p.pitch += (p.tpitch - p.pitch) * alpha;
+
+        var fallbackDist = Math.hypot(p.x - prevX, p.z - prevZ);
+        var fallbackSpeed = stepDt > 1e-5 ? fallbackDist / stepDt : 0;
+        var fallbackAmp = clamp(fallbackSpeed / 4.3, 0, 1);
+        p.walkAmp += (fallbackAmp - p.walkAmp) * alpha;
+        if (fallbackSpeed > 0.05) {
+          p.walkPhase += fallbackDist * 2.2;
+        } else if (Math.abs(p.twalkPhase - p.walkPhase) > 0.001) {
+          p.walkPhase += (p.twalkPhase - p.walkPhase) * alpha;
+        }
+
+        if (p.tswing > 0.001) {
+          p.swing += (p.tswing - p.swing) * clamp(alpha * 1.5, 0, 1);
+        } else {
+          p.swing *= Math.max(0, 1 - stepDt * 12);
+          if (p.swing < 0.005) p.swing = 0;
+        }
       }
     });
 
@@ -3621,8 +4865,6 @@
   };
 
   MultiplayerSession.prototype.sendBlockEdit = function (dim, x, y, z, id, meta) {
-    if (!this.isConnected()) return false;
-
     var d = dim;
     var bx = x;
     var by = y;
@@ -3640,16 +4882,49 @@
       d = this._localDim;
     }
 
-    return this._broadcast({
+    var normDim = normalizeDimension(d);
+    var ix = bx | 0;
+    var iy = by | 0;
+    var iz = bz | 0;
+    var iid = (bid | 0) & 0xff;
+    var imeta = (bmeta | 0) & 0xff;
+    var seq = ++this._localBlockSeq;
+    var editId = this._peerId + ':' + seq;
+
+    var fields = {
       type: 'block',
       name: this._playerName,
-      dim: normalizeDimension(d),
-      x: bx | 0,
-      y: by | 0,
-      z: bz | 0,
-      id: (bid | 0) & 0xff,
-      meta: (bmeta | 0) & 0xff
-    });
+      dim: normDim,
+      x: ix,
+      y: iy,
+      z: iz,
+      id: iid,
+      meta: imeta,
+      seq: seq,
+      editId: editId,
+      ts: nowMs()
+    };
+
+    if (this._role === 'host' && this._mode === 'online' && this._onlineRoom) {
+      this._pendingHostDiffs.push({ dim: normDim, x: ix, y: iy, z: iz, id: iid, meta: imeta });
+      if (this._pendingHostDiffs.length > 256) {
+        this._pendingHostDiffs = this._pendingHostDiffs.slice(-256);
+      }
+    }
+
+    if (!this.isConnected()) {
+      // Queue optimistic local block edits while online handshake/failover completes
+      if (this._mode === 'online' && this._onlineRoom) {
+        this._pendingBlockEdits.push(fields);
+        if (this._pendingBlockEdits.length > 128) {
+          this._pendingBlockEdits = this._pendingBlockEdits.slice(-128);
+        }
+        return true;
+      }
+      return false;
+    }
+
+    return this._broadcast(fields);
   };
 
   MultiplayerSession.prototype.sendChat = function (text) {
@@ -3801,8 +5076,12 @@
         swingProgress: p.swing,
         swinging: p.swing > 0.001,
         sneaking: p.sneaking,
+        sprinting: p.sprinting,
+        onGround: p.onGround,
         elytra: p.gliding,
         gliding: p.gliding,
+        flying: p.flying,
+        inWater: p.inWater,
         heldId: p.heldId,
         heldItem: heldObj,
         armor: armorSlots,
@@ -3823,6 +5102,8 @@
   function createFacade(session) {
     return {
       CHANNEL_NAME: CHANNEL_NAME,
+      DATA_CHANNEL_NAME: DATA_CHANNEL_NAME,
+      STATE_CHANNEL_NAME: STATE_CHANNEL_NAME,
       TOKEN_PREFIX: TOKEN_PREFIX,
       hostLocal: function (roomName, playerName, worldStateProvider) {
         return session.hostLocal(roomName, playerName, worldStateProvider);

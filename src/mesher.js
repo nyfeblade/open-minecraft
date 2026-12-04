@@ -789,6 +789,7 @@
 
     // Wave 2 block IDs
     const GLASS = B.GLASS !== undefined ? B.GLASS : 33;
+    const ICE = B.ICE !== undefined ? B.ICE : 10;
     const ANVIL = B.ANVIL !== undefined ? B.ANVIL : 74;
     const BREWING_STAND = B.BREWING_STAND !== undefined ? B.BREWING_STAND : 75;
     const NETHER_WART = B.NETHER_WART !== undefined ? B.NETHER_WART : 77;
@@ -821,6 +822,7 @@
     const hasGrassSideOverlay = T.GRASS_SIDE_OVERLAY !== undefined;
     const hasGrayOakLeaves = T.LEAVES_OAK_GRAY !== undefined;
     const TEX_GRASS_TOP_GRAY = hasGrayGrassTop ? T.GRASS_TOP_GRAY : 0;
+    const TEX_GRASS_SIDE_OVERLAY = hasGrassSideOverlay ? T.GRASS_SIDE_OVERLAY : 100;
     const TEX_LEAVES_OAK_GRAY = hasGrayOakLeaves ? T.LEAVES_OAK_GRAY : 18;
     const TEX_CHEST_LATCH = T.CHEST_LATCH !== undefined ? T.CHEST_LATCH : 38;
     const TEX_END_FRAME_TOP = T.END_PORTAL_FRAME_TOP !== undefined ? T.END_PORTAL_FRAME_TOP : 78;
@@ -1075,8 +1077,22 @@
       ) {
         return biomeGrassTint15[b0];
       }
-      const c = MC.Atmosphere.sampleBlendedBiomeColor(wx0 + lx, wz0 + lz, 'grass', sampleBiomeWorld);
+      const c = MC.Atmosphere.sampleBlendedBiomeColor(sampleBiomeWorld, wx0 + lx, wz0 + lz, 'grass', 2);
       return c ? packTintRGB555(c[0], c[1], c[2]) : biomeGrassTint15[b0];
+    }
+    function sampleFoliageTint15(lx, lz) {
+      const b0 = sampleBiome(lx, lz);
+      if (!hasAtmoBlend) return biomeFoliageTint15[b0];
+      if (
+        sampleBiome(lx - 2, lz) === b0 &&
+        sampleBiome(lx + 2, lz) === b0 &&
+        sampleBiome(lx, lz - 2) === b0 &&
+        sampleBiome(lx, lz + 2) === b0
+      ) {
+        return biomeFoliageTint15[b0];
+      }
+      const c = MC.Atmosphere.sampleBlendedBiomeColor(sampleBiomeWorld, wx0 + lx, wz0 + lz, 'foliage', 2);
+      return c ? packTintRGB555(c[0], c[1], c[2]) : biomeFoliageTint15[b0];
     }
 
     function sampleLight(lx, ly, lz) {
@@ -1092,10 +1108,18 @@
         if (sz < 0) { oz = 0; sz += CHUNK_Z; } else if (sz >= CHUNK_Z) { oz = 2; sz -= CHUNK_Z; }
         const larr = nbrLight[oz * 3 + ox];
         if (larr) return larr[(ly << 8) | (sz << 4) | sx];
-        // Unloaded neighbor: clamp to current chunk edge to avoid dark border seams
+        // Unloaded or unlit neighbor: never clamp into an opaque edge block (light=0),
+        // which causes pitch-black chunk boundary cliffs before neighbor lighting finishes.
         const clx = lx < 0 ? 0 : (lx >= CHUNK_X ? CHUNK_X - 1 : lx);
         const clz = lz < 0 ? 0 : (lz >= CHUNK_Z ? CHUNK_Z - 1 : lz);
-        return light ? light[(ly << 8) | (clz << 4) | clx] : 240;
+        if (!light) return 240;
+        const cIdx = (ly << 8) | (clz << 4) | clx;
+        if (!isOpaqueOccluder[blocks[cIdx]]) return light[cIdx];
+        if (ly + 1 < CHUNK_Y) {
+          const upIdx = ((ly + 1) << 8) | (clz << 4) | clx;
+          if (!isOpaqueOccluder[blocks[upIdx]]) return light[upIdx];
+        }
+        return (world && world.dimension === 'nether') ? 0 : 240;
       }
       if (world) {
         if (typeof world.getPackedLight === 'function') {
@@ -1207,7 +1231,7 @@
 
     const pos = [0, 0, 0];
 
-    function sweepGreedy(uSize, vStart, vEnd, emitFn) {
+    function sweepGreedy(uSize, vStart, vEnd, emitFn, checkAO) {
       for (let v = vStart; v <= vEnd; v++) {
         const vRow = v * uSize;
         for (let u = 0; u < uSize; ) {
@@ -1217,17 +1241,37 @@
             continue;
           }
           const b = maskB[vRow + u];
+          // Preserve per-block AO and smooth-lighting gradients: only merge along an axis
+          // when vertex attributes are constant along that axis.
+          const l0 = b & 255;
+          const l1 = (b >>> 8) & 255;
+          const l2 = (b >>> 16) & 255;
+          const l3 = (b >>> 24) & 255;
+          let canMergeU = (l0 === l1 && l3 === l2);
+          let canMergeV = (l0 === l3 && l1 === l2);
+          if (checkAO) {
+            const ao0 = (a >>> 8) & 3;
+            const ao1 = (a >>> 10) & 3;
+            const ao2 = (a >>> 12) & 3;
+            const ao3 = (a >>> 14) & 3;
+            if (ao0 !== ao1 || ao3 !== ao2) canMergeU = false;
+            if (ao0 !== ao3 || ao1 !== ao2) canMergeV = false;
+          }
           let w = 1;
-          while (u + w < uSize && maskA[vRow + u + w] === a && maskB[vRow + u + w] === b) {
-            w++;
+          if (canMergeU) {
+            while (u + w < uSize && maskA[vRow + u + w] === a && maskB[vRow + u + w] === b) {
+              w++;
+            }
           }
           let h = 1;
-          outer: while (v + h <= vEnd) {
-            const rOff = (v + h) * uSize + u;
-            for (let k = 0; k < w; k++) {
-              if (maskA[rOff + k] !== a || maskB[rOff + k] !== b) break outer;
+          if (canMergeV) {
+            outer: while (v + h <= vEnd) {
+              const rOff = (v + h) * uSize + u;
+              for (let k = 0; k < w; k++) {
+                if (maskA[rOff + k] !== a || maskB[rOff + k] !== b) break outer;
+              }
+              h++;
             }
-            h++;
           }
           for (let dv = 0; dv < h; dv++) {
             const rOff = (v + dv) * uSize + u;
@@ -1292,13 +1336,16 @@
                 }
               }
 
-              // Per-biome grass tinting (top grayscale + side overlay fringe)
+              // Per-biome grass tinting (top grayscale + authentic Java 2-pass brown dirt + tinted grass side fringe)
+              let grassSideOverlayTint = 0;
               if (id === GRASS) {
                 if (f === 0 && hasGrayGrassTop) {
                   tex = TEX_GRASS_TOP_GRAY;
                   tint15 = sampleGrassTint15(lx, lz);
                 } else if (f >= 2 && hasGrassSideOverlay) {
-                  tint15 = sampleGrassTint15(lx, lz);
+                  tex = TEX_DIRT;
+                  tint15 = 0;
+                  grassSideOverlayTint = sampleGrassTint15(lx, lz);
                 }
               } else if (id === STONE_BRICKS) {
                 const variant = (meta ? meta[idx] : 0) & 3;
@@ -1314,6 +1361,31 @@
 
               computeFaceCorners(lx + nx, ly + ny, lz + nz, udx, udy, udz, vdx, vdy, vdz, minBlk);
               const submerged = (nid === WATER) ? 1 : 0;
+
+              if (grassSideOverlayTint !== 0) {
+                const oPlaneD = d + face.off + (nx + nz) * 0.0015;
+                const oSub = submerged ? SUBMERGED_BIT : 0;
+                const oTintShift = (grassSideOverlayTint & 0x7FFF) << 8;
+                const oPos = [0, 0, 0];
+                oPos[axis] = oPlaneD;
+                oPos[uAxis] = u;     oPos[vAxis] = v;     const ox0 = oPos[0] + wx0, oy0 = oPos[1], oz0 = oPos[2] + wz0;
+                oPos[uAxis] = u + 1; oPos[vAxis] = v;     const ox1 = oPos[0] + wx0, oy1 = oPos[1], oz1 = oPos[2] + wz0;
+                oPos[uAxis] = u + 1; oPos[vAxis] = v + 1; const ox2 = oPos[0] + wx0, oy2 = oPos[1], oz2 = oPos[2] + wz0;
+                oPos[uAxis] = u;     oPos[vAxis] = v + 1; const ox3 = oPos[0] + wx0, oy3 = oPos[1], oz3 = oPos[2] + wz0;
+                const ou0 = face.flipU ? 1 : 0, ou1 = face.flipU ? 0 : 1;
+                emitLitQuad9(
+                  cutoutVBuf, cutoutIBuf, face,
+                  ox0, oy0, oz0, ox1, oy1, oz1, ox2, oy2, oz2, ox3, oy3, oz3,
+                  ou0, 1, ou1, 1, ou1, 0, ou0, 0,
+                  TEX_GRASS_SIDE_OVERLAY,
+                  AO_CURVE[cAO[0]], AO_CURVE[cAO[1]], AO_CURVE[cAO[2]], AO_CURVE[cAO[3]],
+                  oSub | oTintShift | cLight[0],
+                  oSub | oTintShift | cLight[1],
+                  oSub | oTintShift | cLight[2],
+                  oSub | oTintShift | cLight[3]
+                );
+              }
+
               // Pack into maskA (32 bits): [0..7]=tex+1, [8..15]=AO(4x2), [16..30]=tint15, [31]=submerged
               maskA[rowOff + u] = (
                 ((tex + 1) & 255) |
@@ -1365,7 +1437,7 @@
               u0, v0, u1, v1, u2, v2, u3, v3,
               tex, a0, a1, a2, a3, l0, l1, l2, l3
             );
-          });
+          }, true);
         }
       }
     }
@@ -2375,13 +2447,13 @@
 
               if ((cPX || cNX) && !cPZ && !cNZ) {
                 let sm = baseSkip;
-                if (cPX && (nbPX === id || isOpaqueOccluder[nbPX])) sm |= (1 << 2);
-                if (cNX && (nbNX === id || isOpaqueOccluder[nbNX])) sm |= (1 << 3);
+                if (cPX && (nbPX === id || (isTransPane && nbPX === GLASS) || isOpaqueOccluder[nbPX])) sm |= (1 << 2);
+                if (cNX && (nbNX === id || (isTransPane && nbNX === GLASS) || isOpaqueOccluder[nbNX])) sm |= (1 << 3);
                 emitPaneBox(cNX ? 0.0 : 0.4375, 0.4375, cPX ? 1.0 : 0.5625, 0.5625, sm);
               } else if ((cPZ || cNZ) && !cPX && !cNX) {
                 let sm = baseSkip;
-                if (cPZ && (nbPZ === id || isOpaqueOccluder[nbPZ])) sm |= (1 << 4);
-                if (cNZ && (nbNZ === id || isOpaqueOccluder[nbNZ])) sm |= (1 << 5);
+                if (cPZ && (nbPZ === id || (isTransPane && nbPZ === GLASS) || isOpaqueOccluder[nbPZ])) sm |= (1 << 4);
+                if (cNZ && (nbNZ === id || (isTransPane && nbNZ === GLASS) || isOpaqueOccluder[nbNZ])) sm |= (1 << 5);
                 emitPaneBox(0.4375, cNZ ? 0.0 : 0.4375, 0.5625, cPZ ? 1.0 : 0.5625, sm);
               } else {
                 let postSkip = baseSkip;
@@ -2392,19 +2464,19 @@
                 emitPaneBox(0.4375, 0.4375, 0.5625, 0.5625, postSkip);
 
                 if (cPX) {
-                  const sm = baseSkip | (1 << 3) | ((nbPX === id || isOpaqueOccluder[nbPX]) ? (1 << 2) : 0);
+                  const sm = baseSkip | (1 << 3) | ((nbPX === id || (isTransPane && nbPX === GLASS) || isOpaqueOccluder[nbPX]) ? (1 << 2) : 0);
                   emitPaneBox(0.5625, 0.4375, 1.0, 0.5625, sm);
                 }
                 if (cNX) {
-                  const sm = baseSkip | (1 << 2) | ((nbNX === id || isOpaqueOccluder[nbNX]) ? (1 << 3) : 0);
+                  const sm = baseSkip | (1 << 2) | ((nbNX === id || (isTransPane && nbNX === GLASS) || isOpaqueOccluder[nbNX]) ? (1 << 3) : 0);
                   emitPaneBox(0.0, 0.4375, 0.4375, 0.5625, sm);
                 }
                 if (cPZ) {
-                  const sm = baseSkip | (1 << 5) | ((nbPZ === id || isOpaqueOccluder[nbPZ]) ? (1 << 4) : 0);
+                  const sm = baseSkip | (1 << 5) | ((nbPZ === id || (isTransPane && nbPZ === GLASS) || isOpaqueOccluder[nbPZ]) ? (1 << 4) : 0);
                   emitPaneBox(0.4375, 0.5625, 0.5625, 1.0, sm);
                 }
                 if (cNZ) {
-                  const sm = baseSkip | (1 << 4) | ((nbNZ === id || isOpaqueOccluder[nbNZ]) ? (1 << 5) : 0);
+                  const sm = baseSkip | (1 << 4) | ((nbNZ === id || (isTransPane && nbNZ === GLASS) || isOpaqueOccluder[nbNZ]) ? (1 << 5) : 0);
                   emitPaneBox(0.4375, 0.0, 0.5625, 0.4375, sm);
                 }
               }
@@ -2933,7 +3005,7 @@
             const useAcaciaTint = (id === ACACIA_LEAVES);
             const isCherryLeaves = (id === CHERRY_LEAVES);
             const leafTintShift = (!isCherryLeaves && (useOakTint || useJungleTint || useAcaciaTint))
-              ? (biomeFoliageTint15[sampleBiome(lx, lz)] << 8)
+              ? (sampleFoliageTint15(lx, lz) << 8)
               : 0;
 
             for (let f = 0; f < 6; f++) {
@@ -2973,6 +3045,40 @@
     // [x, y, z, u, v, texLayer, topFlag, packedLight] - 8 floats/vert
     // =========================================================================
     if (transMaxY >= 0) {
+      let hasCustomFluid = false;
+      const isCustomFluidCell = function (lx, ly, lz, id) {
+        if ((sampleMeta(lx, ly, lz) & 15) !== 0) return true;
+        if (sampleBlock(lx, ly + 1, lz, 0) !== id) {
+          for (let oz = -1; oz <= 1; oz++) {
+            for (let ox = -1; ox <= 1; ox++) {
+              if ((ox !== 0 || oz !== 0) && sampleBlock(lx + ox, ly + 1, lz + oz, 0) === id) {
+                return true;
+              }
+            }
+          }
+        }
+        return false;
+      };
+      const computeFluidCornerY = function (cx, cy, cz, id) {
+        let sum = 0;
+        let count = 0;
+        for (let oz = -1; oz <= 0; oz++) {
+          for (let ox = -1; ox <= 0; ox++) {
+            const bx = cx + ox;
+            const bz = cz + oz;
+            if (sampleBlock(bx, cy + 1, bz, 0) === id) return 1.0;
+            if (sampleBlock(bx, cy, bz, 0) === id) {
+              const fm = sampleMeta(bx, cy, bz) & 15;
+              if (fm === 0) return 0.88;
+              const fh = (fm & 8) ? 0.88 : Math.max(0.11, 0.88 - (fm & 7) * 0.11);
+              sum += fh;
+              count++;
+            }
+          }
+        }
+        return count > 0 ? (sum / count) : 0.88;
+      };
+
       for (let f = 0; f < 6; f++) {
         const face = FACES[f];
         const axis = face.axis, uAxis = face.uAxis, vAxis = face.vAxis;
@@ -2998,9 +3104,20 @@
                 continue;
               }
               const fluid = isFluidBlock[id];
+              if (fluid && isCustomFluidCell(lx, ly, lz, id)) {
+                hasCustomFluid = true;
+                maskA[rowOff + u] = 0;
+                continue;
+              }
               // Treat unloaded neighbor chunk as same block/fluid so no outer ocean curtain walls appear.
               const nid = sampleBlock(lx + nx, ly + ny, lz + nz, id);
               if (nid === id) {
+                maskA[rowOff + u] = 0;
+                continue;
+              }
+              // Cull coplanar fluid side/bottom faces against glass or ice to eliminate aquarium/lake z-fighting;
+              // keep fluid top faces (f === 0) since the lowered water surface (0.88) sits below y+1.0.
+              if (fluid && f !== 0 && (nid === GLASS || nid === ICE)) {
                 maskA[rowOff + u] = 0;
                 continue;
               }
@@ -3076,6 +3193,107 @@
             const s3 = (l3 >> 4) + (l3 & 15);
             pushQuadIndices(transIBuf, base, face.rev, s0 + s2 > s1 + s3);
           });
+        }
+      }
+
+      // Sloped flowing/falling fluids (height from meta level 0..7 & falling bit 8)
+      if (hasCustomFluid) {
+        for (let ly = transMinY; ly <= transMaxY; ly++) {
+          const yOff = ly << 8;
+          for (let lz = 0; lz < CHUNK_Z; lz++) {
+            const zOff = yOff | (lz << 4);
+            for (let lx = 0; lx < CHUNK_X; lx++) {
+              const id = blocks[zOff | lx];
+              if (!isFluidBlock[id] || !isCustomFluidCell(lx, ly, lz, id)) continue;
+
+              const wx = wx0 + lx;
+              const wy = ly;
+              const wz = wz0 + lz;
+              const minBlk = (id === LAVA) ? 15 : 0;
+              const h00 = computeFluidCornerY(lx, ly, lz, id);
+              const h10 = computeFluidCornerY(lx + 1, ly, lz, id);
+              const h11 = computeFluidCornerY(lx + 1, ly, lz + 1, id);
+              const h01 = computeFluidCornerY(lx, ly, lz + 1, id);
+
+              for (let ff = 0; ff < 6; ff++) {
+                const face = FACES[ff];
+                const nid = sampleBlock(lx + face.nx, ly + face.ny, lz + face.nz, id);
+                if (nid === id) continue;
+                if (ff !== 0 && (nid === GLASS || nid === ICE)) continue;
+                if (ff !== 0 && isOpaqueOccluder[nid]) continue;
+
+                const fUdx = face.uAxis === 0 ? 1 : 0, fUdy = face.uAxis === 1 ? 1 : 0, fUdz = face.uAxis === 2 ? 1 : 0;
+                const fVdx = face.vAxis === 0 ? 1 : 0, fVdy = face.vAxis === 1 ? 1 : 0, fVdz = face.vAxis === 2 ? 1 : 0;
+                if (ff === 0 && isOpaqueOccluder[nid]) {
+                  computeFaceCorners(lx, ly, lz, fUdx, fUdy, fUdz, fVdx, fVdy, fVdz, minBlk);
+                } else {
+                  computeFaceCorners(lx + face.nx, ly + face.ny, lz + face.nz, fUdx, fUdy, fUdz, fVdx, fVdy, fVdz, minBlk);
+                }
+                const tex = faceTexTable[id * 6 + ff];
+                if (ff === 0) {
+                  emitTransQuad8(
+                    transVBuf, transIBuf, face,
+                    wx, wy + h00, wz,
+                    wx + 1, wy + h10, wz,
+                    wx + 1, wy + h11, wz + 1,
+                    wx, wy + h01, wz + 1,
+                    0, 0, 1, 0, 1, 1, 0, 1,
+                    tex, 1.0, cLight[0], cLight[1], cLight[2], cLight[3]
+                  );
+                } else if (ff === 1) {
+                  emitTransQuad8(
+                    transVBuf, transIBuf, face,
+                    wx, wy, wz,
+                    wx + 1, wy, wz,
+                    wx + 1, wy, wz + 1,
+                    wx, wy, wz + 1,
+                    0, 0, 1, 0, 1, 1, 0, 1,
+                    tex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]
+                  );
+                } else if (ff === 2) {
+                  emitTransQuad8(
+                    transVBuf, transIBuf, face,
+                    wx + 1, wy, wz,
+                    wx + 1, wy, wz + 1,
+                    wx + 1, wy + h11, wz + 1,
+                    wx + 1, wy + h10, wz,
+                    1, h10, 0, h11, 0, 0, 1, 0,
+                    tex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]
+                  );
+                } else if (ff === 3) {
+                  emitTransQuad8(
+                    transVBuf, transIBuf, face,
+                    wx, wy, wz,
+                    wx, wy, wz + 1,
+                    wx, wy + h01, wz + 1,
+                    wx, wy + h00, wz,
+                    0, h00, 1, h01, 1, 0, 0, 0,
+                    tex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]
+                  );
+                } else if (ff === 4) {
+                  emitTransQuad8(
+                    transVBuf, transIBuf, face,
+                    wx, wy, wz + 1,
+                    wx + 1, wy, wz + 1,
+                    wx + 1, wy + h11, wz + 1,
+                    wx, wy + h01, wz + 1,
+                    0, h01, 1, h11, 1, 0, 0, 0,
+                    tex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]
+                  );
+                } else {
+                  emitTransQuad8(
+                    transVBuf, transIBuf, face,
+                    wx, wy, wz,
+                    wx + 1, wy, wz,
+                    wx + 1, wy + h10, wz,
+                    wx, wy + h00, wz,
+                    1, h00, 0, h10, 0, 0, 1, 0,
+                    tex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]
+                  );
+                }
+              }
+            }
+          }
         }
       }
 

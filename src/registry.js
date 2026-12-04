@@ -805,7 +805,7 @@
     faces: allFaces(T.COBBLESTONE)
   });
   defBlock(B.SAND, 'Sand', {
-    hardness: 0.5, tool: 'shovel', material: 'sand',
+    gravity: true, hardness: 0.5, tool: 'shovel', material: 'sand',
     faces: allFaces(T.SAND)
   });
   defBlock(B.SANDSTONE, 'Sandstone', {
@@ -813,7 +813,7 @@
     faces: pillarFaces(T.SANDSTONE_TOP, T.SANDSTONE_SIDE)
   });
   defBlock(B.GRAVEL, 'Gravel', {
-    hardness: 0.6, tool: 'shovel', material: 'gravel',
+    gravity: true, hardness: 0.6, tool: 'shovel', material: 'gravel',
     faces: allFaces(T.GRAVEL)
   });
   defBlock(B.CLAY, 'Clay', {
@@ -1107,14 +1107,14 @@
     faces: allFaces(T.REDSTONE_LAMP_ON)
   });
   defBlock(B.DRAGON_EGG, 'Dragon Egg', {
-    solid: true, opaque: false, customModel: 'dragon_egg',
+    solid: true, opaque: false, gravity: true, customModel: 'dragon_egg',
     light: 4, hardness: 3.0, blastResist: 45, drop: B.DRAGON_EGG, material: 'stone',
     faces: allFaces(T.DRAGON_EGG)
   });
 
   // --- Wave 2 Core Blocks (74..99) ---
   defBlock(B.ANVIL, 'Anvil', {
-    solid: true, opaque: false, customModel: 'anvil', directional: true,
+    solid: true, opaque: false, gravity: true, customModel: 'anvil', directional: true,
     hardness: 5.0, blastResist: 1200, tool: 'pickaxe', minTier: 1, drops: B.ANVIL, material: 'stone',
     faces: pillarFaces(T.ANVIL_TOP, T.ANVIL_SIDE, T.ANVIL_SIDE)
   });
@@ -3688,9 +3688,15 @@
       }
       var info = BLOCK_DEFS[blockId];
       if (!info) return null;
+      // Support legacy 3-arg callers passing (blockId, heldItemId, blockMeta)
+      if (typeof rng === 'number' && meta === undefined) {
+        meta = rng;
+        rng = null;
+      }
       var r = typeof rng === 'function' ? rng() : Math.random();
 
-      if (blockId === B.OAK_LEAVES || blockId === B.BIRCH_LEAVES || blockId === B.SPRUCE_LEAVES) {
+      if (blockId === B.OAK_LEAVES || blockId === B.BIRCH_LEAVES || blockId === B.SPRUCE_LEAVES ||
+          blockId === B.JUNGLE_LEAVES || blockId === B.ACACIA_LEAVES || blockId === B.CHERRY_LEAVES) {
         var chance = blockId === B.OAK_LEAVES ? 0.12 : 0.05;
         return r < chance ? { id: I.APPLE, count: 1 } : null;
       }

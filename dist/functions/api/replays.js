@@ -762,13 +762,25 @@ export async function POST(request, context) {
         ).bind(nextLikes, id).run();
         liked = false;
       } else {
-        await db.prepare(
-          'INSERT INTO ov_replay_likes (replay_id, user_id, created_at) VALUES (?, ?, ?)'
-        ).bind(id, user.id, now).run();
-        nextLikes = (Number(existing.likes) || 0) + 1;
-        await db.prepare(
-          'UPDATE ov_replays SET likes = ? WHERE id = ?'
-        ).bind(nextLikes, id).run();
+        let inserted = true;
+        try {
+          await db.prepare(
+            'INSERT INTO ov_replay_likes (replay_id, user_id, created_at) VALUES (?, ?, ?)'
+          ).bind(id, user.id, now).run();
+        } catch (likeErr) {
+          const msg = String(likeErr && likeErr.message ? likeErr.message : '');
+          if (/duplicate|unique/i.test(msg)) {
+            inserted = false;
+          } else {
+            throw likeErr;
+          }
+        }
+        nextLikes = inserted ? (Number(existing.likes) || 0) + 1 : (Number(existing.likes) || 0);
+        if (inserted) {
+          await db.prepare(
+            'UPDATE ov_replays SET likes = ? WHERE id = ?'
+          ).bind(nextLikes, id).run();
+        }
         liked = true;
       }
 
@@ -879,29 +891,36 @@ export async function POST(request, context) {
         payloadBlob = streamCheck.envelope;
       }
 
-      await db.prepare(
-        `INSERT INTO ov_replays (
-          id, owner_id, owner_name, title, description, world_seed, world_mode,
-          duration_ms, event_count, visibility, share_token, storage_id,
-          payload_blob, thumb_data, views, likes, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`
-      ).bind(
-        id,
-        user.id,
-        user.username,
-        title,
-        description,
-        worldSeed,
-        worldMode,
-        durationMs,
-        eventCount,
-        visibilityRaw,
-        shareToken,
-        storageId,
-        payloadBlob,
-        thumbCheck.value,
-        now
-      ).run();
+      try {
+        await db.prepare(
+          `INSERT INTO ov_replays (
+            id, owner_id, owner_name, title, description, world_seed, world_mode,
+            duration_ms, event_count, visibility, share_token, storage_id,
+            payload_blob, thumb_data, views, likes, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`
+        ).bind(
+          id,
+          user.id,
+          user.username,
+          title,
+          description,
+          worldSeed,
+          worldMode,
+          durationMs,
+          eventCount,
+          visibilityRaw,
+          shareToken,
+          storageId,
+          payloadBlob,
+          thumbCheck.value,
+          now
+        ).run();
+      } catch (insertErr) {
+        if (storageId && storage && typeof storage.delete === 'function') {
+          try { await storage.delete(storageId); } catch (_) {}
+        }
+        throw insertErr;
+      }
 
       const meta = serializeReplayMeta({
         id,

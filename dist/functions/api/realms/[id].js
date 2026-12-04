@@ -4,7 +4,7 @@
 // management, and Realm deletion backed by env.DB (MySQL) and optional env.STORAGE.
 
 const SESSION_COOKIE_NAME = 'ov_session';
-const HOST_LEASE_TTL_MS = 25 * 1000; // 25s stale host lease expiration
+const HOST_LEASE_TTL_MS = 45 * 1000; // 45s stale host lease expiration (matches 15s heartbeat + 429 backoff margin)
 const MAX_SNAPSHOT_BYTES = Math.floor(4.5 * 1024 * 1024); // 4.5 MiB snapshot cap
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MiB outer JSON envelope cap
 const MAX_DELTAS_BYTES = 131072; // 128 KB per append_deltas batch

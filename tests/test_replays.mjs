@@ -350,6 +350,7 @@ function loadReplaysClient(opts = {}) {
     TextDecoder,
     URLSearchParams,
     localStorage: mockLocalStorage,
+    document: opts.document,
     setTimeout,
     clearTimeout,
     Blob: opts.disableGzip ? undefined : Blob,
@@ -1147,6 +1148,665 @@ await runTest('Client UI markup strictly escapes XSS payloads, drops SVG thumbna
   assert.equal(/https?:\/\//i.test(srcCode), false, 'src/replays.js must not contain hardcoded external URLs');
   assert.equal(/<\/script/i.test(srcCode), false, 'src/replays.js must not contain </script tags');
   assert.equal(/<link\b/i.test(srcCode), false, 'src/replays.js must not contain <link tags');
+});
+
+// -----------------------------------------------------------------------------
+// 10. Default POV mode, smooth interpolation & Freecam studio drawer toggle
+// -----------------------------------------------------------------------------
+await runTest('Default POV camera mode smoothly interpolates pose/yaw/eye-height, hides duplicate avatar, and toggles 3D studio drawer', async () => {
+  const { Replays } = loadReplaysClient();
+  const world = createMockWorld();
+  const game = {
+    world,
+    player: { x: 0, y: 64, z: 0, yaw: 0, pitch: 0 },
+    keys: {}
+  };
+
+  // Build a deterministic 10-second replay crossing yaw ±PI boundary and crouch transition
+  const replayObj = {
+    version: 1,
+    durationMs: 10000,
+    header: {
+      dayTime: 0.25,
+      dayCount: 1,
+      weather: 'clear',
+      worldSeed: 1,
+      worldMode: 'default',
+      dimension: 'overworld',
+      playerName: 'Luke',
+      skin: 'steve',
+      anchor: { x: 10, y: 64, z: 20, yaw: 3.04, pitch: 0.1 }
+    },
+    poses: [
+      { t: 0, x: 10, y: 64, z: 20, yaw: 3.04, pitch: 0.1, sneak: false, heldItem: 2, swing: 0 },
+      { t: 5000, x: 20, y: 66, z: 30, yaw: -3.04, pitch: -0.1, sneak: true, heldItem: 2, swing: 0.5 },
+      { t: 10000, x: 30, y: 68, z: 40, yaw: -2.84, pitch: 0.0, sneak: false, heldItem: 3, swing: 0 }
+    ],
+    blocks: [],
+    envEvents: []
+  };
+
+  const started = await Replays.startPlayback(game, replayObj, { title: 'POV Smooth Test', author: 'Luke' });
+  assert.ok(started && started.durationMs === 10000, 'Playback must start and resolve decoded replay');
+  assert.equal(Replays.isPlaying(), true, 'isPlaying() must be true');
+  assert.equal(Replays.getCameraState().mode, 'pov', 'Default camera mode must be pov');
+  assert.equal(Replays.isStudioOpen(), false, 'Freecam 3D studio drawer must be closed by default');
+  assert.equal(Replays.getPlaybackStatus().paused, false, 'Playback must autoplay immediately');
+
+  // Seek halfway between sample 0 (t=0) and sample 1 (t=5000) -> t=2500
+  Replays.seek(2500);
+  const ov = Replays.getRenderOverride();
+  assert.ok(ov && ov.active, 'Render override must be active');
+  assert.equal(ov.cameraMode, 0, 'Render override forces first-person cameraMode=0 on renderer');
+  assert.equal(Replays.getCameraState().mode, 'pov');
+  assert.equal(ov.showActor, false, 'POV mode must hide duplicate player avatar so it never blocks camera');
+  assert.equal(ov.hideActor, true);
+
+  // Smooth linear interpolation of position + crouch eye height (1.62 -> 1.35 => 1.485 at 50%)
+  assert.ok(Math.abs(ov.camPos[0] - 15) < 0.001, `Expected x=15, got ${ov.camPos[0]}`);
+  assert.ok(Math.abs(ov.camPos[1] - (65 + 1.485)) < 0.005, `Expected eye y=66.485, got ${ov.camPos[1]}`);
+  assert.ok(Math.abs(ov.camPos[2] - 25) < 0.001, `Expected z=25, got ${ov.camPos[2]}`);
+
+  // Shortest-angle yaw unwrap across ±PI: 3.04 -> -3.04 wraps through PI (~3.14159), NOT 0!
+  assert.ok(Math.abs(Math.abs(ov.yaw) - Math.PI) < 0.02, `Yaw must unwrap across ±PI, got ${ov.yaw}`);
+  assert.ok(Math.abs(ov.pitch - 0) < 0.001, `Expected interpolated pitch=0, got ${ov.pitch}`);
+
+  // Switching to 3rd person ('follow') reveals actor and keeps studio closed
+  Replays.setCameraMode('follow');
+  assert.equal(Replays.getRenderOverride().showActor, true, '3rd person mode must render the actor');
+  assert.equal(Replays.isStudioOpen(), false, 'Studio drawer stays closed in 3rd person');
+
+  // Switching to 3D Freecam opens studio drawer automatically; returning to POV closes it
+  Replays.setCameraMode('freecam');
+  assert.equal(Replays.getCameraState().mode, 'freecam');
+  assert.equal(Replays.getRenderOverride().showActor, true, 'Freecam renders actor');
+  assert.equal(Replays.isStudioOpen(), true, 'Switching to freecam opens 3D studio drawer');
+
+  Replays.setStudioOpen(false);
+  assert.equal(Replays.isStudioOpen(), false, 'setStudioOpen(false) closes drawer');
+  Replays.setStudioOpen(true);
+  assert.equal(Replays.isStudioOpen(), true, 'setStudioOpen(true) opens drawer');
+
+  Replays.setCameraMode('pov');
+  assert.equal(Replays.isStudioOpen(), false, 'Returning to POV hides studio drawer cleanly');
+  Replays.stopPlayback();
+});
+
+// -----------------------------------------------------------------------------
+// 11. Video keyboard shortcuts (Space/K, J/L, Arrows, 0-9, M mute, Esc, input guard)
+// -----------------------------------------------------------------------------
+await runTest('Video keyboard shortcuts handle play/pause, ±5s seek, 0-9 jump, M mute, and ignore focused inputs', async () => {
+  const { Replays } = loadReplaysClient();
+  const world = createMockWorld();
+  let mutedState = false;
+  const game = {
+    world,
+    player: { x: 0, y: 64, z: 0, yaw: 0, pitch: 0 },
+    keys: {},
+    audio: {
+      isMuted() { return mutedState; },
+      setMuted(v) { mutedState = !!v; }
+    }
+  };
+
+  const replayObj = {
+    version: 1,
+    durationMs: 20000,
+    header: {
+      dayTime: 0.2,
+      weather: 'clear',
+      worldSeed: 1,
+      worldMode: 'default',
+      dimension: 'overworld',
+      anchor: { x: 0, y: 64, z: 0, yaw: 0, pitch: 0 }
+    },
+    poses: [
+      { t: 0, x: 0, y: 64, z: 0, yaw: 0, pitch: 0 },
+      { t: 20000, x: 20, y: 64, z: 0, yaw: 0, pitch: 0 }
+    ],
+    blocks: [],
+    envEvents: []
+  };
+
+  await Replays.startPlayback(game, replayObj, { title: 'Shortcut Test' });
+  const mkEvt = (code, extra = {}) => {
+    let prevented = false;
+    return {
+      code,
+      key: extra.key || '',
+      target: extra.target || null,
+      ctrlKey: !!extra.ctrlKey,
+      metaKey: !!extra.metaKey,
+      altKey: !!extra.altKey,
+      preventDefault() { prevented = true; },
+      get prevented() { return prevented; }
+    };
+  };
+
+  // Space pauses, K resumes
+  let ev = mkEvt('Space');
+  assert.equal(Replays.handleKeyDown(ev), true);
+  assert.equal(ev.prevented, true);
+  assert.equal(Replays.getPlaybackStatus().paused, true, 'Space must pause playback');
+
+  ev = mkEvt('KeyK');
+  assert.equal(Replays.handleKeyDown(ev), true);
+  assert.equal(Replays.getPlaybackStatus().paused, false, 'K must resume playback');
+
+  // ArrowRight & L seek +5s; ArrowLeft & J seek -5s
+  Replays.seek(2000);
+  assert.equal(Replays.handleKeyDown(mkEvt('ArrowRight')), true);
+  assert.equal(Replays.getPlaybackStatus().playTimeMs, 7000, 'ArrowRight seeks +5000ms');
+
+  assert.equal(Replays.handleKeyDown(mkEvt('KeyL')), true);
+  assert.equal(Replays.getPlaybackStatus().playTimeMs, 12000, 'L seeks +5000ms');
+
+  assert.equal(Replays.handleKeyDown(mkEvt('ArrowLeft')), true);
+  assert.equal(Replays.getPlaybackStatus().playTimeMs, 7000, 'ArrowLeft seeks -5000ms');
+
+  assert.equal(Replays.handleKeyDown(mkEvt('KeyJ')), true);
+  assert.equal(Replays.getPlaybackStatus().playTimeMs, 2000, 'J seeks -5000ms');
+
+  // Digit 0-9 jump to 0%..90%
+  assert.equal(Replays.handleKeyDown(mkEvt('Digit5')), true);
+  assert.equal(Replays.getPlaybackStatus().playTimeMs, 10000, 'Digit5 jumps to 50% (10000ms)');
+
+  assert.equal(Replays.handleKeyDown(mkEvt('Digit0')), true);
+  assert.equal(Replays.getPlaybackStatus().playTimeMs, 0, 'Digit0 jumps to 0% (0ms)');
+
+  assert.equal(Replays.handleKeyDown(mkEvt('Digit9')), true);
+  assert.equal(Replays.getPlaybackStatus().playTimeMs, 18000, 'Digit9 jumps to 90% (18000ms)');
+
+  // M toggles mute without opening World Map, and stopPlayback restores prior mute state
+  assert.equal(mutedState, false);
+  assert.equal(Replays.handleKeyDown(mkEvt('KeyM')), true);
+  assert.equal(mutedState, true, 'KeyM must mute game audio');
+  assert.equal(Replays.isMuted(), true);
+
+  // Shortcuts must be ignored when typing in an input / textarea
+  const inputEv = mkEvt('Space', { target: { tagName: 'INPUT' } });
+  assert.equal(Replays.handleKeyDown(inputEv), false, 'Must ignore shortcuts when an INPUT is focused');
+  assert.equal(Replays.getPlaybackStatus().paused, false, 'Playback state unchanged when input focused');
+
+  // Stop playback restores original audio mute state (false)
+  Replays.stopPlayback();
+  assert.equal(mutedState, false, 'stopPlayback must restore prior audio mute state');
+});
+
+// -----------------------------------------------------------------------------
+// 12. Theater HUD hide/restore, auto-hide controls state, and end-screen state
+// -----------------------------------------------------------------------------
+await runTest('Theater mode hides gameplay HUD & releases pointer lock, restores cleanly on exit, auto-hides controls, and handles end screen', async () => {
+  // Minimal mock DOM with gameplay HUD elements and classList/style tracking
+  const makeClassList = () => {
+    const s = new Set();
+    return {
+      add(c) { s.add(c); },
+      remove(c) { s.delete(c); },
+      contains(c) { return s.has(c); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (s.has(c)) { s.delete(c); return false; }
+          s.add(c); return true;
+        }
+        if (force) s.add(c); else s.delete(c);
+        return !!force;
+      }
+    };
+  };
+  const makeEl = (id, initialDisplay = '') => ({
+    id,
+    style: { display: initialDisplay },
+    classList: makeClassList(),
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    removeEventListener() {},
+    appendChild() {},
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    contains() { return false; }
+  });
+
+  const hudIds = ['hud', 'hud-top-left', 'mini-hud', 'fps-counter-hud', 'crosshair', 'hotbar', 'status-bars', 'chat-wrap'];
+  const elMap = new Map();
+  for (const id of hudIds) elMap.set(id, makeEl(id, id === 'hud' ? 'block' : ''));
+  const bodyEl = makeEl('body');
+  let exitPointerLockCalls = 0;
+
+  const mockDoc = {
+    body: bodyEl,
+    head: null,
+    pointerLockElement: { id: 'game-canvas' },
+    fullscreenElement: null,
+    activeElement: null,
+    exitPointerLock() {
+      exitPointerLockCalls++;
+      mockDoc.pointerLockElement = null;
+    },
+    getElementById(id) { return elMap.get(id) || null; },
+    createElement() { return makeEl('dyn'); },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+
+  const { Replays } = loadReplaysClient({ document: mockDoc });
+  const world = createMockWorld();
+  const game = { world, player: { x: 0, y: 64, z: 0, yaw: 0, pitch: 0 }, keys: {} };
+  const replayObj = {
+    version: 1,
+    durationMs: 4000,
+    header: {
+      dayTime: 0.2,
+      weather: 'clear',
+      worldSeed: 1,
+      worldMode: 'default',
+      dimension: 'overworld',
+      anchor: { x: 0, y: 64, z: 0, yaw: 0, pitch: 0 }
+    },
+    poses: [
+      { t: 0, x: 0, y: 64, z: 0, yaw: 0, pitch: 0 },
+      { t: 4000, x: 4, y: 64, z: 0, yaw: 0, pitch: 0 }
+    ],
+    blocks: [],
+    envEvents: []
+  };
+
+  await Replays.startPlayback(game, replayObj, { title: 'Theater HUD Test' });
+
+  // Pointer lock released & all gameplay HUD elements hidden
+  assert.equal(exitPointerLockCalls, 1, 'startPlayback must release active pointer lock');
+  assert.equal(bodyEl.classList.contains('ov-replay-theater'), true, 'body must have ov-replay-theater class');
+  for (const id of hudIds) {
+    assert.equal(elMap.get(id).style.display, 'none', `#${id} must be hidden during replay playback`);
+  }
+
+  // Controls visible initially, then auto-hide after >2.5s of playback without pointer activity
+  assert.equal(Replays.areControlsVisible(), true, 'Controls visible immediately on playback start');
+  for (let i = 0; i < 5; i++) Replays.tick(game, 0.2); // 1.0s elapsed
+  assert.equal(Replays.areControlsVisible(), true, 'Controls remain visible at 1.0s');
+  for (let i = 0; i < 9; i++) Replays.tick(game, 0.2); // 2.8s elapsed > 2.5s
+  assert.equal(Replays.areControlsVisible(), false, 'Controls auto-hide after 2.5s of mouse inactivity while playing');
+
+  // Pausing immediately reveals controls and keeps them visible
+  Replays.setPaused(true);
+  assert.equal(Replays.areControlsVisible(), true, 'Pausing immediately shows controls');
+  for (let i = 0; i < 15; i++) Replays.tick(game, 0.2); // 3.0s while paused
+  assert.equal(Replays.areControlsVisible(), true, 'Controls never auto-hide while paused');
+
+  // Playing to the end enters ended state and reveals end-screen & controls
+  Replays.setPaused(false);
+  for (let i = 0; i < 10; i++) Replays.tick(game, 0.2); // advances past 4000ms
+  assert.equal(Replays.isEnded(), true, 'Reaching durationMs sets ended state');
+  assert.equal(Replays.getPlaybackStatus().paused, true, 'Reaching end pauses playback');
+  assert.equal(Replays.areControlsVisible(), true, 'Controls remain visible on end screen');
+
+  // Watch Again (restart) clears ended state and resumes from t=0
+  Replays.restart();
+  assert.equal(Replays.isEnded(), false, 'restart() clears ended state');
+  assert.equal(Replays.getPlaybackStatus().paused, false, 'restart() resumes playback');
+  assert.equal(Replays.getPlaybackStatus().playTimeMs, 0, 'restart() seeks back to 0ms');
+
+  // stopPlayback restores every HUD element's exact prior inline display and removes theater class
+  Replays.stopPlayback();
+  assert.equal(bodyEl.classList.contains('ov-replay-theater'), false, 'ov-replay-theater class removed on stop');
+  assert.equal(elMap.get('hud').style.display, 'block', '#hud prior display value restored');
+  for (const id of hudIds.slice(1)) {
+    assert.equal(elMap.get(id).style.display, '', `#${id} inline display restored cleanly`);
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 13. Held items, offhand, armor, swings & v1 backwards-compatibility
+// -----------------------------------------------------------------------------
+await runTest('Records & plays back held items (getSelected), offhand, armor, swings, grounded/vx/vz in 1P POV & 3P actor, with v1 backwards-compat', async () => {
+  const { Replays } = loadReplaysClient();
+  const world = createMockWorld();
+  let selectedSlot = { id: 162, count: 1 }; // e.g. Diamond Sword
+  let offhandSlot = { id: 187, count: 1 };  // Shield
+  const armorArr = [{ id: 210 }, { id: 211 }, null, { id: 213 }];
+
+  const player = {
+    x: 0, y: 64, z: 0, yaw: 0.2, pitch: -0.1,
+    swingProgress: 0, sneaking: false, sprinting: false, flying: false, onGround: true, isBlocking: false,
+    skin: 'steve',
+    inventory: {
+      getSelected() { return selectedSlot; },
+      getOffhand() { return offhandSlot; },
+      armor: armorArr
+    }
+  };
+  const game = { world, player, dayTime: 0.2, weather: 'clear', settings: { fovDeg: 75 }, keys: {} };
+
+  Replays.startRecording(game, { silent: true });
+  for (let i = 1; i <= 10; i++) {
+    player.x += 0.4;
+    player.z += 0.2;
+    player.swingProgress = i === 4 ? 0.65 : (i === 5 ? 0.9 : 0);
+    player.onGround = i !== 6;
+    player.sprinting = i >= 3;
+    if (i === 6) {
+      selectedSlot = { id: 4, count: 64 }; // Switch to Cobblestone
+      offhandSlot = { id: 32, count: 16 }; // Switch offhand to Torch
+      armorArr[2] = { id: 212 };           // Equip leggings
+    }
+    Replays.tick(game, 0.1);
+  }
+  const recorded = Replays.stopRecording({ silent: true });
+  assert.ok(recorded.poses.length >= 6);
+  assert.equal(recorded.poses[0].heldItem, 162, 'Initial heldItem read via inventory.getSelected()');
+  assert.equal(recorded.poses[0].offhandItem, 187, 'Initial offhandItem read via inventory.getOffhand()');
+  assert.deepEqual(Array.from(recorded.poses[0].armor), [210, 211, 0, 213], 'Initial 4-slot armor recorded');
+
+  // Compact delta serialize & deserialize round-trip
+  const packed = Replays.serializeReplay(recorded);
+  const parsedRaw = JSON.parse(packed.data);
+  // Most unchanged-equipment frames remain compact 10-element tuples
+  assert.ok(parsedRaw.p.some((t) => Array.isArray(t) && t.length === 10), 'Unchanged equipment stays compact 10-element tuple');
+  const decoded = Replays.deserializeReplay(packed.data);
+  assert.equal(decoded.poses[0].heldItem, 162);
+  assert.equal(decoded.poses[0].offhandItem, 187);
+  assert.deepEqual(Array.from(decoded.poses[0].armor), [210, 211, 0, 213]);
+  const lastDecoded = decoded.poses[decoded.poses.length - 1];
+  assert.equal(lastDecoded.heldItem, 4, 'Switched heldItem preserved after round-trip');
+  assert.equal(lastDecoded.offhandItem, 32, 'Switched offhandItem preserved after round-trip');
+  assert.deepEqual(Array.from(lastDecoded.armor), [210, 211, 212, 213], 'Updated armor preserved after round-trip');
+
+  // Playback exposes full 1P POV heldItem + offhandItem AND 3P actor equipment + vx/vz
+  await Replays.startPlayback(game, decoded, { startPaused: true, silent: true });
+  Replays.seek(420);
+  const povOv = Replays.getRenderOverride();
+  assert.ok(povOv.heldItem && povOv.heldItem.id === 162, 'POV heldItem matches sword ID 162');
+  assert.ok(povOv.heldItem.swingProgress > 0.4, `POV swingProgress interpolated smoothly, got ${povOv.heldItem.swingProgress}`);
+  assert.ok(povOv.offhandItem && povOv.offhandItem.id === 187, 'POV offhandItem matches shield ID 187');
+  assert.ok(povOv.actor && povOv.actor.heldItem && povOv.actor.heldItem.id === 162, 'Actor heldItem object exposed for 3P rendering');
+  assert.ok(povOv.actor.offhandItem && povOv.actor.offhandItem.id === 187, 'Actor offhandItem object exposed');
+  assert.equal(povOv.actor.armor[0].id, 210);
+  assert.equal(povOv.actor.armor[1].id, 211);
+  assert.equal(povOv.actor.armor[2], null);
+  assert.equal(povOv.actor.armor[3].id, 213);
+  assert.ok(povOv.actor.vx > 1.0 && povOv.actor.vz > 0.5, `Actor velocity computed for walk anim (${povOv.actor.vx}, ${povOv.actor.vz})`);
+
+  // Switch to 3rd person at t=800ms after item swap
+  Replays.setCameraMode('follow');
+  Replays.seek(800);
+  const tpOv = Replays.getRenderOverride();
+  assert.equal(tpOv.showActor, true);
+  assert.equal(tpOv.actor.heldItem.id, 4);
+  assert.equal(tpOv.actor.offhandItem.id, 32);
+  assert.equal(tpOv.actor.armor[2].id, 212);
+  Replays.stopPlayback({ silent: true });
+
+  // Strict v1 backwards-compatibility: 10-element pose tuple without offhand/armor/mobs/sounds
+  const legacyV1 = JSON.stringify({
+    __ovReplay: 1,
+    h: { seed: 7, mode: 'default', anchor: [0, 64, 0, 0, 0], player: 'OldPlayer', skin: 'steve' },
+    dur: 1000,
+    sk: ['steve'],
+    p: [[0, 0, 6400, 0, 0, 0, 2, 0, 0, 0], [1000, 200, 0, 0, 0, 0, 2, 50, 1, 0]],
+    b: [],
+    e: [],
+    k: []
+  });
+  const decV1 = Replays.deserializeReplay(legacyV1);
+  assert.equal(decV1.poses.length, 2);
+  assert.equal(decV1.poses[0].heldItem, 2);
+  assert.equal(decV1.poses[0].offhandItem, 0);
+  assert.deepEqual(Array.from(decV1.poses[0].armor), [0, 0, 0, 0]);
+  assert.equal(decV1.poses[0].grounded, true, 'v1 replay defaults grounded=true when not flying');
+  assert.deepEqual(Array.from(decV1.mobEvents), []);
+  assert.deepEqual(Array.from(decV1.sounds), []);
+});
+
+// -----------------------------------------------------------------------------
+// 14. Mob recording (~10 Hz, 48-block radius) & 60fps playback interpolation
+// -----------------------------------------------------------------------------
+await runTest('Records nearby mobs (~10 Hz, 48-block cap), round-trips delta stream, and interpolates 60fps playback mobs including hurt & death', async () => {
+  const { Replays } = loadReplaysClient();
+  const world = createMockWorld();
+  const player = { x: 0, y: 64, z: 0, yaw: 0, pitch: 0, onGround: true };
+  const pig = { id: 101, type: 'pig', x: 5, y: 64, z: 5, yaw: 3.05, pitch: 0, hurtTimer: 0, isBaby: true, alive: true, dying: false };
+  const horse = { id: 102, type: 'horse', variant: 'chestnut', x: 10, y: 64, z: -4, yaw: 0.5, pitch: 0, hurtTimer: 0, saddled: true, alive: true, dying: false };
+  const farCow = { id: 103, type: 'cow', x: 90, y: 64, z: 90, yaw: 0, pitch: 0, alive: true, dying: false }; // > 48 blocks away -> ignored
+  const entities = { mobs: [pig, horse, farCow] };
+  const game = { world, player, entities, dayTime: 0.2, weather: 'clear', settings: { fovDeg: 75 }, keys: {} };
+
+  Replays.startRecording(game, { silent: true });
+
+  // Advance 1.0 second in 50ms steps (10 Hz mob snapshots = ~10 samples)
+  for (let i = 1; i <= 20; i++) {
+    pig.x += 0.2;
+    if (i === 10) pig.yaw = -3.05; // crosses ±PI
+    if (i === 8) pig.hurtTimer = 0.35;
+    else if (i > 8) pig.hurtTimer = Math.max(0, pig.hurtTimer - 0.05);
+    if (i === 14) {
+      // Horse dies at t=700ms
+      horse.dying = true;
+      horse.alive = false;
+    }
+    if (i === 18) {
+      // Pig despawns at t=900ms
+      entities.mobs = [horse, farCow];
+    }
+    Replays.tick(game, 0.05);
+  }
+  const recorded = Replays.stopRecording({ silent: true });
+  assert.ok(recorded.mobEvents.length >= 6, `Expected mob events recorded, got ${recorded.mobEvents.length}`);
+  assert.equal(recorded.mobEvents.some((e) => e.id === 103), false, 'Mobs beyond 48 blocks must not be recorded');
+  assert.ok(recorded.mobEvents.some((e) => e.id === 102 && e.op === 'death'), 'Mob death event recorded');
+  assert.ok(recorded.mobEvents.some((e) => e.id === 101 && e.op === 'despawn'), 'Mob despawn event recorded');
+
+  // Round-trip serialize/deserialize
+  const packed = Replays.serializeReplay(recorded);
+  const unpacked = Replays.deserializeReplay(packed.data);
+  assert.equal(unpacked.mobEvents.length, recorded.mobEvents.length);
+
+  await Replays.startPlayback(game, unpacked, { startPaused: true, silent: true });
+
+  // At t=450ms (midway between samples), pig is smoothly interpolated, baby=true, hurtFlash > 0, walking vx > 0
+  const mobsMid = Replays.getPlaybackMobs(450);
+  const pMid = mobsMid.find((m) => m.id === 101);
+  const hMid = mobsMid.find((m) => m.id === 102);
+  assert.ok(pMid, 'Pig present at t=450ms');
+  assert.ok(hMid, 'Horse present at t=450ms');
+  assert.equal(pMid.type, 'pig');
+  assert.equal(pMid.isBaby, true);
+  assert.ok(pMid.x > 6.5 && pMid.x < 7.1, `Expected smoothly interpolated pig.x ~6.8, got ${pMid.x}`);
+  assert.ok(pMid.vx > 1.5, `Expected positive walking vx for pig, got ${pMid.vx}`);
+  assert.ok(pMid.hurtFlash > 0.2, `Expected hurtFlash > 0.2 on pig after hit, got ${pMid.hurtFlash}`);
+  assert.equal(hMid.variant, 'chestnut');
+  assert.equal(hMid.saddled, true);
+
+  // At t=450..500ms crossing ±PI yaw unwraps smoothly through ±PI (not 0)
+  const pTurn = Replays.getPlaybackMobs(475).find((m) => m.id === 101);
+  assert.ok(Math.abs(Math.abs(pTurn.yaw) - Math.PI) < 0.25, `Mob yaw must unwrap across ±PI, got ${pTurn.yaw}`);
+
+  // At t=850ms: horse is mid-death animation (dying=true, deathProgress in (0,1))
+  const hDying = Replays.getPlaybackMobs(850).find((m) => m.id === 102);
+  assert.ok(hDying && hDying.dying === true && hDying.deathProgress > 0 && hDying.deathProgress < 1, 'Horse renders death tilt animation');
+
+  // At t=950ms: pig has despawned and is no longer returned
+  const mobsLate = Replays.getPlaybackMobs(950);
+  assert.equal(mobsLate.some((m) => m.id === 101), false, 'Despawned pig is removed from getPlaybackMobs');
+
+  // getRenderOverride().mobs mirrors getPlaybackMobs
+  Replays.seek(450);
+  const ov = Replays.getRenderOverride();
+  assert.ok(Array.isArray(ov.mobs) && ov.mobs.length === 2, 'getRenderOverride exposes interpolated mobs array');
+  Replays.stopPlayback({ silent: true });
+});
+
+// -----------------------------------------------------------------------------
+// 15. Replay audio recording, synced spatial playback, mute, seek & >4x silence
+// -----------------------------------------------------------------------------
+await runTest('Records sound events, plays spatially in sync with timeline, respects mute, stays silent on seek & >4x speed', async () => {
+  const { Replays } = loadReplaysClient();
+  const world = createMockWorld();
+  const playedLog = [];
+  let mutedFlag = false;
+  const mockAudio = {
+    isMuted() { return mutedFlag; },
+    setMuted(v) { mutedFlag = !!v; },
+    playAt(sfx, x, y, z, meta) {
+      playedLog.push({ fn: 'playAt', sfx, x, y, z, meta });
+    },
+    playMobSound(mobType, ev, x, y, z) {
+      playedLog.push({ fn: 'playMobSound', mobType, ev, x, y, z });
+    },
+    playEffect(sfx, meta) {
+      playedLog.push({ fn: 'playEffect', sfx, meta });
+    }
+  };
+  const player = { x: 0, y: 64, z: 0, yaw: 0, pitch: 0, onGround: true };
+  const game = { world, player, audio: mockAudio, dayTime: 0.2, weather: 'clear', settings: { fovDeg: 75 }, keys: {} };
+
+  Replays.startRecording(game, { silent: true });
+  Replays.tick(game, 0.2); // t=200ms
+  assert.equal(Replays.recordSound('step', 1.2, 64, 2.5, { material: 'grass' }), true);
+  // Duplicate within 35ms at same spot is deduplicated
+  assert.equal(Replays.recordSound('step', 1.2, 64, 2.5, { material: 'grass' }), false, 'Rapid duplicate sound within 35ms deduplicated');
+
+  Replays.tick(game, 0.2); // t=400ms
+  assert.equal(Replays.recordSound('break', 3, 65, 4, { material: 'stone' }), true);
+
+  Replays.tick(game, 0.2); // t=600ms
+  assert.equal(Replays.recordSound('mob:zombie:ambient', 8, 64, -2), true);
+
+  Replays.tick(game, 0.2); // t=800ms
+  assert.equal(Replays.recordSound('pickup'), true);
+
+  Replays.tick(game, 0.2); // t=1000ms
+  const recorded = Replays.stopRecording({ silent: true });
+  assert.equal(recorded.sounds.length, 4, 'Captured 4 deduplicated sound events');
+
+  // Round-trip serialize/deserialize
+  const packed = Replays.serializeReplay(recorded);
+  const unpacked = Replays.deserializeReplay(packed.data);
+  assert.equal(unpacked.sounds.length, 4);
+  assert.equal(unpacked.sounds[0].sfx, 'step');
+  assert.equal(unpacked.sounds[0].meta.material, 'grass');
+  assert.equal(unpacked.sounds[2].sfx, 'mob:zombie:ambient');
+
+  // Start playback paused so we control exact stepping
+  await Replays.startPlayback(game, unpacked, { startPaused: true, silent: true });
+
+  // Seeking forward to 500ms must NOT fire skipped sounds
+  Replays.seek(500);
+  assert.equal(playedLog.length, 0, 'Seeking/scrubbing must not fire skipped sounds');
+
+  // Unpause at 1x and step 0.2s (500ms -> 700ms) -> fires ONLY mob:zombie:ambient at t=600ms
+  Replays.setPaused(false);
+  Replays.tick(game, 0.2);
+  assert.equal(playedLog.length, 1);
+  assert.equal(playedLog[0].fn, 'playMobSound');
+  assert.equal(playedLog[0].mobType, 'zombie');
+  assert.equal(playedLog[0].ev, 'ambient');
+  assert.equal(playedLog[0].x, 8);
+
+  // Mute (M) silences t=800ms pickup sound
+  Replays.toggleMute();
+  assert.equal(Replays.isMuted(), true);
+  Replays.tick(game, 0.2); // 700ms -> 900ms
+  assert.equal(playedLog.length, 1, 'Muted playback must not fire sound events');
+
+  // Unmute, restart from 0, play at 8x (> 4x) -> skips audio cleanly without spam
+  Replays.toggleMute();
+  Replays.restart();
+  playedLog.length = 0;
+  Replays.setSpeed(8);
+  Replays.tick(game, 0.125); // 0 -> 1000ms at 8x
+  assert.equal(playedLog.length, 0, 'High-speed (>4x) playback must not spam audio');
+
+  // Restart at 1x and step smoothly across all 4 sounds -> all 4 fire in order
+  Replays.setSpeed(1);
+  Replays.restart();
+  for (let s = 0; s < 5; s++) Replays.tick(game, 0.2);
+  assert.equal(playedLog.length, 4, 'All 4 sounds fire in sync during 1x playback');
+  assert.equal(playedLog[0].sfx, 'step');
+  assert.equal(playedLog[1].sfx, 'break');
+  assert.equal(playedLog[2].mobType, 'zombie');
+  assert.equal(playedLog[3].sfx, 'pickup');
+
+  // recordSound during active playback is strictly ignored (no feedback loop)
+  assert.equal(Replays.recordSound('explosion', 0, 64, 0), false);
+  Replays.stopPlayback({ silent: true });
+});
+
+// -----------------------------------------------------------------------------
+// 16. Best-effort .webm video export audio track muxing & video-only fallback
+// -----------------------------------------------------------------------------
+await runTest('exportVideoWebm muxes WebAudio capture track when available and falls back cleanly to video-only', async () => {
+  const createdRecorders = [];
+  class MockMediaStream {
+    constructor(tracks) { this._tracks = tracks.slice(); }
+    getTracks() { return this._tracks; }
+    getVideoTracks() { return this._tracks.filter((t) => t.kind === 'video'); }
+    getAudioTracks() { return this._tracks.filter((t) => t.kind === 'audio'); }
+  }
+  class MockMediaRecorder {
+    constructor(stream, opts) {
+      this.stream = stream;
+      this.opts = opts;
+      this.state = 'inactive';
+      createdRecorders.push(this);
+    }
+    static isTypeSupported(mime) {
+      return mime === 'video/webm;codecs=vp9,opus' || mime === 'video/webm;codecs=vp9';
+    }
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; if (this.onstop) this.onstop(); }
+  }
+
+  const { Replays } = loadReplaysClient();
+  const world = createMockWorld();
+  const replayObj = {
+    version: 1,
+    durationMs: 2000,
+    header: { dayTime: 0.2, weather: 'clear', worldSeed: 1, worldMode: 'default', dimension: 'overworld', anchor: { x: 0, y: 64, z: 0, yaw: 0, pitch: 0 } },
+    poses: [{ t: 0, x: 0, y: 64, z: 0, yaw: 0, pitch: 0 }, { t: 2000, x: 2, y: 64, z: 0, yaw: 0, pitch: 0 }],
+    blocks: [],
+    envEvents: []
+  };
+
+  // Inject MockMediaRecorder & MockMediaStream into a fresh sandbox
+  const sandbox = {
+    window: null, globalThis: null, MC: {}, console, Math, Date, JSON, Object, Array, Set, Map, Promise, Number, String, Boolean, RegExp, Error, RangeError, Uint8Array, ArrayBuffer, TextEncoder, TextDecoder, URLSearchParams, setTimeout, clearTimeout,
+    MediaStream: MockMediaStream,
+    MediaRecorder: MockMediaRecorder,
+    Blob
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(path.join(SRC, 'replays.js'), 'utf8'), sandbox, { filename: 'src/replays.js' });
+  const R = sandbox.MC.Replays;
+
+  const mockVideoTrack = { kind: 'video', stop() {} };
+  const mockAudioTrack = { kind: 'audio', stop() {} };
+  const mockCanvas = { captureStream() { return new MockMediaStream([mockVideoTrack]); } };
+  const gameWithAudio = {
+    world, canvas: mockCanvas, keys: {},
+    audio: { getCaptureStream() { return new MockMediaStream([mockAudioTrack]); } }
+  };
+
+  await R.startPlayback(gameWithAudio, replayObj, { startPaused: true, silent: true });
+  assert.equal(R.exportVideoWebm(), true, 'Export with audio starts cleanly');
+  assert.equal(createdRecorders.length, 1);
+  assert.equal(createdRecorders[0].stream.getVideoTracks().length, 1);
+  assert.equal(createdRecorders[0].stream.getAudioTracks().length, 1, 'Audio track muxed into MediaRecorder stream');
+  assert.equal(createdRecorders[0].opts.mimeType, 'video/webm;codecs=vp9,opus');
+  R.cancelVideoExport();
+  R.stopPlayback({ silent: true });
+
+  // Graceful fallback to video-only when audio capture is unavailable
+  const gameVideoOnly = { world, canvas: mockCanvas, keys: {}, audio: {} };
+  await R.startPlayback(gameVideoOnly, replayObj, { startPaused: true, silent: true });
+  assert.equal(R.exportVideoWebm(), true, 'Video-only fallback export starts cleanly');
+  assert.equal(createdRecorders.length, 2);
+  assert.equal(createdRecorders[1].stream.getVideoTracks().length, 1);
+  assert.equal(createdRecorders[1].stream.getAudioTracks().length, 0);
+  assert.equal(createdRecorders[1].opts.mimeType, 'video/webm;codecs=vp9');
+  R.cancelVideoExport();
+  R.stopPlayback({ silent: true });
 });
 
 console.log(`\nResults: ${passed} passed, ${failed} failed.`);

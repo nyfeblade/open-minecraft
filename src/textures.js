@@ -2775,15 +2775,18 @@
       return [10 + n, 28 + n, 38 + n, 255];
     });
 
-    // 223: SCULK_VEIN (dark veined sculk web over deep slate)
+    // 223: SCULK_VEIN (lacy glowing aqua sculk tendrils on transparent background)
     fillLayer(buf, 223, function (x, y) {
       var web = Math.abs(Math.sin(x * 0.8 + y * 0.5)) + Math.abs(Math.cos(x * 0.4 - y * 0.9));
       var h = hash2D(x, y, 22301);
       if (web < 0.72) {
         return h > 0.78 ? [46, 224, 226, 255] : [16, 118, 128, 255];
       }
-      var n = (h - 0.5) * 10;
-      return [12 + n, 30 + n, 40 + n, 255];
+      if (web < 1.12) {
+        var n = (h - 0.5) * 10;
+        return [12 + n, 30 + n, 40 + n, 255];
+      }
+      return [0, 0, 0, 0];
     });
 
     // 224: SCULK_SENSOR_TOP (dark sculk slab with 4 glowing aqua acoustic sockets)
@@ -3715,8 +3718,7 @@
       O: [64, 34, 18], D: [118, 62, 32], M: [154, 84, 44], G: [104, 146, 56]
     });
 
-    // 164: alias to BONE (155) for safety
-    items[164] = items[155];
+    // Note: ID 164 is block MC.BLOCKS.COMPARATOR (rendered via getSpecialBlockIconPixels, not an item alias)
 
     // 165: STRING
     items[165] = renderSpritePattern([
@@ -4027,9 +4029,6 @@
     ], {
       O: [112, 82, 22], D: [176, 136, 44], M: [222, 184, 66], L: [250, 224, 116], R: [168, 52, 34]
     });
-
-    // 179: alias to BREAD (135) for safety
-    items[179] = items[135];
 
     // 180: CARROT
     items[180] = renderSpritePattern([
@@ -5416,6 +5415,30 @@
       ], {
         O: [54, 56, 62], D: [92, 94, 100], M: [138, 140, 146], L: [178, 180, 186],
         W: [128, 88, 48], R: [228, 32, 26], H: [255, 142, 98]
+      });
+    }
+    // 164: COMPARATOR (stone slab with 2 rear redstone torches, front quartz crystal & redstone bus)
+    if (blockId === 164) {
+      return renderSpritePattern([
+        '................',
+        '.......OO.......',
+        '...OO.OQQO.OO...',
+        '..ORROOQQOORRO..',
+        '..OHRO.OO.OHRO..',
+        '...OO..OW..OO...',
+        '...OW..OW..OW...',
+        '...OW..OW..OW...',
+        '..OOWOOWWOOWOO..',
+        '.OLLLRRLLRRLLLO.',
+        '.OLMMMRRRRRMMDO.',
+        '.ODDDDDDDDDDDDO.',
+        '..OOOOOOOOOOOO..',
+        '................',
+        '................',
+        '................'
+      ], {
+        O: [54, 56, 62], D: [92, 94, 100], M: [138, 140, 146], L: [178, 180, 186],
+        W: [128, 88, 48], R: [228, 32, 26], H: [255, 142, 98], Q: [244, 240, 230]
       });
     }
     // 91: LANTERN (wrought-iron cage lantern with warm golden glow)

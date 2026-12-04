@@ -274,7 +274,7 @@
         const nChunk = (nx >> 4) === srcChunk.cx && (nz >> 4) === srcChunk.cz
           ? srcChunk
           : getChunkFor(world, nx, nz);
-        if (!nChunk || !nChunk.generated) continue;
+        if (!nChunk || !nChunk.generated || !nChunk.lit) continue;
 
         const nIdx = (ny << 8) | ((nz & 15) << 4) | (nx & 15);
         const nOp = opacityTable[nChunk.blocks[nIdx]];
@@ -325,7 +325,7 @@
         const nChunk = (nx >> 4) === srcChunk.cx && (nz >> 4) === srcChunk.cz
           ? srcChunk
           : getChunkFor(world, nx, nz);
-        if (!nChunk || !nChunk.generated) continue;
+        if (!nChunk || !nChunk.generated || !nChunk.lit) continue;
 
         const nIdx = (ny << 8) | ((nz & 15) << 4) | (nx & 15);
         const nOp = opacityTable[nChunk.blocks[nIdx]];
@@ -486,9 +486,9 @@
             if (sky > 0) {
               if (op >= 15) {
                 sky = 0;
-                stopY = y;
+                if (y > stopY) stopY = y;
               } else if (op > 0) {
-                if (sky === MAX_LIGHT) stopY = y;
+                if (y > stopY) stopY = y;
                 sky = sky - op;
                 if (sky < 0) sky = 0;
               } else if (sky < MAX_LIGHT) {
@@ -615,15 +615,27 @@
       }
     }
 
-    // 4. Flood-fill channels
+    // 4. Flood-fill channels (mark lit before BFS so propagateSky/Block can traverse this chunk
+    // without spilling into unlit neighboring chunks that have not yet run computeInitialLight)
+    chunk.lit = true;
     if (!nether) propagateSky(world, skyAddQ, affected);
     propagateBlock(world, blkAddQ, affected);
 
-    chunk.lit = true;
     chunk.dirty = true;
 
-    // Mark any neighbor chunk whose lighting changed as dirty so seams update
+    // Mark all 8 adjacent lit neighbors dirty so any neighbor meshed before this chunk was lit
+    // refreshes its boundary light/AO without black cliff seams, plus any farther affected chunks.
     const selfKey = chunk.cx + ',' + chunk.cz;
+    for (let ndz = -1; ndz <= 1; ndz++) {
+      for (let ndx = -1; ndx <= 1; ndx++) {
+        if (ndx === 0 && ndz === 0) continue;
+        const adj = world.getChunk(chunk.cx + ndx, chunk.cz + ndz);
+        if (adj && adj.lit) {
+          adj.dirty = true;
+          affected.add((chunk.cx + ndx) + ',' + (chunk.cz + ndz));
+        }
+      }
+    }
     affected.forEach((key) => {
       if (key === selfKey) return;
       const parts = key.split(',');

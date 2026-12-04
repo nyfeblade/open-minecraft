@@ -5,7 +5,7 @@
   "channels": 1,
   "basePath": "assets/sfx/",
   "totalFiles": 66,
-  "totalBytes": 471549,
+  "totalBytes": 492465,
   "categories": {
     "material": [
       "grass_1",
@@ -271,264 +271,264 @@
       "file": "grass_1.mp3",
       "category": "material",
       "group": "grass",
-      "duration": 0.28,
-      "bytes": 3441,
+      "duration": 0.24,
+      "bytes": 3806,
       "loop": false
     },
     "grass_2": {
       "file": "grass_2.mp3",
       "category": "material",
       "group": "grass",
-      "duration": 0.28,
-      "bytes": 3441,
+      "duration": 0.24,
+      "bytes": 3806,
       "loop": false
     },
     "grass_3": {
       "file": "grass_3.mp3",
       "category": "material",
       "group": "grass",
-      "duration": 0.28,
-      "bytes": 3441,
+      "duration": 0.24,
+      "bytes": 3806,
       "loop": false
     },
     "stone_1": {
       "file": "stone_1.mp3",
       "category": "material",
       "group": "stone",
-      "duration": 0.26,
-      "bytes": 3180,
+      "duration": 0.24,
+      "bytes": 3806,
       "loop": false
     },
     "stone_2": {
       "file": "stone_2.mp3",
       "category": "material",
       "group": "stone",
-      "duration": 0.26,
-      "bytes": 3180,
+      "duration": 0.24,
+      "bytes": 3806,
       "loop": false
     },
     "stone_3": {
       "file": "stone_3.mp3",
       "category": "material",
       "group": "stone",
-      "duration": 0.26,
-      "bytes": 3180,
+      "duration": 0.24,
+      "bytes": 3806,
       "loop": false
     },
     "wood_1": {
       "file": "wood_1.mp3",
       "category": "material",
       "group": "wood",
-      "duration": 0.25,
-      "bytes": 3180,
+      "duration": 0.22,
+      "bytes": 3493,
       "loop": false
     },
     "wood_2": {
       "file": "wood_2.mp3",
       "category": "material",
       "group": "wood",
-      "duration": 0.25,
-      "bytes": 3180,
+      "duration": 0.22,
+      "bytes": 3493,
       "loop": false
     },
     "wood_3": {
       "file": "wood_3.mp3",
       "category": "material",
       "group": "wood",
-      "duration": 0.25,
-      "bytes": 3180,
+      "duration": 0.22,
+      "bytes": 3493,
       "loop": false
     },
     "sand_1": {
       "file": "sand_1.mp3",
       "category": "material",
       "group": "sand",
-      "duration": 0.25,
-      "bytes": 3180,
+      "duration": 0.24,
+      "bytes": 3806,
       "loop": false
     },
     "sand_2": {
       "file": "sand_2.mp3",
       "category": "material",
       "group": "sand",
-      "duration": 0.25,
-      "bytes": 3180,
+      "duration": 0.24,
+      "bytes": 3806,
       "loop": false
     },
     "gravel_1": {
       "file": "gravel_1.mp3",
       "category": "material",
       "group": "gravel",
-      "duration": 0.3,
-      "bytes": 3702,
+      "duration": 0.28,
+      "bytes": 4120,
       "loop": false
     },
     "gravel_2": {
       "file": "gravel_2.mp3",
       "category": "material",
       "group": "gravel",
-      "duration": 0.3,
-      "bytes": 3702,
+      "duration": 0.28,
+      "bytes": 4120,
       "loop": false
     },
     "snow_1": {
       "file": "snow_1.mp3",
       "category": "material",
       "group": "snow",
-      "duration": 0.24,
-      "bytes": 3180,
+      "duration": 0.23,
+      "bytes": 3493,
       "loop": false
     },
     "snow_2": {
       "file": "snow_2.mp3",
       "category": "material",
       "group": "snow",
-      "duration": 0.24,
-      "bytes": 3180,
+      "duration": 0.23,
+      "bytes": 3493,
       "loop": false
     },
     "glass_break": {
       "file": "glass_break.mp3",
       "category": "material",
       "group": "glass_break",
-      "duration": 0.62,
-      "bytes": 6837,
+      "duration": 0.56,
+      "bytes": 7568,
       "loop": false
     },
     "amethyst_chime": {
       "file": "amethyst_chime.mp3",
       "category": "material",
       "group": "amethyst_chime",
-      "duration": 1.2,
-      "bytes": 12584,
+      "duration": 1.12,
+      "bytes": 9448,
       "loop": false
     },
     "sculk_step": {
       "file": "sculk_step.mp3",
       "category": "material",
       "group": "sculk_step",
-      "duration": 0.32,
-      "bytes": 3963,
+      "duration": 0.28,
+      "bytes": 4120,
       "loop": false
     },
     "sculk_sensor": {
       "file": "sculk_sensor.mp3",
       "category": "material",
       "group": "sculk_sensor",
-      "duration": 0.68,
-      "bytes": 7621,
+      "duration": 0.62,
+      "bytes": 8195,
       "loop": false
     },
     "sculk_shriek": {
       "file": "sculk_shriek.mp3",
       "category": "material",
       "group": "sculk_shriek",
-      "duration": 1.75,
-      "bytes": 14463,
+      "duration": 1.55,
+      "bytes": 13000,
       "loop": false
     },
     "water_splash": {
       "file": "water_splash.mp3",
       "category": "material",
       "group": "water_splash",
-      "duration": 0.56,
-      "bytes": 6314,
+      "duration": 0.52,
+      "bytes": 6941,
       "loop": false
     },
     "swim": {
       "file": "swim.mp3",
       "category": "material",
       "group": "swim",
-      "duration": 0.36,
-      "bytes": 4225,
+      "duration": 0.34,
+      "bytes": 5060,
       "loop": false
     },
     "swing": {
       "file": "swing.mp3",
       "category": "combat",
       "group": "swing",
-      "duration": 0.19,
-      "bytes": 2657,
+      "duration": 0.18,
+      "bytes": 2866,
       "loop": false
     },
     "hit_flesh": {
       "file": "hit_flesh.mp3",
       "category": "combat",
       "group": "hit_flesh",
-      "duration": 0.22,
-      "bytes": 2919,
+      "duration": 0.21,
+      "bytes": 3493,
       "loop": false
     },
     "hit_crit": {
       "file": "hit_crit.mp3",
       "category": "combat",
       "group": "hit_crit",
-      "duration": 0.3,
-      "bytes": 3702,
+      "duration": 0.28,
+      "bytes": 4120,
       "loop": false
     },
     "shield_block": {
       "file": "shield_block.mp3",
       "category": "combat",
       "group": "shield_block",
-      "duration": 0.42,
-      "bytes": 5008,
+      "duration": 0.38,
+      "bytes": 5374,
       "loop": false
     },
     "bow_shoot": {
       "file": "bow_shoot.mp3",
       "category": "combat",
       "group": "bow_shoot",
-      "duration": 0.28,
-      "bytes": 3441,
+      "duration": 0.26,
+      "bytes": 3806,
       "loop": false
     },
     "arrow_hit": {
       "file": "arrow_hit.mp3",
       "category": "combat",
       "group": "arrow_hit",
-      "duration": 0.24,
-      "bytes": 3180,
+      "duration": 0.22,
+      "bytes": 3493,
       "loop": false
     },
     "hurt": {
       "file": "hurt.mp3",
       "category": "combat",
       "group": "hurt",
-      "duration": 0.22,
-      "bytes": 2919,
+      "duration": 0.21,
+      "bytes": 3493,
       "loop": false
     },
     "explode": {
       "file": "explode.mp3",
       "category": "combat",
       "group": "explode",
-      "duration": 1.65,
-      "bytes": 13836,
+      "duration": 1.55,
+      "bytes": 13000,
       "loop": false
     },
     "creeper_fuse": {
       "file": "creeper_fuse.mp3",
       "category": "combat",
       "group": "creeper_fuse",
-      "duration": 0.95,
-      "bytes": 10233,
+      "duration": 0.92,
+      "bytes": 11956,
       "loop": false
     },
     "firework_launch": {
       "file": "firework_launch.mp3",
       "category": "combat",
       "group": "firework_launch",
-      "duration": 0.68,
-      "bytes": 7621,
+      "duration": 0.62,
+      "bytes": 8195,
       "loop": false
     },
     "firework_blast": {
       "file": "firework_blast.mp3",
       "category": "combat",
       "group": "firework_blast",
-      "duration": 1.05,
-      "bytes": 11278,
+      "duration": 0.96,
+      "bytes": 12270,
       "loop": false
     },
     "eat": {
@@ -536,47 +536,47 @@
       "category": "item_ui",
       "group": "eat",
       "duration": 0.34,
-      "bytes": 4225,
+      "bytes": 5060,
       "loop": false
     },
     "drink": {
       "file": "drink.mp3",
       "category": "item_ui",
       "group": "drink",
-      "duration": 0.4,
-      "bytes": 4747,
+      "duration": 0.38,
+      "bytes": 5374,
       "loop": false
     },
     "burp": {
       "file": "burp.mp3",
       "category": "item_ui",
       "group": "burp",
-      "duration": 0.42,
-      "bytes": 5008,
+      "duration": 0.38,
+      "bytes": 5374,
       "loop": false
     },
     "pickup": {
       "file": "pickup.mp3",
       "category": "item_ui",
       "group": "pickup",
-      "duration": 0.13,
-      "bytes": 1874,
+      "duration": 0.11,
+      "bytes": 2239,
       "loop": false
     },
     "xp_orb": {
       "file": "xp_orb.mp3",
       "category": "item_ui",
       "group": "xp_orb",
-      "duration": 0.32,
-      "bytes": 3963,
+      "duration": 0.3,
+      "bytes": 4433,
       "loop": false
     },
     "level_up": {
       "file": "level_up.mp3",
       "category": "item_ui",
       "group": "level_up",
-      "duration": 1.05,
-      "bytes": 11278,
+      "duration": 1.02,
+      "bytes": 13210,
       "loop": false
     },
     "ui_click": {
@@ -584,207 +584,207 @@
       "category": "item_ui",
       "group": "ui_click",
       "duration": 0.055,
-      "bytes": 1351,
+      "bytes": 1612,
       "loop": false
     },
     "chest_open": {
       "file": "chest_open.mp3",
       "category": "item_ui",
       "group": "chest_open",
-      "duration": 0.45,
-      "bytes": 5270,
+      "duration": 0.42,
+      "bytes": 6000,
       "loop": false
     },
     "chest_close": {
       "file": "chest_close.mp3",
       "category": "item_ui",
       "group": "chest_close",
-      "duration": 0.38,
-      "bytes": 4486,
+      "duration": 0.36,
+      "bytes": 5060,
       "loop": false
     },
     "door_open": {
       "file": "door_open.mp3",
       "category": "item_ui",
       "group": "door_open",
-      "duration": 0.33,
-      "bytes": 3963,
+      "duration": 0.3,
+      "bytes": 4433,
       "loop": false
     },
     "anvil_use": {
       "file": "anvil_use.mp3",
       "category": "item_ui",
       "group": "anvil_use",
-      "duration": 1.05,
-      "bytes": 11278,
+      "duration": 0.98,
+      "bytes": 12583,
       "loop": false
     },
     "brew_bubble": {
       "file": "brew_bubble.mp3",
       "category": "item_ui",
       "group": "brew_bubble",
-      "duration": 0.75,
-      "bytes": 8143,
+      "duration": 0.7,
+      "bytes": 9135,
       "loop": false
     },
     "bell_ring": {
       "file": "bell_ring.mp3",
       "category": "item_ui",
       "group": "bell_ring",
-      "duration": 1.85,
-      "bytes": 15299,
+      "duration": 1.75,
+      "bytes": 14463,
       "loop": false
     },
     "elytra_whoosh": {
       "file": "elytra_whoosh.mp3",
       "category": "item_ui",
       "group": "elytra_whoosh",
-      "duration": 0.65,
-      "bytes": 7098,
+      "duration": 0.6,
+      "bytes": 7881,
       "loop": false
     },
     "portal_travel": {
       "file": "portal_travel.mp3",
       "category": "item_ui",
       "group": "portal_travel",
-      "duration": 1.85,
-      "bytes": 15299,
+      "duration": 1.75,
+      "bytes": 14463,
       "loop": false
     },
     "totem_or_advancement": {
       "file": "totem_or_advancement.mp3",
       "category": "item_ui",
       "group": "totem_or_advancement",
-      "duration": 1.75,
-      "bytes": 14463,
+      "duration": 1.65,
+      "bytes": 13836,
       "loop": false
     },
     "pig_idle": {
       "file": "pig_idle.mp3",
       "category": "mob",
       "group": "pig_idle",
-      "duration": 0.46,
-      "bytes": 5270,
+      "duration": 0.42,
+      "bytes": 6000,
       "loop": false
     },
     "cow_idle": {
       "file": "cow_idle.mp3",
       "category": "mob",
       "group": "cow_idle",
-      "duration": 0.96,
-      "bytes": 10233,
+      "duration": 0.88,
+      "bytes": 11329,
       "loop": false
     },
     "sheep_idle": {
       "file": "sheep_idle.mp3",
       "category": "mob",
       "group": "sheep_idle",
-      "duration": 0.68,
-      "bytes": 7621,
+      "duration": 0.62,
+      "bytes": 8195,
       "loop": false
     },
     "chicken_idle": {
       "file": "chicken_idle.mp3",
       "category": "mob",
       "group": "chicken_idle",
-      "duration": 0.38,
-      "bytes": 4486,
+      "duration": 0.34,
+      "bytes": 5060,
       "loop": false
     },
     "wolf_bark": {
       "file": "wolf_bark.mp3",
       "category": "mob",
       "group": "wolf_bark",
-      "duration": 0.36,
-      "bytes": 4225,
+      "duration": 0.32,
+      "bytes": 4747,
       "loop": false
     },
     "villager_hmm": {
       "file": "villager_hmm.mp3",
       "category": "mob",
       "group": "villager_hmm",
-      "duration": 0.5,
-      "bytes": 5792,
+      "duration": 0.46,
+      "bytes": 6314,
       "loop": false
     },
     "villager_trade": {
       "file": "villager_trade.mp3",
       "category": "mob",
       "group": "villager_trade",
-      "duration": 0.58,
-      "bytes": 6576,
+      "duration": 0.54,
+      "bytes": 7254,
       "loop": false
     },
     "zombie_groan": {
       "file": "zombie_groan.mp3",
       "category": "mob",
       "group": "zombie_groan",
-      "duration": 1.08,
-      "bytes": 11539,
+      "duration": 0.96,
+      "bytes": 12270,
       "loop": false
     },
     "skeleton_rattle": {
       "file": "skeleton_rattle.mp3",
       "category": "mob",
       "group": "skeleton_rattle",
-      "duration": 0.48,
-      "bytes": 5531,
+      "duration": 0.42,
+      "bytes": 6000,
       "loop": false
     },
     "enderman_warp": {
       "file": "enderman_warp.mp3",
       "category": "mob",
       "group": "enderman_warp",
-      "duration": 0.86,
-      "bytes": 9188,
+      "duration": 0.78,
+      "bytes": 10076,
       "loop": false
     },
     "wither_spawn": {
       "file": "wither_spawn.mp3",
       "category": "mob",
       "group": "wither_spawn",
-      "duration": 2.25,
-      "bytes": 18643,
+      "duration": 2.05,
+      "bytes": 16971,
       "loop": false
     },
     "warden_heartbeat": {
       "file": "warden_heartbeat.mp3",
       "category": "mob",
       "group": "warden_heartbeat",
-      "duration": 0.68,
-      "bytes": 7621,
+      "duration": 0.66,
+      "bytes": 8822,
       "loop": false
     },
     "warden_roar": {
       "file": "warden_roar.mp3",
       "category": "mob",
       "group": "warden_roar",
-      "duration": 1.88,
-      "bytes": 15508,
+      "duration": 1.75,
+      "bytes": 14463,
       "loop": false
     },
     "warden_sonic_boom": {
       "file": "warden_sonic_boom.mp3",
       "category": "mob",
       "group": "warden_sonic_boom",
-      "duration": 1.65,
-      "bytes": 13836,
+      "duration": 1.55,
+      "bytes": 13000,
       "loop": false
     },
     "iron_golem_hit": {
       "file": "iron_golem_hit.mp3",
       "category": "mob",
       "group": "iron_golem_hit",
-      "duration": 0.5,
-      "bytes": 5792,
+      "duration": 0.46,
+      "bytes": 6314,
       "loop": false
     },
     "thunder": {
       "file": "thunder.mp3",
       "category": "ambient",
       "group": "thunder",
-      "duration": 2.85,
-      "bytes": 23449,
+      "duration": 2.65,
+      "bytes": 21777,
       "loop": false
     },
     "rain_loop": {

@@ -68,11 +68,13 @@
     return null;
   }
 
+  var EXTRA_BLOCK_IDS = { 107: 1, 108: 1, 109: 1, 126: 1, 127: 1, 128: 1, 129: 1, 164: 1, 189: 1 };
+
   function isBlockId(id) {
     if (MC.Registry && typeof MC.Registry.isBlock === 'function') {
       return !!MC.Registry.isBlock(id);
     }
-    return (id > 0 && id < 100) || (id >= 190 && id <= 254);
+    return (id > 0 && id < 100) || (id >= 190 && id <= 254) || !!EXTRA_BLOCK_IDS[id];
   }
 
   function itemIdOf(key, fallback) {

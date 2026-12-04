@@ -399,12 +399,14 @@
       var B = state.blocksMap || {};
       var T = state.texMap || {};
       var GRASS = B.GRASS !== undefined ? B.GRASS : 1;
+      var ICE = B.ICE !== undefined ? B.ICE : 10;
       var BEDROCK = B.BEDROCK !== undefined ? B.BEDROCK : 11;
       var WATER = B.WATER !== undefined ? B.WATER : 12;
       var LAVA = B.LAVA !== undefined ? B.LAVA : 13;
       var OAK_LEAVES = B.OAK_LEAVES !== undefined ? B.OAK_LEAVES : 16;
       var FURNACE_LIT = B.FURNACE_LIT !== undefined ? B.FURNACE_LIT : 30;
       var TORCH = B.TORCH !== undefined ? B.TORCH : 32;
+      var GLASS = B.GLASS !== undefined ? B.GLASS : 33;
       var TALL_GRASS = B.TALL_GRASS !== undefined ? B.TALL_GRASS : 37;
       var LADDER = B.LADDER !== undefined ? B.LADDER : 41;
       var OBSIDIAN = B.OBSIDIAN !== undefined ? B.OBSIDIAN : 43;
@@ -418,7 +420,9 @@
       var hasGrayGrassTop = T.GRASS_TOP_GRAY !== undefined;
       var hasGrassSideOverlay = T.GRASS_SIDE_OVERLAY !== undefined;
       var hasGrayOakLeaves = T.LEAVES_OAK_GRAY !== undefined;
+      var TEX_DIRT = T.DIRT !== undefined ? T.DIRT : 2;
       var TEX_GRASS_TOP_GRAY = hasGrayGrassTop ? T.GRASS_TOP_GRAY : 0;
+      var TEX_GRASS_SIDE_OVERLAY = hasGrassSideOverlay ? T.GRASS_SIDE_OVERLAY : 100;
       var TEX_LEAVES_OAK_GRAY = hasGrayOakLeaves ? T.LEAVES_OAK_GRAY : 18;
       var TEX_JUNGLE_LEAVES_GRAY = T.JUNGLE_LEAVES_GRAY !== undefined ? T.JUNGLE_LEAVES_GRAY : 151;
       var TEX_ACACIA_LEAVES_GRAY = T.ACACIA_LEAVES_GRAY !== undefined ? T.ACACIA_LEAVES_GRAY : 157;
@@ -507,6 +511,18 @@
         return arr ? arr[(ly << 8) | (sz << 4) | sx] : fallback;
       }
 
+      function sampleMeta(lx, ly, lz) {
+        if (ly < 0 || ly >= CHUNK_Y) return 0;
+        if ((lx | lz) >= 0 && lx < CHUNK_X && lz < CHUNK_Z) {
+          return meta ? meta[(ly << 8) | (lz << 4) | lx] : 0;
+        }
+        var sox = 1, soz = 1, sx = lx, sz = lz;
+        if (sx < 0) { sox = 0; sx += CHUNK_X; } else if (sx >= CHUNK_X) { sox = 2; sx -= CHUNK_X; }
+        if (sz < 0) { soz = 0; sz += CHUNK_Z; } else if (sz >= CHUNK_Z) { soz = 2; sz -= CHUNK_Z; }
+        var marr = nbrMeta[soz * 3 + sox];
+        return marr ? marr[(ly << 8) | (sz << 4) | sx] : 0;
+      }
+
       function sampleBiome(lx, lz) {
         if ((lx | lz) >= 0 && lx < CHUNK_X && lz < CHUNK_Z) {
           return biomes ? (biomes[(lz << 4) | lx] & 31) : 2;
@@ -531,7 +547,14 @@
         if (larr) return larr[(ly << 8) | (sz << 4) | sx];
         var clx = lx < 0 ? 0 : (lx >= CHUNK_X ? CHUNK_X - 1 : lx);
         var clz = lz < 0 ? 0 : (lz >= CHUNK_Z ? CHUNK_Z - 1 : lz);
-        return light ? light[(ly << 8) | (clz << 4) | clx] : 240;
+        if (!light) return 240;
+        var cIdx = (ly << 8) | (clz << 4) | clx;
+        if (!isOpaqueOccluder[blocks[cIdx]]) return light[cIdx];
+        if (ly + 1 < CHUNK_Y) {
+          var upIdx = ((ly + 1) << 8) | (clz << 4) | clx;
+          if (!isOpaqueOccluder[blocks[upIdx]]) return light[upIdx];
+        }
+        return 240;
       }
 
       function calcAO(s1, s2, c) { return (s1 && s2) ? 0 : (3 - (s1 + s2 + c)); }
@@ -590,22 +613,34 @@
         cLight[0] = p0; cLight[1] = p1; cLight[2] = p2; cLight[3] = p3;
       }
 
-      function sweepGreedy(uSize, vStart, vEnd, emitFn) {
+      function sweepGreedy(uSize, vStart, vEnd, emitFn, checkAO) {
         for (var v = vStart; v <= vEnd; v++) {
           var vRow = v * uSize;
           for (var u = 0; u < uSize;) {
             var a = maskA[vRow + u];
             if (a === 0) { u++; continue; }
             var b = maskB[vRow + u];
+            var l0 = b & 255, l1 = (b >>> 8) & 255, l2 = (b >>> 16) & 255, l3 = (b >>> 24) & 255;
+            var canMergeU = (l0 === l1 && l3 === l2);
+            var canMergeV = (l0 === l3 && l1 === l2);
+            if (checkAO) {
+              var ao0 = (a >>> 8) & 3, ao1 = (a >>> 10) & 3, ao2 = (a >>> 12) & 3, ao3 = (a >>> 14) & 3;
+              if (ao0 !== ao1 || ao3 !== ao2) canMergeU = false;
+              if (ao0 !== ao3 || ao1 !== ao2) canMergeV = false;
+            }
             var w = 1;
-            while (u + w < uSize && maskA[vRow + u + w] === a && maskB[vRow + u + w] === b) w++;
+            if (canMergeU) {
+              while (u + w < uSize && maskA[vRow + u + w] === a && maskB[vRow + u + w] === b) w++;
+            }
             var h = 1;
-            outer: while (v + h <= vEnd) {
-              var rOff = (v + h) * uSize + u;
-              for (var k = 0; k < w; k++) {
-                if (maskA[rOff + k] !== a || maskB[rOff + k] !== b) break outer;
+            if (canMergeV) {
+              outer: while (v + h <= vEnd) {
+                var rOff = (v + h) * uSize + u;
+                for (var k = 0; k < w; k++) {
+                  if (maskA[rOff + k] !== a || maskB[rOff + k] !== b) break outer;
+                }
+                h++;
               }
-              h++;
             }
             for (var dv = 0; dv < h; dv++) {
               var cOff = (v + dv) * uSize + u;
@@ -662,12 +697,15 @@
                     tex = faceTexTable[id * 6 + 2];
                   }
                 }
+                var grassSideOverlayTint = 0;
                 if (id === GRASS) {
                   if (f === 0 && hasGrayGrassTop) {
                     tex = TEX_GRASS_TOP_GRAY;
                     tint15 = biomeGrassTint15[sampleBiome(lx, lz)];
                   } else if (f >= 2 && hasGrassSideOverlay) {
-                    tint15 = biomeGrassTint15[sampleBiome(lx, lz)];
+                    tex = TEX_DIRT;
+                    tint15 = 0;
+                    grassSideOverlayTint = biomeGrassTint15[sampleBiome(lx, lz)];
                   }
                 } else if (id === STONE_BRICKS && T.STONE_BRICKS !== undefined) {
                   tex = (T.STONE_BRICKS | 0) + ((meta ? meta[idx] : 0) & 3);
@@ -677,6 +715,19 @@
 
                 computeFaceCorners(lx + nx, ly + ny, lz + nz, udx, udy, udz, vdx, vdy, vdz, minBlk);
                 var submerged = (nid === WATER) ? 1 : 0;
+                if (grassSideOverlayTint !== 0) {
+                  var oPlaneD = d + face.off + (nx + nz) * 0.0015;
+                  var oSub = submerged ? SUBMERGED_BIT : 0;
+                  var oTintShift = (grassSideOverlayTint & 0x7FFF) << 8;
+                  var oPos = [0, 0, 0];
+                  oPos[axis] = oPlaneD;
+                  oPos[uAxis] = u;     oPos[vAxis] = v;     var ox0 = oPos[0] + wx0, oy0 = oPos[1], oz0 = oPos[2] + wz0;
+                  oPos[uAxis] = u + 1; oPos[vAxis] = v;     var ox1 = oPos[0] + wx0, oy1 = oPos[1], oz1 = oPos[2] + wz0;
+                  oPos[uAxis] = u + 1; oPos[vAxis] = v + 1; var ox2 = oPos[0] + wx0, oy2 = oPos[1], oz2 = oPos[2] + wz0;
+                  oPos[uAxis] = u;     oPos[vAxis] = v + 1; var ox3 = oPos[0] + wx0, oy3 = oPos[1], oz3 = oPos[2] + wz0;
+                  var ou0 = face.flipU ? 1 : 0, ou1 = face.flipU ? 0 : 1;
+                  emitLitQuad9(cutoutVBuf, cutoutIBuf, face, ox0, oy0, oz0, ox1, oy1, oz1, ox2, oy2, oz2, ox3, oy3, oz3, ou0, 1, ou1, 1, ou1, 0, ou0, 0, TEX_GRASS_SIDE_OVERLAY, AO_CURVE[cAO[0]], AO_CURVE[cAO[1]], AO_CURVE[cAO[2]], AO_CURVE[cAO[3]], oSub | oTintShift | cLight[0], oSub | oTintShift | cLight[1], oSub | oTintShift | cLight[2], oSub | oTintShift | cLight[3]);
+                }
                 maskA[rowOff + u] = (((tex + 1) & 255) | (cAO[0] << 8) | (cAO[1] << 10) | (cAO[2] << 12) | (cAO[3] << 14) | ((tint15 & 0x7FFF) << 16) | (submerged << 31)) >>> 0;
                 maskB[rowOff + u] = (cLight[0] | (cLight[1] << 8) | (cLight[2] << 16) | (cLight[3] << 24)) >>> 0;
                 anyFace = true;
@@ -703,7 +754,7 @@
                 u0 = 0; v0 = 0; u1 = w; v1 = 0; u2 = w; v2 = h; u3 = 0; v3 = h;
               }
               emitLitQuad9(solidVBuf, solidIBuf, face, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, u0, v0, u1, v1, u2, v2, u3, v3, gTex, a0, a1, a2, a3, l0, l1, l2, l3);
-            });
+            }, true);
           }
         }
       }
@@ -823,6 +874,36 @@
 
       // Pass 3: Translucent Greedy Mesh (Water, Lava, Glass, Ice) + Portals (8 floats/vert)
       if (transMaxY >= 0) {
+        var hasCustomFluid = false;
+        var isCustomFluidCell = function (lx, ly, lz, id) {
+          if ((sampleMeta(lx, ly, lz) & 15) !== 0) return true;
+          if (sampleBlock(lx, ly + 1, lz, 0) !== id) {
+            for (var coz = -1; coz <= 1; coz++) {
+              for (var cox = -1; cox <= 1; cox++) {
+                if ((cox !== 0 || coz !== 0) && sampleBlock(lx + cox, ly + 1, lz + coz, 0) === id) return true;
+              }
+            }
+          }
+          return false;
+        };
+        var computeFluidCornerY = function (fcx, fcy, fcz, id) {
+          var sum = 0, count = 0;
+          for (var foz = -1; foz <= 0; foz++) {
+            for (var fox = -1; fox <= 0; fox++) {
+              var fbx = fcx + fox, fbz = fcz + foz;
+              if (sampleBlock(fbx, fcy + 1, fbz, 0) === id) return 1.0;
+              if (sampleBlock(fbx, fcy, fbz, 0) === id) {
+                var fm = sampleMeta(fbx, fcy, fbz) & 15;
+                if (fm === 0) return 0.88;
+                var fh = (fm & 8) ? 0.88 : Math.max(0.11, 0.88 - (fm & 7) * 0.11);
+                sum += fh;
+                count++;
+              }
+            }
+          }
+          return count > 0 ? (sum / count) : 0.88;
+        };
+
         for (var tf = 0; tf < 6; tf++) {
           var tFace = FACES[tf];
           var tAxis = tFace.axis, tUAxis = tFace.uAxis, tVAxis = tFace.vAxis;
@@ -845,8 +926,14 @@
                 var tid = blocks[(tly << 8) | (tlz << 4) | tlx];
                 if (!isTranslucentBlock[tid] || isPortalBlock[tid] || isEndPortalBlock[tid]) { maskA[tRow + tu] = 0; continue; }
                 var fluid = isFluidBlock[tid];
+                if (fluid && isCustomFluidCell(tlx, tly, tlz, tid)) {
+                  hasCustomFluid = true;
+                  maskA[tRow + tu] = 0;
+                  continue;
+                }
                 var tnid = sampleBlock(tlx + tnx, tly + tny, tlz + tnz, tid);
                 if (tnid === tid) { maskA[tRow + tu] = 0; continue; }
+                if (fluid && tf !== 0 && (tnid === GLASS || tnid === ICE)) { maskA[tRow + tu] = 0; continue; }
                 if (!(tf === 0 && fluid) && isOpaqueOccluder[tnid]) { maskA[tRow + tu] = 0; continue; }
 
                 var topFlagBit = (tf === 0 && fluid) ? 1 : 0;
@@ -886,6 +973,53 @@
               }
               emitTransQuad8(transVBuf, transIBuf, tFace, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, u0, v0, u1, v1, u2, v2, u3, v3, gTex, topFlag, l0, l1, l2, l3);
             });
+          }
+        }
+
+        if (hasCustomFluid) {
+          for (var cfy = transMinY; cfy <= transMaxY; cfy++) {
+            var cfyOff = cfy << 8;
+            for (var cfz = 0; cfz < CHUNK_Z; cfz++) {
+              var cfzOff = cfyOff | (cfz << 4);
+              for (var cfx = 0; cfx < CHUNK_X; cfx++) {
+                var cfid = blocks[cfzOff | cfx];
+                if (!isFluidBlock[cfid] || !isCustomFluidCell(cfx, cfy, cfz, cfid)) continue;
+                var fwx = wx0 + cfx, fwy = cfy, fwz = wz0 + cfz;
+                var fMinBlk = (cfid === LAVA) ? 15 : 0;
+                var fh00 = computeFluidCornerY(cfx, cfy, cfz, cfid);
+                var fh10 = computeFluidCornerY(cfx + 1, cfy, cfz, cfid);
+                var fh11 = computeFluidCornerY(cfx + 1, cfy, cfz + 1, cfid);
+                var fh01 = computeFluidCornerY(cfx, cfy, cfz + 1, cfid);
+                for (var ff = 0; ff < 6; ff++) {
+                  var fFace = FACES[ff];
+                  var fnid = sampleBlock(cfx + fFace.nx, cfy + fFace.ny, cfz + fFace.nz, cfid);
+                  if (fnid === cfid) continue;
+                  if (ff !== 0 && (fnid === GLASS || fnid === ICE)) continue;
+                  if (ff !== 0 && isOpaqueOccluder[fnid]) continue;
+                  var fUdx = fFace.uAxis === 0 ? 1 : 0, fUdy = fFace.uAxis === 1 ? 1 : 0, fUdz = fFace.uAxis === 2 ? 1 : 0;
+                  var fVdx = fFace.vAxis === 0 ? 1 : 0, fVdy = fFace.vAxis === 1 ? 1 : 0, fVdz = fFace.vAxis === 2 ? 1 : 0;
+                  if (ff === 0 && isOpaqueOccluder[fnid]) {
+                    computeFaceCorners(cfx, cfy, cfz, fUdx, fUdy, fUdz, fVdx, fVdy, fVdz, fMinBlk);
+                  } else {
+                    computeFaceCorners(cfx + fFace.nx, cfy + fFace.ny, cfz + fFace.nz, fUdx, fUdy, fUdz, fVdx, fVdy, fVdz, fMinBlk);
+                  }
+                  var fTex = faceTexTable[cfid * 6 + ff];
+                  if (ff === 0) {
+                    emitTransQuad8(transVBuf, transIBuf, fFace, fwx, fwy + fh00, fwz, fwx + 1, fwy + fh10, fwz, fwx + 1, fwy + fh11, fwz + 1, fwx, fwy + fh01, fwz + 1, 0, 0, 1, 0, 1, 1, 0, 1, fTex, 1.0, cLight[0], cLight[1], cLight[2], cLight[3]);
+                  } else if (ff === 1) {
+                    emitTransQuad8(transVBuf, transIBuf, fFace, fwx, fwy, fwz, fwx + 1, fwy, fwz, fwx + 1, fwy, fwz + 1, fwx, fwy, fwz + 1, 0, 0, 1, 0, 1, 1, 0, 1, fTex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]);
+                  } else if (ff === 2) {
+                    emitTransQuad8(transVBuf, transIBuf, fFace, fwx + 1, fwy, fwz, fwx + 1, fwy, fwz + 1, fwx + 1, fwy + fh11, fwz + 1, fwx + 1, fwy + fh10, fwz, 1, fh10, 0, fh11, 0, 0, 1, 0, fTex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]);
+                  } else if (ff === 3) {
+                    emitTransQuad8(transVBuf, transIBuf, fFace, fwx, fwy, fwz, fwx, fwy, fwz + 1, fwx, fwy + fh01, fwz + 1, fwx, fwy + fh00, fwz, 0, fh00, 1, fh01, 1, 0, 0, 0, fTex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]);
+                  } else if (ff === 4) {
+                    emitTransQuad8(transVBuf, transIBuf, fFace, fwx, fwy, fwz + 1, fwx + 1, fwy, fwz + 1, fwx + 1, fwy + fh11, fwz + 1, fwx, fwy + fh01, fwz + 1, 0, fh01, 1, fh11, 1, 0, 0, 0, fTex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]);
+                  } else {
+                    emitTransQuad8(transVBuf, transIBuf, fFace, fwx, fwy, fwz, fwx + 1, fwy, fwz, fwx + 1, fwy + fh10, fwz, fwx, fwy + fh00, fwz, 1, fh00, 0, fh10, 0, 0, 1, 0, fTex, 0.0, cLight[0], cLight[1], cLight[2], cLight[3]);
+                  }
+                }
+              }
+            }
           }
         }
 

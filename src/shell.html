@@ -342,7 +342,7 @@
     text-shadow: 2px 2px 0 #000000;
   }
 
-  /* Authentic Minecraft Java Inverted Pixel Crosshair */
+  /* Crisp High-Contrast Pixel Crosshair (readable on stone, snow, sky, and dark caves) */
   #crosshair {
     position: fixed;
     left: 50%;
@@ -353,14 +353,14 @@
     pointer-events: none;
     z-index: 10;
     display: none;
-    mix-blend-mode: difference;
+    filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.95));
   }
   #crosshair.active,
   #crosshair.visible { display: block; }
   #crosshair::before, #crosshair::after {
     content: "";
     position: absolute;
-    background: #ffffff;
+    background: rgba(255, 255, 255, 0.94);
   }
   #crosshair::before {
     left: 8px;
@@ -800,17 +800,23 @@
     box-shadow: inset 0 0 0 1px rgba(216, 180, 254, 0.5);
   }
 
-  /* Authentic Minecraft Flat Translucent Chat */
+  /* Authentic Minecraft Flat Translucent Chat (clear of centered HUD bars on desktop & split-screen) */
   #chat-wrap {
     position: fixed;
     left: 8px;
     bottom: 88px;
-    width: min(560px, 70vw);
+    width: min(460px, calc(50vw - 230px));
     z-index: 26;
     display: flex;
     flex-direction: column;
     gap: 4px;
     pointer-events: none;
+  }
+  @media (max-width: 1360px) {
+    #chat-wrap {
+      bottom: 124px;
+      width: min(440px, calc(100vw - 24px));
+    }
   }
   #chat-log {
     display: flex;
@@ -1310,8 +1316,13 @@
   }
   .sp-footer-row-secondary {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     gap: 8px;
+  }
+  @media (max-width: 1080px) {
+    .sp-footer-row-secondary {
+      grid-template-columns: repeat(3, 1fr);
+    }
   }
 
   /* ========================================================================
@@ -1600,7 +1611,11 @@
     pointer-events: none;
     letter-spacing: 0;
   }
-  .inv-slot.has-item::before { content: ""; }
+  .inv-slot.has-item::before,
+  .inv-slot.filled::before {
+    content: "";
+    display: none;
+  }
   .inv-slot.trash-slot {
     background: #7d4747;
     color: #ffffff;
@@ -2405,17 +2420,24 @@
   }
   #toast-banner.show,
   #toast-banner.visible { opacity: 1; }
+  body.ov-boss-active #toast-banner { top: 56px; }
+  body.ov-boss-active #ov-minigame-hud { top: 56px; }
+  body.ov-room-pill-active #status-effects-hud { top: 44px; }
+  body.ov-room-pill-active #adv-toast-container { top: 48px; }
+  body.ov-adv-toast-active #status-effects-hud { top: 108px; }
+  body.ov-room-pill-active.ov-adv-toast-active #status-effects-hud { top: 146px; }
 
   #adv-toast-container {
     position: fixed;
     top: 10px;
     right: 10px;
-    z-index: 44;
+    z-index: 62;
     display: flex;
     flex-direction: column;
     gap: 6px;
     pointer-events: none;
     max-width: calc(100vw - 20px);
+    transition: top 0.16s ease;
   }
   .adv-toast {
     width: 296px;
@@ -2490,6 +2512,10 @@
     height: 100%;
     transition: width 80ms linear;
   }
+  @keyframes glint-sweep {
+    0% { background-position: 0% 0%; }
+    100% { background-position: 220% 220%; }
+  }
   .slot-glint {
     position: absolute;
     inset: 2px;
@@ -2498,6 +2524,23 @@
     background-size: 220% 220%;
     animation: glint-sweep 2.4s linear infinite;
     z-index: 2;
+  }
+  .slot-icon {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  .inv-slot.drag-paint-target {
+    box-shadow: inset 0 0 0 2px #ffff55;
+  }
+  @media (max-width: 1080px) {
+    .modal-layout {
+      flex-wrap: wrap;
+      justify-content: center;
+      overflow-y: auto;
+    }
+    #modal-window {
+      max-width: 96vw;
+    }
   }
   .slot-fallback {
     font-size: 9px;

@@ -95,6 +95,13 @@
     if (!game || !game.ui) return false;
     if (game.ui.screen !== 'playing') return false;
     if (typeof game.ui.isV4ModalOpen === 'function' && game.ui.isV4ModalOpen()) return false;
+    if (MC.WorldMap && typeof MC.WorldMap.isOpen === 'function' && MC.WorldMap.isOpen()) return false;
+    if (MC.Packs && typeof MC.Packs.isModalOpen === 'function' && MC.Packs.isModalOpen()) return false;
+    if (MC.Advancements && typeof MC.Advancements.isOpen === 'function' && MC.Advancements.isOpen()) return false;
+    if (MC.Realms && typeof MC.Realms.isModalOpen === 'function' && MC.Realms.isModalOpen()) return false;
+    if (MC.Replays && typeof MC.Replays.isBrowserOpen === 'function' && MC.Replays.isBrowserOpen()) return false;
+    if (MC.Presence && typeof MC.Presence.isInviteModalOpen === 'function' && MC.Presence.isInviteModalOpen()) return false;
+    if (MC.Snapshots && typeof MC.Snapshots.isOpen === 'function' && MC.Snapshots.isOpen()) return false;
     return true;
   }
 
@@ -931,6 +938,7 @@
     uninstall: uninstall,
     getController: getController,
     isInstalled: isInstalled,
+    isGameInteractive: isGameInteractive,
     requestPointerLockSafe: requestPointerLockSafe,
     createSubpixelAccumulator: createSubpixelAccumulator,
     extractPointerDeltas: extractPointerDeltas,

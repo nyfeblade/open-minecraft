@@ -857,7 +857,17 @@ export async function GET(request, context) {
         try {
           const objResp = await storage.get(row.storage_id);
           if (objResp) {
-            rawPayloadText = typeof objResp.text === 'function' ? await objResp.text() : String(objResp);
+            if (typeof objResp === 'string') {
+              rawPayloadText = objResp;
+            } else if (typeof objResp.text === 'function') {
+              rawPayloadText = await objResp.text();
+            } else if (typeof objResp.arrayBuffer === 'function') {
+              rawPayloadText = new TextDecoder().decode(await objResp.arrayBuffer());
+            } else if (objResp instanceof Uint8Array || objResp instanceof ArrayBuffer) {
+              rawPayloadText = new TextDecoder().decode(objResp);
+            } else {
+              rawPayloadText = String(objResp);
+            }
           }
         } catch (storageErr) {
           console.error('[api/packs GET storage.get]', storageErr && storageErr.message ? storageErr.message : storageErr);
@@ -1057,14 +1067,28 @@ export async function POST(request, context) {
         liked = false;
         nextLikes = Math.max(0, (Number(existing.likes) || 0) - 1);
       } else {
-        await db.prepare(
-          'INSERT INTO ov_pack_likes (pack_id, user_id, created_at) VALUES (?, ?, ?)'
-        ).bind(id, user.id, now).run();
-        await db.prepare(
-          'UPDATE ov_packs SET likes = likes + 1 WHERE id = ?'
-        ).bind(id).run();
+        let inserted = true;
+        try {
+          await db.prepare(
+            'INSERT INTO ov_pack_likes (pack_id, user_id, created_at) VALUES (?, ?, ?)'
+          ).bind(id, user.id, now).run();
+        } catch (likeErr) {
+          const msg = String(likeErr && likeErr.message ? likeErr.message : '');
+          if (/duplicate|unique/i.test(msg)) {
+            inserted = false;
+          } else {
+            throw likeErr;
+          }
+        }
+        if (inserted) {
+          await db.prepare(
+            'UPDATE ov_packs SET likes = likes + 1 WHERE id = ?'
+          ).bind(id).run();
+          nextLikes = (Number(existing.likes) || 0) + 1;
+        } else {
+          nextLikes = Number(existing.likes) || 0;
+        }
         liked = true;
-        nextLikes = (Number(existing.likes) || 0) + 1;
       }
 
       return jsonResponse(request, {
@@ -1153,12 +1177,18 @@ export async function POST(request, context) {
       let storageId = '';
       let payloadBlob = '';
       if (storage) {
-        const blob = new Blob([validated.serialized], { type: 'application/json' });
-        const uploaded = await storage.upload(blob, { public: false });
-        if (!uploaded || !uploaded.id) {
-          return jsonResponse(request, { ok: false, error: 'Failed to persist payload to object storage' }, 502);
+        try {
+          const blob = new Blob([validated.serialized], { type: 'application/json' });
+          const uploaded = await storage.upload(blob, { public: false });
+          if (uploaded && uploaded.id) {
+            storageId = String(uploaded.id).slice(0, 64);
+          } else {
+            payloadBlob = validated.serialized;
+          }
+        } catch (uploadErr) {
+          console.error('[api/packs storage upload fallback]', uploadErr && uploadErr.message ? uploadErr.message : uploadErr);
+          payloadBlob = validated.serialized;
         }
-        storageId = String(uploaded.id).slice(0, 64);
       } else {
         payloadBlob = validated.serialized;
       }
@@ -1167,29 +1197,36 @@ export async function POST(request, context) {
       const authorId = user.id;
       const authorName = user.username;
 
-      await db.prepare(
-        `INSERT INTO ov_packs (
-          id, kind, name, description, version, author_id, author_name, parent_id,
-          remix_count, downloads, likes, tile_count, preview_json, storage_id,
-          payload_blob, byte_size, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        id,
-        kind,
-        name,
-        description,
-        versionRaw,
-        authorId,
-        authorName,
-        parentId,
-        validated.tileCount,
-        previewJson,
-        storageId,
-        payloadBlob,
-        validated.byteSize,
-        now,
-        now
-      ).run();
+      try {
+        await db.prepare(
+          `INSERT INTO ov_packs (
+            id, kind, name, description, version, author_id, author_name, parent_id,
+            remix_count, downloads, likes, tile_count, preview_json, storage_id,
+            payload_blob, byte_size, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          id,
+          kind,
+          name,
+          description,
+          versionRaw,
+          authorId,
+          authorName,
+          parentId,
+          validated.tileCount,
+          previewJson,
+          storageId,
+          payloadBlob,
+          validated.byteSize,
+          now,
+          now
+        ).run();
+      } catch (insertErr) {
+        if (storageId && storage && typeof storage.delete === 'function') {
+          try { await storage.delete(storageId); } catch (_) {}
+        }
+        throw insertErr;
+      }
 
       if (parentId) {
         await db.prepare(
@@ -1284,6 +1321,13 @@ export async function DELETE(request, context) {
 
     await db.prepare('DELETE FROM ov_pack_likes WHERE pack_id = ?').bind(id).run();
     await db.prepare('DELETE FROM ov_packs WHERE id = ?').bind(id).run();
+    if (existing.parent_id) {
+      try {
+        await db.prepare(
+          'UPDATE ov_packs SET remix_count = CASE WHEN remix_count > 0 THEN remix_count - 1 ELSE 0 END WHERE id = ?'
+        ).bind(existing.parent_id).run();
+      } catch (_) {}
+    }
 
     if (existing.storage_id && storage && typeof storage.delete === 'function') {
       try {

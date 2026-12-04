@@ -805,8 +805,43 @@ function formatPlayerResult(row, now, blockedSet, includeRoom = false) {
   };
 }
 
+const recentClientMsgIds = new Map();
+const MAX_CLIENT_MSG_CACHE = 4096;
+const CLIENT_MSG_TTL_MS = 10 * 60 * 1000;
+let lastMessageTs = 0;
+
+function checkClientMsgDedupe(cacheKey, now) {
+  const entry = recentClientMsgIds.get(cacheKey);
+  if (entry && (now - entry.at) < CLIENT_MSG_TTL_MS) {
+    return entry.saved;
+  }
+  if (entry) recentClientMsgIds.delete(cacheKey);
+  return null;
+}
+
+function recordClientMsgDedupe(cacheKey, saved, now) {
+  if (recentClientMsgIds.size >= MAX_CLIENT_MSG_CACHE) {
+    for (const [k, v] of recentClientMsgIds.entries()) {
+      if (now - v.at >= CLIENT_MSG_TTL_MS) recentClientMsgIds.delete(k);
+    }
+    if (recentClientMsgIds.size >= MAX_CLIENT_MSG_CACHE) {
+      const firstKey = recentClientMsgIds.keys().next().value;
+      if (firstKey !== undefined) recentClientMsgIds.delete(firstKey);
+    }
+  }
+  recentClientMsgIds.set(cacheKey, { saved, at: now });
+}
+
 export async function OPTIONS(request) {
   return new Response(null, { status: 204, headers: buildCorsHeaders(request) });
+}
+
+export async function PUT(request) {
+  return jsonResponse(request, { ok: false, error: 'Method not allowed; use POST /api/messages' }, 405);
+}
+
+export async function DELETE(request) {
+  return jsonResponse(request, { ok: false, error: 'Method not allowed; use POST /api/messages' }, 405);
 }
 
 export async function GET(request, context) {
@@ -1010,10 +1045,13 @@ export async function POST(request, context) {
   let body;
   try {
     const text = await request.text();
-    if (text && text.length > MAX_BODY_BYTES) {
+    const byteLen = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text || '').length : (text || '').length;
+    if (byteLen > MAX_BODY_BYTES) {
       return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
     }
-    body = text && text.trim() ? JSON.parse(text) : null;
+    body = text && text.trim()
+      ? JSON.parse(text, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v))
+      : null;
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
   }
@@ -1126,9 +1164,15 @@ export async function POST(request, context) {
       }, 200);
     }
 
+    // Reject unknown explicit actions instead of silently falling through to send a DM
+    if (action && action !== 'send') {
+      return jsonResponse(request, { ok: false, error: `Unsupported message action: ${action}` }, 400);
+    }
+
     // Send Direct Message to ANY existing player (friends or non-friends)
     const toRaw = cleanText(body.to || body.recipient || body.username, 32, '');
     const rawMsgBody = body.body !== undefined ? body.body : (body.text !== undefined ? body.text : body.message);
+    const clientMsgId = cleanText(body.clientMsgId || body.client_msg_id || '', 64, '');
 
     if (!toRaw) {
       return jsonResponse(request, { ok: false, error: 'Recipient username ("to") is required' }, 400);
@@ -1169,6 +1213,20 @@ export async function POST(request, context) {
         code: 'BLOCKED_BY_RECIPIENT',
         error: `Cannot send message to ${recipient.username}.`
       }, 403);
+    }
+
+    const dedupeKey = clientMsgId ? `${me.id}:${recipient.id}:${clientMsgId}` : '';
+    if (dedupeKey) {
+      const prior = checkClientMsgDedupe(dedupeKey, now);
+      if (prior) {
+        return jsonResponse(request, {
+          ok: true,
+          deduped: true,
+          message: prior,
+          filtered: Boolean(prior.filtered),
+          serverTime: now
+        }, 200);
+      }
     }
 
     // Enforce per-sender rate limit (both in-memory and DB sliding window)
@@ -1218,6 +1276,8 @@ export async function POST(request, context) {
     const msgId = `dm_${randomHex(10)}`;
     const storedBody = filteredRes.text;
     const wasFiltered = filteredRes.filtered ? 1 : 0;
+    const msgCreatedAt = now > lastMessageTs ? now : (lastMessageTs + 1);
+    lastMessageTs = msgCreatedAt;
 
     await db.prepare(
       `INSERT INTO ov_direct_messages (
@@ -1233,7 +1293,7 @@ export async function POST(request, context) {
       storedBody,
       wasFiltered,
       0,
-      now
+      msgCreatedAt
     ).run();
 
     const saved = {
@@ -1245,8 +1305,12 @@ export async function POST(request, context) {
       body: storedBody,
       filtered: Boolean(wasFiltered),
       readAt: 0,
-      createdAt: now
+      createdAt: msgCreatedAt
     };
+
+    if (dedupeKey) {
+      recordClientMsgDedupe(dedupeKey, saved, now);
+    }
 
     return jsonResponse(request, {
       ok: true,

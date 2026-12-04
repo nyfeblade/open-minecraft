@@ -201,54 +201,108 @@
     iron_golem: 'iron_golem_hit'
   };
 
-  // Granular foley recipes: [noiseType, filterType, fStart, fEnd, q, nGain, toneType, tStart, tEnd, tGain, grains]
-  var MAT_FOLEY = {
-    grass:      ['pink',  'bandpass',  640,  340, 1.4, 0.24, 'triangle', 118,  56, 0.14, 2],
-    stone:      ['white', 'bandpass', 1520,  860, 2.0, 0.22, 'triangle', 275,  92, 0.20, 2],
-    metal:      ['white', 'bandpass', 2400, 1450, 3.2, 0.16, 'triangle', 520, 290, 0.24, 2],
-    sand:       ['white', 'highpass', 1950, 1180, 0.9, 0.20, 'sine',     220, 140, 0.04, 3],
-    wood:       ['pink',  'bandpass',  790,  440, 1.9, 0.16, 'triangle', 210, 105, 0.28, 2],
-    snow:       ['white', 'bandpass', 2250, 1320, 1.3, 0.19, 'sine',     170,  95, 0.05, 3],
-    gravel:     ['white', 'bandpass', 1300,  620, 1.7, 0.25, 'triangle', 310, 140, 0.08, 4],
-    water:      ['pink',  'bandpass',  440, 1180, 2.0, 0.22, 'sine',     330, 690, 0.11, 2],
-    leaves:     ['white', 'bandpass', 2950, 1850, 1.4, 0.18, 'sine',     420, 260, 0.03, 3],
-    glass:      ['white', 'highpass', 3000, 2100, 1.1, 0.18, 'triangle', 2250, 1450, 0.14, 3],
-    amethyst:   ['white', 'highpass', 3200, 2400, 1.6, 0.12, 'sine',     1480, 1460, 0.22, 2],
-    sculk:      ['pink',  'bandpass',  480, 1280, 2.8, 0.22, 'sine',      98,   48, 0.20, 2],
-    netherrack: ['pink',  'bandpass',  980,  420, 1.6, 0.24, 'sawtooth', 165,  72, 0.14, 3],
-    slime:      ['pink',  'bandpass',  540, 1320, 2.8, 0.20, 'sine',     190, 460, 0.18, 2]
+  // Per-sound minimum spacing (seconds) to eliminate comb-filtering & machine-gun spam
+  var SFX_COOLDOWNS_SEC = {
+    grass: 0.045,
+    stone: 0.045,
+    wood: 0.045,
+    sand: 0.045,
+    gravel: 0.048,
+    snow: 0.045,
+    sculk_step: 0.050,
+    swim: 0.065,
+    water_splash: 0.060,
+    glass_break: 0.045,
+    amethyst_chime: 0.045,
+    ui_click: 0.024,
+    pickup: 0.030,
+    xp_orb: 0.030,
+    swing: 0.040,
+    hit_flesh: 0.035,
+    hit_crit: 0.035,
+    hurt: 0.040,
+    arrow_hit: 0.035,
+    bow_shoot: 0.040,
+    shield_block: 0.045,
+    explode: 0.055,
+    eat: 0.065,
+    drink: 0.065,
+    pig_idle: 0.14,
+    cow_idle: 0.16,
+    sheep_idle: 0.15,
+    chicken_idle: 0.12,
+    wolf_bark: 0.13,
+    villager_hmm: 0.15,
+    zombie_groan: 0.16,
+    skeleton_rattle: 0.13,
+    enderman_warp: 0.14,
+    warden_heartbeat: 0.18,
+    warden_roar: 0.18,
+    warden_sonic_boom: 0.16
   };
 
-  // 24-Mob vocalization table:
-  // { style, f0, f1, f2, dur, wave, vibRate, vibDepth, maxDist, stepMat }
+  // Normalize sound cue names from callers (e.g. 'playExplosion' -> 'explosion', 'playHit' -> 'hit')
+  function normalizeSoundName(name) {
+    if (!name || typeof name !== 'string') return name;
+    var s = name;
+    if (s.length > 4 && s.indexOf('play') === 0) {
+      var c4 = s.charCodeAt(4);
+      if (c4 >= 65 && c4 <= 90) {
+        s = String.fromCharCode(c4 + 32) + s.slice(5);
+      }
+    }
+    return s;
+  }
+
+  // Warm physical-modeling granular foley recipes (offline / pre-decode fallback):
+  // [noiseType, filterType, fStart, fEnd, q, nGain, toneType, tStart, tEnd, tGain, grains]
+  var MAT_FOLEY = {
+    grass:      ['pink',  'bandpass',  720,  360, 1.4, 0.24, 'sine',     142,  62, 0.16, 3],
+    stone:      ['pink',  'bandpass', 1420,  760, 1.9, 0.24, 'triangle', 195,  88, 0.20, 3],
+    metal:      ['pink',  'bandpass', 2100, 1280, 2.8, 0.18, 'triangle', 480, 310, 0.22, 2],
+    sand:       ['pink',  'bandpass', 1650, 1080, 1.6, 0.22, 'sine',     135,  72, 0.06, 4],
+    wood:       ['pink',  'bandpass',  680,  380, 1.9, 0.16, 'triangle', 182, 112, 0.28, 2],
+    snow:       ['pink',  'lowpass',  1280,  740, 1.1, 0.20, 'sine',     115,  58, 0.08, 3],
+    gravel:     ['pink',  'bandpass', 1080,  560, 1.8, 0.25, 'triangle', 175,  82, 0.10, 4],
+    water:      ['pink',  'bandpass',  440, 1120, 1.8, 0.24, 'sine',     320, 460, 0.12, 2],
+    leaves:     ['pink',  'bandpass', 1750, 1050, 1.5, 0.18, 'sine',     240, 140, 0.04, 3],
+    glass:      ['pink',  'bandpass', 3200, 2200, 1.6, 0.16, 'sine',     2650, 2450, 0.14, 3],
+    amethyst:   ['pink',  'bandpass', 2400, 1800, 1.8, 0.10, 'sine',     1175, 1178, 0.20, 2],
+    sculk:      ['brown', 'bandpass',  420,  920, 2.4, 0.22, 'sine',     105,  54, 0.18, 2],
+    netherrack: ['pink',  'bandpass',  880,  390, 1.6, 0.24, 'triangle', 155,  68, 0.16, 3],
+    slime:      ['pink',  'bandpass',  520, 1120, 2.4, 0.20, 'sine',     210, 340, 0.18, 2]
+  };
+
+  // 24-Mob vocalization table (warm triangle/sine formant voices — zero harsh raw sawtooth/square!):
+  // { style, f0, f1, f2, dur, wave, vibRate, vibDepth, maxDist, stepMat, lpCap }
   var MOB_VOICES = {
-    pig:              { style: 'formant', f0: 215, f1: 540,  f2: 1120, dur: 0.20, wave: 'sawtooth', vibRate: 18, vibDepth: 14, stepMat: 'grass' },
-    cow:              { style: 'formant', f0: 112, f1: 310,  f2: 720,  dur: 0.62, wave: 'sawtooth', vibRate: 5,  vibDepth: 6,  stepMat: 'grass' },
-    sheep:            { style: 'formant', f0: 265, f1: 680,  f2: 1450, dur: 0.44, wave: 'sawtooth', vibRate: 24, vibDepth: 22, stepMat: 'grass' },
-    chicken:          { style: 'cluck',   f0: 540, f1: 1180, f2: 2150, dur: 0.09, wave: 'triangle', vibRate: 30, vibDepth: 25, stepMat: 'grass' },
-    wolf:             { style: 'bark',    f0: 290, f1: 620,  f2: 1380, dur: 0.18, wave: 'sawtooth', vibRate: 14, vibDepth: 18, stepMat: 'grass' },
-    horse:            { style: 'whinny',  f0: 460, f1: 920,  f2: 1950, dur: 0.52, wave: 'sawtooth', vibRate: 22, vibDepth: 32, stepMat: 'stone' },
-    rabbit:           { style: 'chirp',   f0: 980, f1: 1850, f2: 3100, dur: 0.09, wave: 'sine',     vibRate: 28, vibDepth: 40, stepMat: 'snow' },
-    squid:            { style: 'squish',  f0: 190, f1: 420,  f2: 880,  dur: 0.22, wave: 'sine',     vibRate: 9,  vibDepth: 12, stepMat: 'water' },
-    villager:         { style: 'hmm',     f0: 168, f1: 480,  f2: 1280, dur: 0.34, wave: 'sawtooth', vibRate: 6,  vibDepth: 5,  stepMat: 'wood' },
-    iron_golem:       { style: 'metal',   f0: 84,  f1: 240,  f2: 680,  dur: 0.36, wave: 'sawtooth', vibRate: 4,  vibDepth: 4,  stepMat: 'metal' },
-    zombie:           { style: 'groan',   f0: 108, f1: 360,  f2: 860,  dur: 0.56, wave: 'sawtooth', vibRate: 7,  vibDepth: 10, stepMat: 'stone' },
-    baby_zombie:      { style: 'groan',   f0: 195, f1: 620,  f2: 1480, dur: 0.36, wave: 'sawtooth', vibRate: 11, vibDepth: 15, stepMat: 'stone' },
-    chicken_jockey:   { style: 'jockey',  f0: 205, f1: 650,  f2: 1520, dur: 0.34, wave: 'sawtooth', vibRate: 12, vibDepth: 16, stepMat: 'grass' },
-    skeleton:         { style: 'bone',    f0: 1250,f1: 2200, f2: 3400, dur: 0.14, wave: 'triangle', vibRate: 0,  vibDepth: 0,  stepMat: 'stone' },
-    spider:           { style: 'chitin',  f0: 760, f1: 1680, f2: 2950, dur: 0.16, wave: 'square',   vibRate: 38, vibDepth: 45, stepMat: 'leaves' },
-    creeper:          { style: 'hiss',    f0: 2600,f1: 3800, f2: 4800, dur: 0.42, wave: 'sawtooth', vibRate: 30, vibDepth: 20, stepMat: 'grass' },
-    enderman:         { style: 'warp',    f0: 145, f1: 520,  f2: 1900, dur: 0.48, wave: 'sawtooth', vibRate: 16, vibDepth: 28, stepMat: 'stone', maxDist: 42 },
-    slime:            { style: 'squish',  f0: 220, f1: 640,  f2: 1350, dur: 0.18, wave: 'sine',     vibRate: 12, vibDepth: 20, stepMat: 'slime' },
-    witch:            { style: 'cackle',  f0: 320, f1: 860,  f2: 1960, dur: 0.42, wave: 'sawtooth', vibRate: 15, vibDepth: 24, stepMat: 'wood' },
-    ghast:            { style: 'wail',    f0: 680, f1: 1380, f2: 2600, dur: 0.95, wave: 'triangle', vibRate: 9,  vibDepth: 36, stepMat: 'snow', maxDist: 64 },
-    zombified_piglin: { style: 'groan',   f0: 148, f1: 450,  f2: 1020, dur: 0.40, wave: 'sawtooth', vibRate: 16, vibDepth: 14, stepMat: 'netherrack' },
-    blaze:            { style: 'blaze',   f0: 280, f1: 960,  f2: 2450, dur: 0.34, wave: 'sawtooth', vibRate: 26, vibDepth: 24, stepMat: 'metal' },
-    magma_cube:       { style: 'squish',  f0: 120, f1: 380,  f2: 920,  dur: 0.24, wave: 'sawtooth', vibRate: 10, vibDepth: 12, stepMat: 'netherrack' },
-    ender_dragon:     { style: 'dragon',  f0: 66,  f1: 210,  f2: 590,  dur: 1.25, wave: 'sawtooth', vibRate: 8,  vibDepth: 12, stepMat: 'stone', maxDist: 64 },
-    wither_skeleton:  { style: 'bone',    f0: 780, f1: 1450, f2: 2400, dur: 0.18, wave: 'triangle', vibRate: 0,  vibDepth: 0,  stepMat: 'stone' },
-    wither:           { style: 'wither',  f0: 58,  f1: 185,  f2: 540,  dur: 0.85, wave: 'sawtooth', vibRate: 14, vibDepth: 14, stepMat: 'stone', maxDist: 64 },
-    warden:           { style: 'warden',  f0: 54,  f1: 190,  f2: 580,  dur: 1.35, wave: 'sawtooth', vibRate: 12, vibDepth: 14, stepMat: 'sculk', maxDist: 64 }
+    pig:              { style: 'formant', f0: 175, f1: 460,  f2: 940,  dur: 0.20, wave: 'triangle', vibRate: 12, vibDepth: 8,  stepMat: 'grass', lpCap: 1550 },
+    cow:              { style: 'formant', f0: 108, f1: 280,  f2: 620,  dur: 0.64, wave: 'triangle', vibRate: 4.5,vibDepth: 4,  stepMat: 'grass', lpCap: 1400 },
+    sheep:            { style: 'formant', f0: 222, f1: 520,  f2: 1120, dur: 0.44, wave: 'triangle', vibRate: 14, vibDepth: 9,  stepMat: 'grass', lpCap: 1750 },
+    chicken:          { style: 'cluck',   f0: 460, f1: 880,  f2: 1620, dur: 0.09, wave: 'triangle', vibRate: 18, vibDepth: 12, stepMat: 'grass', lpCap: 2200 },
+    wolf:             { style: 'bark',    f0: 215, f1: 420,  f2: 880,  dur: 0.18, wave: 'triangle', vibRate: 10, vibDepth: 9,  stepMat: 'grass', lpCap: 1750 },
+    horse:            { style: 'whinny',  f0: 380, f1: 760,  f2: 1520, dur: 0.48, wave: 'triangle', vibRate: 16, vibDepth: 16, stepMat: 'stone', lpCap: 2100 },
+    rabbit:           { style: 'chirp',   f0: 840, f1: 1520, f2: 2450, dur: 0.09, wave: 'sine',     vibRate: 20, vibDepth: 22, stepMat: 'snow',  lpCap: 2800 },
+    squid:            { style: 'squish',  f0: 195, f1: 420,  f2: 840,  dur: 0.22, wave: 'sine',     vibRate: 8,  vibDepth: 10, stepMat: 'water', lpCap: 1600 },
+    villager:         { style: 'hmm',     f0: 158, f1: 320,  f2: 980,  dur: 0.36, wave: 'triangle', vibRate: 5,  vibDepth: 3.5,stepMat: 'wood',  lpCap: 1650 },
+    iron_golem:       { style: 'metal',   f0: 96,  f1: 240,  f2: 640,  dur: 0.36, wave: 'triangle', vibRate: 4,  vibDepth: 3,  stepMat: 'metal', lpCap: 2400 },
+    zombie:           { style: 'groan',   f0: 94,  f1: 270,  f2: 620,  dur: 0.62, wave: 'triangle', vibRate: 6,  vibDepth: 6,  stepMat: 'stone', lpCap: 1300 },
+    baby_zombie:      { style: 'groan',   f0: 178, f1: 520,  f2: 1180, dur: 0.36, wave: 'triangle', vibRate: 9,  vibDepth: 10, stepMat: 'stone', lpCap: 1850 },
+    chicken_jockey:   { style: 'jockey',  f0: 185, f1: 540,  f2: 1220, dur: 0.34, wave: 'triangle', vibRate: 10, vibDepth: 10, stepMat: 'grass', lpCap: 1900 },
+    skeleton:         { style: 'bone',    f0: 820, f1: 1450, f2: 2300, dur: 0.14, wave: 'triangle', vibRate: 0,  vibDepth: 0,  stepMat: 'stone', lpCap: 3400 },
+    spider:           { style: 'chitin',  f0: 680, f1: 1350, f2: 2200, dur: 0.16, wave: 'triangle', vibRate: 0,  vibDepth: 0,  stepMat: 'leaves',lpCap: 2800 },
+    creeper:          { style: 'hiss',    f0: 1850,f1: 2600, f2: 3600, dur: 0.42, wave: 'sine',     vibRate: 0,  vibDepth: 0,  stepMat: 'grass', lpCap: 4600 },
+    enderman:         { style: 'warp',    f0: 120, f1: 420,  f2: 1280, dur: 0.52, wave: 'triangle', vibRate: 9,  vibDepth: 12, stepMat: 'stone', maxDist: 42, lpCap: 2200 },
+    slime:            { style: 'squish',  f0: 210, f1: 560,  f2: 1120, dur: 0.18, wave: 'sine',     vibRate: 10, vibDepth: 14, stepMat: 'slime', lpCap: 1800 },
+    witch:            { style: 'cackle',  f0: 295, f1: 720,  f2: 1580, dur: 0.42, wave: 'triangle', vibRate: 11, vibDepth: 14, stepMat: 'wood',  lpCap: 2000 },
+    ghast:            { style: 'wail',    f0: 540, f1: 1080, f2: 1950, dur: 0.95, wave: 'triangle', vibRate: 7,  vibDepth: 22, stepMat: 'snow',  maxDist: 64, lpCap: 2400 },
+    zombified_piglin: { style: 'groan',   f0: 138, f1: 390,  f2: 860,  dur: 0.42, wave: 'triangle', vibRate: 11, vibDepth: 9,  stepMat: 'netherrack', lpCap: 1500 },
+    blaze:            { style: 'blaze',   f0: 220, f1: 780,  f2: 1750, dur: 0.34, wave: 'triangle', vibRate: 18, vibDepth: 14, stepMat: 'metal', lpCap: 2400 },
+    magma_cube:       { style: 'squish',  f0: 118, f1: 340,  f2: 780,  dur: 0.24, wave: 'triangle', vibRate: 8,  vibDepth: 9,  stepMat: 'netherrack', lpCap: 1400 },
+    ender_dragon:     { style: 'dragon',  f0: 62,  f1: 195,  f2: 520,  dur: 1.25, wave: 'triangle', vibRate: 7,  vibDepth: 8,  stepMat: 'stone', maxDist: 64, lpCap: 1400 },
+    wither_skeleton:  { style: 'bone',    f0: 620, f1: 1180, f2: 1920, dur: 0.18, wave: 'triangle', vibRate: 0,  vibDepth: 0,  stepMat: 'stone', lpCap: 2800 },
+    wither:           { style: 'wither',  f0: 56,  f1: 180,  f2: 490,  dur: 0.85, wave: 'triangle', vibRate: 10, vibDepth: 9,  stepMat: 'stone', maxDist: 64, lpCap: 1350 },
+    warden:           { style: 'warden',  f0: 54,  f1: 185,  f2: 480,  dur: 1.35, wave: 'triangle', vibRate: 9,  vibDepth: 10, stepMat: 'sculk', maxDist: 64, lpCap: 1350 }
   };
 
   // Multi-track procedural music definitions (MIDI note arrays)
@@ -366,6 +420,18 @@
   function createAudioEngine() {
     var ctx = null;
     var masterGain = null;
+    var captureDest = null;
+    function getCaptureStream() {
+      try {
+        if (!ctx) ensureContext();
+        if (!captureDest && ctx && masterGain && typeof ctx.createMediaStreamDestination === 'function') {
+          captureDest = ctx.createMediaStreamDestination();
+          masterGain.connect(captureDest);
+        }
+        return captureDest ? captureDest.stream : null;
+      } catch (_) { return null; }
+    }
+    var masterHighpass = null;
     var masterFilter = null;
     var sfxGain = null;
     var musicGain = null;
@@ -443,6 +509,22 @@
     var sfxManifestData = null;
     var variationDecks = Object.create(null);
     var lastVariation = Object.create(null);
+    var lastVoiceTime = Object.create(null);
+
+    function canTriggerVoice(audioCtx, voiceKey, customCooldownSec, bypassCooldown) {
+      if (bypassCooldown || !audioCtx || !voiceKey) return true;
+      var now = typeof audioCtx.currentTime === 'number' ? audioCtx.currentTime : 0;
+      if (!(now > 0)) return true;
+      var cd = typeof customCooldownSec === 'number'
+        ? customCooldownSec
+        : (SFX_COOLDOWNS_SEC[voiceKey] || 0.030);
+      var prev = lastVoiceTime[voiceKey];
+      if (typeof prev === 'number' && prev > 0 && (now - prev) < cd) {
+        return false;
+      }
+      lastVoiceTime[voiceKey] = now;
+      return true;
+    }
 
     function normalizeBasePath(p) {
       if (!p || typeof p !== 'string') return 'assets/sfx/';
@@ -672,17 +754,18 @@
       return chosen;
     }
 
-    // Play a decoded real SFX clip if ready; returns true if played, false to fall back to synth
+    // Play a decoded real SFX clip if ready; returns true if played (or throttled cleanly), false to fall back to synth
     function playSampleBuffer(audioCtx, groupOrClip, opts) {
       var o = opts || {};
-      var clipName = selectClipVariation(groupOrClip);
+      var normalized = normalizeSoundName(groupOrClip);
+      var groupKey = EFFECT_ALIASES[normalized] || normalized;
+      var clipName = selectClipVariation(groupKey);
       if (!clipName) return false;
 
       var buf = sfxBuffers[clipName];
       if (!buf) {
         // Fallback to any already-decoded sibling variation in the same group
-        var key = EFFECT_ALIASES[groupOrClip] || groupOrClip;
-        var grp = SFX_GROUPS[key];
+        var grp = SFX_GROUPS[groupKey];
         if (grp && grp.length > 1) {
           for (var i = 0; i < grp.length; i++) {
             if (sfxBuffers[grp[i]]) {
@@ -702,19 +785,26 @@
         return false;
       }
 
+      // Per-sound voice throttling prevents comb-filtering & machine-gun spam
+      if (!o.loop && !canTriggerVoice(audioCtx, groupKey, o.cooldown, o.bypassCooldown)) {
+        return true;
+      }
+
       try {
         var now = audioCtx.currentTime + (o.delay || 0);
         var src = audioCtx.createBufferSource();
         src.buffer = buf;
 
-        var basePitch = (typeof o.pitch === 'number' && isFinite(o.pitch)) ? o.pitch : 1.0;
+        var rawPitch = (typeof o.pitch === 'number' && isFinite(o.pitch))
+          ? o.pitch
+          : ((typeof o.rate === 'number' && isFinite(o.rate)) ? o.rate : 1.0);
         var jitter = 1.0;
         if (o.pitchJitter !== false) {
-          var jMin = typeof o.jitterMin === 'number' ? o.jitterMin : 0.92;
-          var jMax = typeof o.jitterMax === 'number' ? o.jitterMax : 1.08;
+          var jMin = typeof o.jitterMin === 'number' ? o.jitterMin : 0.93;
+          var jMax = typeof o.jitterMax === 'number' ? o.jitterMax : 1.07;
           jitter = rand(jMin, jMax);
         }
-        var rate = clamp(basePitch * jitter, 0.25, 4.0);
+        var rate = clamp(rawPitch * jitter, 0.25, 4.0);
         if (src.playbackRate) {
           if (typeof src.playbackRate.setValueAtTime === 'function') {
             src.playbackRate.setValueAtTime(rate, now);
@@ -732,9 +822,16 @@
         }
 
         var g = audioCtx.createGain();
-        var peak = (typeof o.gain === 'number' && isFinite(o.gain)) ? clamp(o.gain, 0, 2.0) : 0.85;
+        var baseGain = (typeof o.gain === 'number' && isFinite(o.gain)) ? clamp(o.gain, 0, 2.0) : 0.85;
+        var gJitter = (o.gainJitter === false || o.loop) ? 1.0 : rand(0.92, 1.08);
+        var peak = clamp(baseGain * gJitter, 0, 2.0);
         if (g.gain && typeof g.gain.setValueAtTime === 'function') {
           g.gain.setValueAtTime(peak, now);
+          if (typeof o.maxDuration === 'number' && o.maxDuration > 0.03) {
+            var fadeT = Math.min(0.025, o.maxDuration * 0.25);
+            g.gain.setValueAtTime(peak, now + o.maxDuration - fadeT);
+            g.gain.linearRampToValueAtTime(0.0001, now + o.maxDuration);
+          }
         } else if (g.gain) {
           g.gain.value = peak;
         }
@@ -743,7 +840,7 @@
         connectSfxOut(g, o.dest);
         src.start(now);
         if (typeof o.maxDuration === 'number' && o.maxDuration > 0 && typeof src.stop === 'function') {
-          src.stop(now + o.maxDuration);
+          src.stop(now + o.maxDuration + 0.005);
         }
         return true;
       } catch (_) {
@@ -867,28 +964,41 @@
         sfxGain = ctx.createGain();
         musicGain = ctx.createGain();
         ambientGain = ctx.createGain();
+
+        // Clean studio master chain: 25 Hz HPF (kills DC/sub-rumble mud) -> warm bus limiter -> underwater LPF -> master gain
+        masterHighpass = ctx.createBiquadFilter();
+        masterHighpass.type = 'highpass';
+        masterHighpass.frequency.value = 25;
+        masterHighpass.Q.value = 0.707;
+
         masterFilter = ctx.createBiquadFilter();
         masterFilter.type = 'lowpass';
         masterFilter.frequency.value = env.underwater ? 440 : 21000;
 
+        sfxGain.connect(masterHighpass);
+        musicGain.connect(masterHighpass);
+        ambientGain.connect(masterHighpass);
+
         if (typeof ctx.createDynamicsCompressor === 'function') {
           compressor = ctx.createDynamicsCompressor();
-          compressor.threshold.value = -11;
-          compressor.knee.value = 18;
-          compressor.ratio.value = 5.5;
-          compressor.attack.value = 0.005;
-          compressor.release.value = 0.16;
-          sfxGain.connect(compressor);
-          musicGain.connect(compressor);
-          ambientGain.connect(compressor);
+          compressor.threshold.value = -10;
+          compressor.knee.value = 16;
+          compressor.ratio.value = 6.0;
+          compressor.attack.value = 0.003;
+          compressor.release.value = 0.14;
+          masterHighpass.connect(compressor);
           compressor.connect(masterFilter);
         } else {
-          sfxGain.connect(masterFilter);
-          musicGain.connect(masterFilter);
-          ambientGain.connect(masterFilter);
+          masterHighpass.connect(masterFilter);
         }
         masterFilter.connect(masterGain);
         masterGain.connect(ctx.destination);
+        try {
+          if (typeof ctx.createMediaStreamDestination === 'function') {
+            captureDest = ctx.createMediaStreamDestination();
+            masterGain.connect(captureDest);
+          }
+        } catch (_) { captureDest = null; }
 
         buildBuffers(ctx);
         applyAudioParams();
@@ -1081,21 +1191,22 @@
       osc.stop(now + dur + 0.03);
     }
 
-    // Formant vocalization helper (dual bandpass resonators)
+    // Warm organic formant vocalization helper (soft glottal + filtered pink breath + strict warmth LPF)
     function playFormant(audioCtx, o) {
       var now = audioCtx.currentTime + (o.delay || 0);
       var dur = o.duration || 0.3;
       var osc = audioCtx.createOscillator();
-      osc.type = o.wave || 'sawtooth';
-      osc.frequency.setValueAtTime(Math.max(24, o.f0), now);
+      // Always prefer warm triangle/sine over harsh aliasing sawtooth/square in procedural fallback
+      osc.type = (o.wave === 'sine') ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(Math.max(28, o.f0), now);
       if (o.f0End && o.f0End !== o.f0) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(24, o.f0End), now + dur);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(28, o.f0End), now + dur);
       }
       if (o.vibRate && o.vibDepth) {
         var lfo = audioCtx.createOscillator();
         var lg = audioCtx.createGain();
         lfo.frequency.value = o.vibRate;
-        lg.gain.value = o.vibDepth;
+        lg.gain.value = o.vibDepth * 0.65;
         lfo.connect(lg);
         lg.connect(osc.frequency);
         lfo.start(now);
@@ -1104,19 +1215,24 @@
 
       var b1 = audioCtx.createBiquadFilter();
       b1.type = 'bandpass';
-      b1.frequency.setValueAtTime(o.f1 || 500, now);
-      b1.frequency.exponentialRampToValueAtTime(Math.max(60, (o.f1 || 500) * (o.fShift || 0.85)), now + dur);
+      b1.frequency.setValueAtTime(o.f1 || 460, now);
+      b1.frequency.exponentialRampToValueAtTime(Math.max(60, (o.f1 || 460) * (o.fShift || 0.86)), now + dur);
       b1.Q.value = o.q1 || 3.2;
 
       var b2 = audioCtx.createBiquadFilter();
       b2.type = 'bandpass';
-      b2.frequency.setValueAtTime(o.f2 || 1200, now);
-      b2.frequency.exponentialRampToValueAtTime(Math.max(120, (o.f2 || 1200) * (o.fShift || 0.9)), now + dur);
-      b2.Q.value = o.q2 || 4.0;
+      b2.frequency.setValueAtTime(o.f2 || 1080, now);
+      b2.frequency.exponentialRampToValueAtTime(Math.max(120, (o.f2 || 1080) * (o.fShift || 0.88)), now + dur);
+      b2.Q.value = o.q2 || 3.8;
+
+      var warmthLp = audioCtx.createBiquadFilter();
+      warmthLp.type = 'lowpass';
+      warmthLp.frequency.setValueAtTime(Math.min(2400, o.lpCap || 1750), now);
+      warmthLp.Q.value = 0.707;
 
       var g = audioCtx.createGain();
       var peak = o.gain !== undefined ? o.gain : 0.24;
-      var atk = o.attack !== undefined ? o.attack : 0.025;
+      var atk = o.attack !== undefined ? o.attack : 0.028;
       g.gain.setValueAtTime(0.0001, now);
       g.gain.linearRampToValueAtTime(peak, now + atk);
       g.gain.exponentialRampToValueAtTime(peak * 0.55, now + dur * 0.55);
@@ -1124,11 +1240,22 @@
 
       osc.connect(b1);
       osc.connect(b2);
-      b1.connect(g);
-      b2.connect(g);
+      b1.connect(warmthLp);
+      b2.connect(warmthLp);
+      warmthLp.connect(g);
       connectSfxOut(g, o.dest);
       osc.start(now);
       osc.stop(now + dur + 0.04);
+
+      if (pinkBuf && o.breath !== false) {
+        playNoise(audioCtx, {
+          noise: 'pink', filterType: 'bandpass',
+          freqStart: Math.min(1400, (o.f1 || 480) * 1.15),
+          freqEnd: Math.min(1100, (o.f1 || 480) * 0.85),
+          q: 1.5, duration: dur * 0.9, delay: o.delay || 0,
+          attack: atk, gain: peak * 0.30, dest: o.dest
+        });
+      }
     }
 
     // --- Granular Material Foley (Real MP3 samples with procedural fallback) ---
@@ -1225,14 +1352,13 @@
     function playBreak(mat, dest) { triggerMaterial(mat, 'break', dest); }
     function playPlace(mat, dest) { triggerMaterial(mat, 'place', dest); }
 
-    // --- Core, v3 & v4 Gameplay SFX (Sample-first with procedural fallback) ---
+    // --- Core, v3 & v4 Gameplay SFX (Sample-first with warm physical procedural fallback) ---
     function playPickup(dest) {
       var c = readySfx(); if (!c) return;
-      if (playSampleBuffer(c, 'pickup', { gain: 0.82, jitterMin: 0.90, jitterMax: 1.12, dest: dest })) return;
+      if (playSampleBuffer(c, 'pickup', { gain: 0.82, jitterMin: 0.92, jitterMax: 1.10, dest: dest })) return;
       try {
-        var b = rand(510, 670);
-        playTone(c, { type: 'sine', freqStart: b, freqEnd: b * 2.1, duration: 0.075, attack: 0.003, gain: 0.21, dest: dest });
-        playTone(c, { type: 'triangle', freqStart: b * 1.5, freqEnd: b * 2.6, duration: 0.055, delay: 0.015, attack: 0.003, gain: 0.09, dest: dest });
+        var b = rand(340, 410);
+        playTone(c, { type: 'sine', freqStart: b, freqEnd: b * 2.05, duration: 0.036, attack: 0.003, gain: 0.20, dest: dest });
       } catch (_) {}
     }
 
@@ -1240,9 +1366,9 @@
       var c = readySfx(); if (!c) return;
       if (playSampleBuffer(c, 'hurt', { gain: 0.92, dest: dest })) return;
       try {
-        var p = rand(0.9, 1.1);
-        playTone(c, { type: 'sawtooth', freqStart: 158 * p, freqEnd: 52 * p, duration: 0.14, filterFreq: 520, gain: 0.28, dest: dest });
-        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 720 * p, freqEnd: 280 * p, q: 1.2, duration: 0.11, gain: 0.24, dest: dest });
+        var p = rand(0.92, 1.08);
+        playTone(c, { type: 'triangle', freqStart: 148 * p, freqEnd: 56 * p, duration: 0.12, filterFreq: 480, gain: 0.28, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 880 * p, freqEnd: 340 * p, q: 1.4, duration: 0.095, gain: 0.24, dest: dest });
       } catch (_) {}
     }
 
@@ -1250,9 +1376,24 @@
       var c = readySfx(); if (!c) return;
       if (playSampleBuffer(c, 'hit_flesh', { gain: 0.90, dest: dest })) return;
       try {
-        var p = rand(0.92, 1.12);
-        playTone(c, { type: 'triangle', freqStart: 198 * p, freqEnd: 68 * p, duration: 0.095, gain: 0.30, dest: dest });
-        playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 1380 * p, freqEnd: 540 * p, q: 1.3, duration: 0.065, gain: 0.22, dest: dest });
+        var p = rand(0.92, 1.08);
+        playTone(c, { type: 'triangle', freqStart: 185 * p, freqEnd: 62 * p, duration: 0.095, filterFreq: 680, gain: 0.30, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1120 * p, freqEnd: 460 * p, q: 1.3, duration: 0.068, gain: 0.22, dest: dest });
+      } catch (_) {}
+    }
+
+    function playBreakTool(dest) {
+      var c = readySfx(); if (!c) return;
+      // Crisp dry wooden snap + subtle dull metallic clink
+      if (playSampleBuffer(c, 'wood', { gain: 0.78, pitch: 1.32, dest: dest })) {
+        playSampleBuffer(c, 'iron_golem_hit', { gain: 0.36, pitch: 1.48, maxDuration: 0.14, delay: 0.018, dest: dest });
+        return;
+      }
+      try {
+        var p = rand(0.92, 1.08);
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1450 * p, freqEnd: 580 * p, q: 1.8, duration: 0.065, attack: 0.002, gain: 0.26, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: 280 * p, freqEnd: 115 * p, duration: 0.065, attack: 0.002, gain: 0.24, dest: dest });
+        playTone(c, { type: 'sine', freqStart: 1180 * p, freqEnd: 960 * p, duration: 0.11, delay: 0.015, attack: 0.002, gain: 0.11, dest: dest });
       } catch (_) {}
     }
 
@@ -1287,11 +1428,10 @@
       var c = readySfx(); if (!c) return;
       if (playSampleBuffer(c, 'hit_crit', { gain: 0.96, dest: dest })) return;
       try {
-        var p = rand(0.95, 1.08);
-        playTone(c, { type: 'triangle', freqStart: 280 * p, freqEnd: 74 * p, duration: 0.12, attack: 0.002, gain: 0.34, dest: dest });
-        playTone(c, { type: 'sawtooth', freqStart: 1180 * p, freqEnd: 460 * p, duration: 0.09, attack: 0.002, filterFreq: 2600, gain: 0.18, dest: dest });
-        playTone(c, { type: 'sine', freqStart: 1760 * p, freqEnd: 2340 * p, duration: 0.08, delay: 0.01, attack: 0.002, gain: 0.13, dest: dest });
-        playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 2400 * p, freqEnd: 850 * p, q: 1.5, duration: 0.08, gain: 0.24, dest: dest });
+        var p = rand(0.94, 1.07);
+        playTone(c, { type: 'triangle', freqStart: 225 * p, freqEnd: 58 * p, duration: 0.12, attack: 0.002, filterFreq: 720, gain: 0.32, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1650 * p, freqEnd: 580 * p, q: 1.5, duration: 0.08, gain: 0.24, dest: dest });
+        playTone(c, { type: 'sine', freqStart: 1175 * p, freqEnd: 1175 * p, duration: 0.065, delay: 0.006, attack: 0.002, gain: 0.11, dest: dest });
       } catch (_) {}
     }
 
@@ -1360,19 +1500,20 @@
 
     function playClick(dest) {
       var c = readySfx(); if (!c) return;
-      if (playSampleBuffer(c, 'ui_click', { gain: 0.78, jitterMin: 0.97, jitterMax: 1.03, dest: dest })) return;
+      if (playSampleBuffer(c, 'ui_click', { gain: 0.72, jitterMin: 0.97, jitterMax: 1.03, dest: dest })) return;
       try {
-        playTone(c, { type: 'square', freqStart: 920, freqEnd: 540, duration: 0.025, attack: 0.002, filterFreq: 2400, gain: 0.14, dest: dest });
-        playNoise(c, { noise: 'white', filterType: 'highpass', freqStart: 2200, duration: 0.018, attack: 0.001, gain: 0.10, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: 780, freqEnd: 520, duration: 0.019, attack: 0.002, filterFreq: 1900, gain: 0.12, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1480, freqEnd: 920, q: 1.8, duration: 0.016, attack: 0.002, gain: 0.10, dest: dest });
       } catch (_) {}
     }
 
     function playRedstoneClick(high, dest) {
       var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'ui_click', { gain: 0.78, pitch: high ? 1.18 : 0.88, jitterMin: 0.97, jitterMax: 1.03, dest: dest })) return;
       try {
-        var m = high ? 1.24 : 0.88;
-        playTone(c, { type: 'square', freqStart: 1120 * m, freqEnd: 620 * m, duration: 0.022, attack: 0.001, filterFreq: 2800, gain: 0.15, dest: dest });
-        playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 2600 * m, freqEnd: 1400 * m, q: 2.0, duration: 0.02, attack: 0.001, gain: 0.12, dest: dest });
+        var m = high ? 1.20 : 0.88;
+        playTone(c, { type: 'triangle', freqStart: 920 * m, freqEnd: 580 * m, duration: 0.020, attack: 0.002, filterFreq: 2100, gain: 0.13, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1850 * m, freqEnd: 1050 * m, q: 2.0, duration: 0.018, attack: 0.002, gain: 0.10, dest: dest });
       } catch (_) {}
     }
 
@@ -1399,9 +1540,9 @@
       var open = isOpen !== false;
       if (playSampleBuffer(c, open ? 'chest_open' : 'chest_close', { gain: 0.88, dest: dest })) return;
       try {
-        playTone(c, { type: 'sawtooth', freqStart: open ? 155 : 290, freqEnd: open ? 320 : 120, duration: 0.22, attack: 0.015, filterFreq: 760, gain: 0.16, dest: dest });
-        playTone(c, { type: 'triangle', freqStart: open ? 240 : 185, freqEnd: open ? 140 : 88, duration: 0.08, delay: open ? 0.01 : 0.15, gain: 0.22, dest: dest });
-        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 580, freqEnd: 340, q: 2.2, duration: 0.16, gain: 0.12, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: open ? 175 : 260, freqEnd: open ? 290 : 145, duration: 0.22, attack: 0.015, filterFreq: 720, gain: 0.16, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: open ? 210 : 175, freqEnd: open ? 130 : 88, duration: 0.08, delay: open ? 0.01 : 0.15, filterFreq: 680, gain: 0.22, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 540, freqEnd: 320, q: 2.0, duration: 0.16, gain: 0.12, dest: dest });
       } catch (_) {}
     }
 
@@ -1553,12 +1694,12 @@
       var hasPitch = (typeof pitchMul === 'number' && isFinite(pitchMul) && pitchMul > 0);
       var pm = hasPitch ? Math.max(0.55, Math.min(2.2, pitchMul)) : 0;
       if (playSampleBuffer(c, 'xp_orb', hasPitch
-        ? { gain: 0.80, rate: pm, pitchJitter: false, dest: dest }
-        : { gain: 0.80, jitterMin: 0.85, jitterMax: 1.20, dest: dest })) return;
+        ? { gain: 0.80, pitch: pm, pitchJitter: false, dest: dest }
+        : { gain: 0.80, jitterMin: 0.88, jitterMax: 1.18, dest: dest })) return;
       try {
-        var base = 1320 * (hasPitch ? pm : rand(0.84, 1.24));
-        playTone(c, { type: 'sine', freqStart: base, freqEnd: base * 1.18, duration: 0.14, attack: 0.003, gain: 0.20, dest: dest });
-        playTone(c, { type: 'triangle', freqStart: base * 1.5, freqEnd: base * 1.72, duration: 0.11, delay: 0.012, attack: 0.003, gain: 0.09, dest: dest });
+        var base = 880 * (hasPitch ? pm : rand(0.88, 1.18));
+        playTone(c, { type: 'sine', freqStart: base, freqEnd: base * 1.004, duration: 0.24, attack: 0.004, gain: 0.19, dest: dest });
+        playTone(c, { type: 'sine', freqStart: base * 2.0, freqEnd: base * 2.0, duration: 0.14, delay: 0.006, attack: 0.004, gain: 0.06, dest: dest });
       } catch (_) {}
     }
 
@@ -1569,8 +1710,8 @@
         var notes = [523.25, 659.25, 783.99, 1046.50];
         for (var i = 0; i < notes.length; i++) {
           var d = i * 0.075, dur = i === 3 ? 0.42 : 0.22;
-          playTone(c, { type: 'triangle', freqStart: notes[i], freqEnd: notes[i] * 1.01, duration: dur, delay: d, attack: 0.008, filterFreq: 3200, gain: 0.20, dest: dest });
-          playTone(c, { type: 'sine', freqStart: notes[i] * 2, freqEnd: notes[i] * 2, duration: dur * 0.8, delay: d + 0.01, attack: 0.006, gain: 0.07, dest: dest });
+          playTone(c, { type: 'sine', freqStart: notes[i], freqEnd: notes[i] * 1.004, duration: dur, delay: d, attack: 0.008, filterFreq: 3200, gain: 0.20, dest: dest });
+          playTone(c, { type: 'sine', freqStart: notes[i] * 2, freqEnd: notes[i] * 2, duration: dur * 0.7, delay: d + 0.01, attack: 0.006, gain: 0.06, dest: dest });
         }
       } catch (_) {}
     }
@@ -1580,9 +1721,9 @@
       if (playSampleBuffer(c, 'door_open', { gain: 0.88, dest: dest })) return;
       try {
         var p = rand(0.92, 1.08);
-        playTone(c, { type: 'square', freqStart: 480 * p, freqEnd: 240 * p, duration: 0.03, attack: 0.002, filterFreq: 1400, gain: 0.14, dest: dest });
-        playTone(c, { type: 'triangle', freqStart: 195 * p, freqEnd: 112 * p, duration: 0.14, delay: 0.018, attack: 0.008, filterFreq: 720, gain: 0.25, dest: dest });
-        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 620 * p, freqEnd: 340 * p, q: 2.2, duration: 0.11, delay: 0.015, gain: 0.16, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: 780 * p, freqEnd: 520 * p, duration: 0.022, attack: 0.002, filterFreq: 1600, gain: 0.13, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: 185 * p, freqEnd: 112 * p, duration: 0.14, delay: 0.018, attack: 0.006, filterFreq: 720, gain: 0.25, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 580 * p, freqEnd: 320 * p, q: 2.0, duration: 0.11, delay: 0.015, gain: 0.16, dest: dest });
       } catch (_) {}
     }
 
@@ -1601,18 +1742,18 @@
       try {
         var now = c.currentTime, dur = 1.15;
         var lp = c.createBiquadFilter(); lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(220, now); lp.frequency.exponentialRampToValueAtTime(1650, now + dur * 0.45);
-        lp.frequency.exponentialRampToValueAtTime(260, now + dur); lp.Q.value = 4.2;
-        var e = c.createGain(); e.gain.setValueAtTime(0.0001, now); e.gain.linearRampToValueAtTime(0.24, now + 0.25); e.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-        var freqs = [110, 165.4, 221.2];
+        lp.frequency.setValueAtTime(220, now); lp.frequency.exponentialRampToValueAtTime(1150, now + dur * 0.45);
+        lp.frequency.exponentialRampToValueAtTime(260, now + dur); lp.Q.value = 1.8;
+        var e = c.createGain(); e.gain.setValueAtTime(0.0001, now); e.gain.linearRampToValueAtTime(0.22, now + 0.25); e.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        var freqs = [110, 165.0, 220.4];
         for (var i = 0; i < freqs.length; i++) {
-          var o = c.createOscillator(); o.type = i === 0 ? 'sawtooth' : 'triangle';
+          var o = c.createOscillator(); o.type = i === 0 ? 'triangle' : 'sine';
           o.frequency.setValueAtTime(freqs[i], now);
-          o.frequency.exponentialRampToValueAtTime(freqs[i] * (i === 1 ? 1.12 : 0.94), now + dur);
+          o.frequency.exponentialRampToValueAtTime(freqs[i] * (i === 1 ? 1.06 : 0.97), now + dur);
           o.connect(lp); o.start(now); o.stop(now + dur + 0.04);
         }
         lp.connect(e); connectSfxOut(e, dest);
-        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 320, freqEnd: 1200, q: 1.8, duration: 0.95, attack: 0.22, gain: 0.14, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 320, freqEnd: 1100, q: 1.8, duration: 0.95, attack: 0.22, gain: 0.14, dest: dest });
       } catch (_) {}
     }
 
@@ -1704,9 +1845,9 @@
           duration: 0.13, attack: 0.004, gain: 0.28, dest: dest
         });
         playTone(c, {
-          type: 'square',
-          freqStart: (ext ? 760 : 620) * p, freqEnd: (ext ? 420 : 320) * p,
-          duration: 0.035, delay: ext ? 0.14 : 0.01, attack: 0.002, filterFreq: 1600, gain: 0.14, dest: dest
+          type: 'triangle',
+          freqStart: (ext ? 640 : 520) * p, freqEnd: (ext ? 380 : 290) * p,
+          duration: 0.032, delay: ext ? 0.14 : 0.01, attack: 0.002, filterFreq: 1400, gain: 0.14, dest: dest
         });
       } catch (_) {}
     }
@@ -1765,7 +1906,7 @@
       if (dest === null) return;
       try {
         var p = rand(0.90, 1.12);
-        playTone(c, { type: 'sawtooth', freqStart: 520 * p, freqEnd: 135 * p, duration: 0.24, attack: 0.006, filterFreq: 1650, vibRate: 28, vibDepth: 26, gain: 0.24, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: 420 * p, freqEnd: 125 * p, duration: 0.24, attack: 0.006, filterFreq: 1350, vibRate: 18, vibDepth: 16, gain: 0.24, dest: dest });
         playTone(c, { type: 'triangle', freqStart: 168 * p, freqEnd: 54 * p, duration: 0.15, attack: 0.003, gain: 0.28, dest: dest });
         playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1850 * p, freqEnd: 420 * p, q: 1.5, duration: 0.26, attack: 0.005, gain: 0.24, dest: dest });
       } catch (_) {}
@@ -1907,31 +2048,42 @@
       } catch (_) {}
     }
 
-    function playWardenHeartbeat(dest) {
+    function playWardenHeartbeat(wxOrDest, wy, wz, angerFrac) {
       var c = readySfx(); if (!c) return;
-      if (playSampleBuffer(c, 'warden_heartbeat', { gain: 0.94, jitterMin: 0.97, jitterMax: 1.03, dest: dest })) return;
+      var dest = resolveDestOrSpatial(c, wxOrDest, wy, wz, 36);
+      if (dest === null) return;
+      var anger = (typeof angerFrac === 'number' && isFinite(angerFrac)) ? clamp(angerFrac, 0, 1) : 0.5;
+      if (playSampleBuffer(c, 'warden_heartbeat', {
+        gain: 0.80 + anger * 0.22,
+        pitch: 0.96 + anger * 0.08,
+        jitterMin: 0.98, jitterMax: 1.02, dest: dest
+      })) return;
       try {
         playTone(c, { type: 'sine', freqStart: 64, freqEnd: 30, duration: 0.18, attack: 0.008, gain: 0.44, dest: dest });
         playTone(c, { type: 'sine', freqStart: 56, freqEnd: 26, duration: 0.22, delay: 0.19, attack: 0.010, gain: 0.36, dest: dest });
       } catch (_) {}
     }
 
-    function playWardenRoar(dest) {
+    function playWardenRoar(wxOrDest, wy, wz) {
       var c = readySfx(); if (!c) return;
+      var dest = resolveDestOrSpatial(c, wxOrDest, wy, wz, 64);
+      if (dest === null) return;
       if (playSampleBuffer(c, 'warden_roar', { gain: 1.0, jitterMin: 0.94, jitterMax: 1.06, dest: dest })) return;
       try {
-        playFormant(c, { f0: 66, f0End: 38, f1: 220, f2: 620, fShift: 0.68, duration: 1.45, wave: 'sawtooth', vibRate: 12, vibDepth: 12, attack: 0.08, gain: 0.44, dest: dest });
-        playNoise(c, { noise: 'brown', filterType: 'lowpass', freqStart: 520, freqEnd: 110, q: 1.1, duration: 1.35, attack: 0.06, gain: 0.38, dest: dest });
+        playFormant(c, { f0: 66, f0End: 38, f1: 220, f2: 560, fShift: 0.68, duration: 1.45, wave: 'triangle', vibRate: 10, vibDepth: 10, attack: 0.08, lpCap: 1350, gain: 0.44, dest: dest });
+        playNoise(c, { noise: 'brown', filterType: 'lowpass', freqStart: 480, freqEnd: 110, q: 1.0, duration: 1.35, attack: 0.06, gain: 0.38, dest: dest });
       } catch (_) {}
     }
 
-    function playWardenSonicBoom(dest) {
+    function playWardenSonicBoom(wxOrDest, wy, wz) {
       var c = readySfx(); if (!c) return;
+      var dest = resolveDestOrSpatial(c, wxOrDest, wy, wz, 64);
+      if (dest === null) return;
       if (playSampleBuffer(c, 'warden_sonic_boom', { gain: 1.0, jitterMin: 0.96, jitterMax: 1.04, dest: dest })) return;
       try {
-        playTone(c, { type: 'sine', freqStart: 240, freqEnd: 1480, duration: 0.13, attack: 0.01, gain: 0.20, dest: dest });
+        playTone(c, { type: 'sine', freqStart: 240, freqEnd: 1120, duration: 0.13, attack: 0.01, gain: 0.20, dest: dest });
         playTone(c, { type: 'sine', freqStart: 145, freqEnd: 24, duration: 0.95, delay: 0.13, attack: 0.003, gain: 0.56, dest: dest });
-        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1850, freqEnd: 260, q: 3.5, duration: 1.05, delay: 0.13, attack: 0.005, gain: 0.42, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1450, freqEnd: 240, q: 2.5, duration: 1.05, delay: 0.13, attack: 0.005, gain: 0.42, dest: dest });
       } catch (_) {}
     }
 
@@ -1952,8 +2104,8 @@
         var p = rand(0.92, 1.10);
         playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 920 * p, freqEnd: 2750 * p, q: 1.7, duration: 0.14, attack: 0.008, gain: 0.18, dest: dest });
         playTone(c, { type: 'triangle', freqStart: 390 * p, freqEnd: 165 * p, duration: 0.095, attack: 0.003, gain: 0.17, dest: dest });
-        playTone(c, { type: 'square', freqStart: 1280 * p, freqEnd: 920 * p, duration: 0.018, delay: 0.075, attack: 0.001, filterFreq: 2400, gain: 0.07, dest: dest });
-        playTone(c, { type: 'square', freqStart: 1420 * p, freqEnd: 980 * p, duration: 0.018, delay: 0.11, attack: 0.001, filterFreq: 2400, gain: 0.06, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: 1280 * p, freqEnd: 920 * p, duration: 0.018, delay: 0.075, attack: 0.002, filterFreq: 2100, gain: 0.07, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: 1420 * p, freqEnd: 980 * p, duration: 0.018, delay: 0.11, attack: 0.002, filterFreq: 2100, gain: 0.06, dest: dest });
       } catch (_) {}
     }
 
@@ -2037,13 +2189,15 @@
       playToastAdvancement(true, dest);
     }
 
-    // --- 25-Mob Vocalization Engine (Real MP3 samples with procedural fallback) ---
+    // --- 25-Mob Vocalization Engine (Real MP3 samples with warm organic procedural fallback) ---
     function resolveMobClip(mobKey, ev) {
       if (mobKey === 'villager' || mobKey === 'wandering_trader') {
         return ev === 'trade' ? 'villager_trade' : 'villager_hmm';
       }
       if (mobKey === 'warden') {
         if (ev === 'heartbeat') return 'warden_heartbeat';
+        if (ev === 'shriek') return 'sculk_shriek';
+        if (ev === 'sonic_charge') return 'sculk_sensor';
         if (ev === 'sonic_boom' || ev === 'sonic' || ev === 'attack') return 'warden_sonic_boom';
         return 'warden_roar';
       }
@@ -2109,17 +2263,18 @@
         var st = spec.style;
 
         if (st === 'bone') {
-          var cnt = ev === 'death' ? 5 : ev === 'hurt' ? 3 : 2;
+          var cnt = ev === 'death' ? 5 : ev === 'hurt' ? 3 : 3;
           for (var i = 0; i < cnt; i++) {
-            playTone(c, { type: 'triangle', freqStart: rand(950, 2100) * pMul, freqEnd: rand(420, 900), duration: 0.032, delay: i * 0.038, attack: 0.001, gain: 0.17, dest: dest });
-            playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 2600 * p, freqEnd: 1500, q: 3.0, duration: 0.025, delay: i * 0.038, gain: 0.14, dest: dest });
+            playTone(c, { type: 'triangle', freqStart: rand(680, 1280) * pMul, freqEnd: rand(420, 740), duration: 0.024, delay: i * 0.044, attack: 0.002, filterFreq: 2600, gain: 0.16, dest: dest });
+            playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1850 * p, freqEnd: 1150, q: 2.6, duration: 0.022, delay: i * 0.044, gain: 0.14, dest: dest });
           }
         } else if (st === 'chitin') {
-          var taps = ev === 'attack' ? 4 : 3;
+          var taps = ev === 'attack' ? 5 : 4;
           for (var s = 0; s < taps; s++) {
-            playTone(c, { type: 'square', freqStart: spec.f0 * p * pMul * rand(0.85, 1.2), freqEnd: 280, duration: 0.028, delay: s * 0.032, filterFreq: 2400, gain: 0.14, dest: dest });
+            var dt = s * rand(0.024, 0.036);
+            playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: rand(1450, 2400) * p, freqEnd: 950, q: 2.8, duration: 0.018, delay: dt, attack: 0.002, gain: 0.15, dest: dest });
+            playTone(c, { type: 'triangle', freqStart: rand(560, 920) * p * pMul, freqEnd: 320, duration: 0.016, delay: dt, attack: 0.002, filterFreq: 1900, gain: 0.09, dest: dest });
           }
-          playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 3200 * p, freqEnd: 1400, q: 2.2, duration: 0.14, gain: 0.16, dest: dest });
         } else if (st === 'hiss') {
           if (ev === 'attack' || ev === 'ambient') {
             playFuse(dest);
@@ -2148,7 +2303,7 @@
           if (ev === 'attack') playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 1600, freqEnd: 520, q: 1.5, duration: 0.28, gain: 0.22, dest: dest });
         } else if (st === 'blaze') {
           playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 1400 * p, freqEnd: 580 * p, q: 1.6, duration: dur, gain: 0.22, dest: dest });
-          playTone(c, { type: 'sawtooth', freqStart: spec.f0 * p * pMul, freqEnd: spec.f0 * 0.62, duration: dur * 0.8, filterFreq: 1600, gain: 0.18, dest: dest });
+          playTone(c, { type: 'triangle', freqStart: spec.f0 * p * pMul, freqEnd: spec.f0 * 0.62, duration: dur * 0.8, filterFreq: 1450, gain: 0.18, dest: dest });
           playTone(c, { type: 'sine', freqStart: 1380 * p, freqEnd: 920 * p, duration: 0.16, gain: 0.10, dest: dest });
         } else if (st === 'metal') {
           playTone(c, { type: 'triangle', freqStart: spec.f0 * p * pMul, freqEnd: 46, duration: dur, gain: 0.30, dest: dest });
@@ -2164,6 +2319,7 @@
             f0: spec.f0 * p * pMul, f0End: spec.f0 * p * pMul * endRatio,
             f1: spec.f1 * p, f2: spec.f2 * p, fShift: ev === 'death' ? 0.65 : 0.86,
             duration: dur, wave: spec.wave, vibRate: spec.vibRate, vibDepth: spec.vibDepth,
+            lpCap: spec.lpCap || 1750,
             gain: st === 'chirp' ? 0.14 : 0.24, dest: dest
           });
         }
@@ -2285,6 +2441,8 @@
         case 'fishingSplash':     playFishingSplash(dest); break;
         case 'fishingReel':       playFishingReel(dest); break;
         case 'witherDeath':       playWitherDeath(dest); break;
+        case 'breakTool':         playBreakTool(dest); break;
+        case 'sonicBoom':         playWardenSonicBoom(dest); break;
         default:                  return false;
       }
       return true;
@@ -2294,11 +2452,12 @@
       var c = readySfx(); if (!c) return false;
       if (!name || typeof name !== 'string') return false;
       var o = (opts && typeof opts === 'object') ? opts : {};
-      var key = EFFECT_ALIASES[name] || name;
+      var norm = normalizeSoundName(name);
+      var key = EFFECT_ALIASES[norm] || norm;
 
       var dest = o.dest || sfxGain;
       if (!o.dest && typeof o.x === 'number' && isFinite(o.x)) {
-        var maxDist = o.maxDist || LARGE_RANGE[key] || LARGE_RANGE[name] || 28;
+        var maxDist = o.maxDist || LARGE_RANGE[key] || LARGE_RANGE[norm] || 28;
         dest = makeSpatialDest(c, o.x, o.y || 0, o.z || 0, maxDist, o.gain !== undefined ? o.gain : 1.0);
         if (dest === null) return false;
       }
@@ -2310,6 +2469,9 @@
         pitchJitter: o.pitchJitter,
         jitterMin: o.jitterMin,
         jitterMax: o.jitterMax,
+        gainJitter: o.gainJitter,
+        cooldown: o.cooldown,
+        bypassCooldown: o.bypassCooldown,
         delay: o.delay,
         loop: o.loop,
         maxDuration: o.maxDuration,
@@ -2334,8 +2496,9 @@
         if (typeof listenerYaw === 'number' && isFinite(listenerYaw)) lYaw = listenerYaw;
       }
       o = (o && typeof o === 'object') ? o : {};
-      var key = (typeof name === 'string' && EFFECT_ALIASES[name]) || name;
-      var maxDist = o.maxDist || (typeof key === 'string' && LARGE_RANGE[key]) || (typeof name === 'string' && LARGE_RANGE[name]) || 28;
+      var norm = typeof name === 'string' ? normalizeSoundName(name) : name;
+      var key = (typeof norm === 'string' && EFFECT_ALIASES[norm]) || norm;
+      var maxDist = o.maxDist || (typeof key === 'string' && LARGE_RANGE[key]) || (typeof norm === 'string' && LARGE_RANGE[norm]) || 28;
       var dest = makeSpatialDestFrom(c, wx, wy || 0, wz || 0, lx, ly, lz, lYaw, maxDist, o.gain !== undefined ? o.gain : 1.0);
       if (dest === null) return false;
 
@@ -2348,24 +2511,26 @@
       for (var i = 0; i < ks.length; i++) merged[ks[i]] = o[ks[i]];
       merged.dest = dest;
       merged.gain = 0.88;
-      return playEffect(name, merged);
+      return playEffect(norm, merged);
     }
 
     function play(name, arg) {
       if (!name || typeof name !== 'string') return false;
+      var norm = normalizeSoundName(name);
       if (typeof arg === 'string') {
-        if (name === 'step') { playStep(arg); return true; }
-        if (name === 'dig') { playDig(arg); return true; }
-        if (name === 'break') { playBreak(arg); return true; }
-        if (name === 'place') { playPlace(arg); return true; }
+        if (norm === 'step') { playStep(arg); return true; }
+        if (norm === 'dig') { playDig(arg); return true; }
+        if (norm === 'break') { playBreak(arg); return true; }
+        if (norm === 'place') { playPlace(arg); return true; }
       }
-      return playEffect(name, (arg && typeof arg === 'object') ? arg : undefined);
+      return playEffect(norm, (arg && typeof arg === 'object') ? arg : undefined);
     }
 
     function playAt(sound, wx, wy, wz, opts) {
       var c = readySfx(); if (!c) return;
       var o = opts || {};
-      var maxDist = o.maxDist || (typeof sound === 'string' && (LARGE_RANGE[sound] || LARGE_RANGE[EFFECT_ALIASES[sound]])) || 28;
+      var norm = typeof sound === 'string' ? normalizeSoundName(sound) : sound;
+      var maxDist = o.maxDist || (typeof norm === 'string' && (LARGE_RANGE[norm] || LARGE_RANGE[EFFECT_ALIASES[norm]])) || 28;
       var dest = makeSpatialDest(c, wx, wy, wz, maxDist, o.gain !== undefined ? o.gain : 1.0);
       if (dest === null) return;
 
@@ -2373,7 +2538,7 @@
         try { sound(c, dest); } catch (_) {}
         return;
       }
-      switch (sound) {
+      switch (norm) {
         case 'step':            playStep(o.material, dest); break;
         case 'dig':             playDig(o.material, dest); break;
         case 'break':           playBreak(o.material, dest); break;
@@ -2485,7 +2650,9 @@
         case 'wardenRoar':
         case 'warden_roar':     playWardenRoar(dest); break;
         case 'wardenSonicBoom':
+        case 'sonicBoom':
         case 'warden_sonic_boom': playWardenSonicBoom(dest); break;
+        case 'breakTool':       playBreakTool(dest); break;
         case 'ironGolemHit':
         case 'iron_golem_hit':  playIronGolemHit(dest); break;
         case 'fishingCast':     playFishingCast(dest); break;
@@ -2498,7 +2665,7 @@
         case 'totem':
         case 'totem_or_advancement': playToastAdvancement(!!o.isChallenge, dest); break;
         default:
-          if (!playEffect(sound, { dest: dest, gain: 0.88 })) playClick(dest);
+          if (!playEffect(norm, { dest: dest, gain: 0.88 })) playClick(dest);
           break;
       }
     }
@@ -3067,6 +3234,8 @@
       init: ensureContext,
       unlock: ensureContext,
       resume: ensureContext,
+      getCaptureStream: getCaptureStream,
+      getMediaStream: getCaptureStream,
       preloadSfx: preloadSfx,
       setSfxBasePath: setSfxBasePath,
       getSfxStatus: getSfxStatus,
@@ -3103,6 +3272,7 @@
       playStep: playStep,
       playDig: playDig,
       playBreak: playBreak,
+      playBreakTool: playBreakTool,
       playPlace: playPlace,
       playPickup: playPickup,
       playPop: playPickup,
@@ -3166,6 +3336,7 @@
       playWardenHeartbeat: playWardenHeartbeat,
       playWardenRoar: playWardenRoar,
       playWardenSonicBoom: playWardenSonicBoom,
+      playSonicBoom: playWardenSonicBoom,
       playIronGolemHit: playIronGolemHit,
       playFishingCast: playFishingCast,
       playFishingSplash: playFishingSplash,

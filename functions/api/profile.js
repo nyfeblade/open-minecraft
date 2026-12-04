@@ -247,20 +247,39 @@ function mergeBoundedStatsJson(existingJsonStr, incomingRaw) {
     next[k] = prevObj[k];
   }
   // Apply incoming keys with anti-cheat delta bounds on leaderboard stats
-  for (const k of Object.keys(incoming)) {
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+  const STAT_ALIAS_MAP = {
+    mobsKilled: 'mobsSlain',
+    bossesKilled: 'bossesDefeated'
+  };
+  for (const rawKey of Object.keys(incoming)) {
+    if (rawKey === '__proto__' || rawKey === 'constructor' || rawKey === 'prototype') continue;
+    const k = STAT_ALIAS_MAP[rawKey] || rawKey;
     if (Object.prototype.hasOwnProperty.call(STAT_CAPS, k)) {
-      next[k] = boundStatIncrease(prevObj[k], incoming[k], STAT_CAPS[k], MAX_STAT_DELTA_PER_SYNC[k]);
-    } else if (typeof incoming[k] === 'number' && Number.isFinite(incoming[k])) {
-      next[k] = Math.max(0, Math.min(100000000, Math.floor(incoming[k])));
-    } else if (typeof incoming[k] === 'string') {
-      next[k] = incoming[k].slice(0, 64);
-    } else if (typeof incoming[k] === 'boolean') {
-      next[k] = incoming[k];
+      const currentBase = Math.max(Number(prevObj[k]) || 0, Number(next[k]) || 0);
+      next[k] = boundStatIncrease(currentBase, incoming[rawKey], STAT_CAPS[k], MAX_STAT_DELTA_PER_SYNC[k]);
+    } else if (typeof incoming[rawKey] === 'number' && Number.isFinite(incoming[rawKey])) {
+      next[k] = Math.max(0, Math.min(100000000, Math.floor(incoming[rawKey])));
+    } else if (typeof incoming[rawKey] === 'string') {
+      next[k] = incoming[rawKey].slice(0, 64);
+    } else if (typeof incoming[rawKey] === 'boolean') {
+      next[k] = incoming[rawKey];
     }
   }
   const serialized = JSON.stringify(next);
   return serialized.length <= MAX_JSON_FIELD_BYTES ? serialized : (existingJsonStr || '{}');
+}
+
+function extractShopCounterFloor(shopRaw) {
+  const shop = safeJsonParse(shopRaw, null);
+  const events = (shop && typeof shop === 'object' && shop.counters && typeof shop.counters === 'object' && shop.counters.events && typeof shop.counters.events === 'object')
+    ? shop.counters.events
+    : {};
+  return {
+    blocksMined: clampInt(events.block_mine, 0, STAT_CAPS.blocksMined, 0),
+    mobsSlain: clampInt(events.mob_kill, 0, STAT_CAPS.mobsSlain, 0),
+    bossesDefeated: clampInt(events.boss_kill, 0, STAT_CAPS.bossesDefeated, 0),
+    advancements: clampInt(events.advancement, 0, STAT_CAPS.advancements, 0)
+  };
 }
 
 function normalizeFriendCode(raw) {
@@ -509,16 +528,75 @@ async function loadFriendsList(db, userId, now) {
 }
 
 async function syncUserLeaderboardRow(db, userRow, now) {
+  const playerKey = `u:${userRow.id}`;
   const stats = safeJsonParse(userRow.stats_json, {});
-  const xp = clampInt(userRow.xp, 0, MAX_XP_TOTAL, 0);
-  const level = computeLevel(xp);
+  const shopFloor = extractShopCounterFloor(userRow.shop_json);
+
+  let existing = null;
+  try {
+    existing = await db.prepare(
+      `SELECT xp, level, badge, blocks_mined, mobs_slain, bosses_defeated,
+              coins, minigame_wins, advancements
+       FROM ov_leaderboard
+       WHERE player_key = ?`
+    ).bind(playerKey).first();
+  } catch (_) {
+    existing = null;
+  }
+
+  const statBlocks = clampInt(stats.blocksMined, 0, STAT_CAPS.blocksMined, 0);
+  const statMobs = Math.max(
+    clampInt(stats.mobsSlain, 0, STAT_CAPS.mobsSlain, 0),
+    clampInt(stats.mobsKilled, 0, STAT_CAPS.mobsSlain, 0)
+  );
+  const statBosses = Math.max(
+    clampInt(stats.bossesDefeated, 0, STAT_CAPS.bossesDefeated, 0),
+    clampInt(stats.bossesKilled, 0, STAT_CAPS.bossesDefeated, 0)
+  );
+  const statWins = clampInt(stats.minigameWins, 0, STAT_CAPS.minigameWins, 0);
+  const statAdv = clampInt(stats.advancements, 0, STAT_CAPS.advancements, 0);
+
+  const blocksMined = Math.max(
+    existing ? clampInt(existing.blocks_mined, 0, STAT_CAPS.blocksMined, 0) : 0,
+    statBlocks,
+    shopFloor.blocksMined
+  );
+  const mobsSlain = Math.max(
+    existing ? clampInt(existing.mobs_slain, 0, STAT_CAPS.mobsSlain, 0) : 0,
+    statMobs,
+    shopFloor.mobsSlain
+  );
+  const bossesDefeated = Math.max(
+    existing ? clampInt(existing.bosses_defeated, 0, STAT_CAPS.bossesDefeated, 0) : 0,
+    statBosses,
+    shopFloor.bossesDefeated
+  );
+  const minigameWins = Math.max(
+    existing ? clampInt(existing.minigame_wins, 0, STAT_CAPS.minigameWins, 0) : 0,
+    statWins
+  );
+  const advancements = Math.max(
+    existing ? clampInt(existing.advancements, 0, STAT_CAPS.advancements, 0) : 0,
+    statAdv,
+    shopFloor.advancements
+  );
+  const derivedFloorXp = clampInt(
+    blocksMined + mobsSlain * 5 + bossesDefeated * 250 + minigameWins * 100,
+    0,
+    MAX_XP_TOTAL,
+    0
+  );
+  const xp = Math.max(
+    existing ? clampInt(existing.xp, 0, MAX_XP_TOTAL, 0) : 0,
+    clampInt(userRow.xp, 0, MAX_XP_TOTAL, 0),
+    derivedFloorXp
+  );
+  const level = Math.max(
+    existing ? clampInt(existing.level, 1, 10000, 1) : 1,
+    computeLevel(xp)
+  );
   const badge = computeBadge(level);
-  const blocksMined = clampInt(stats.blocksMined, 0, STAT_CAPS.blocksMined, 0);
-  const mobsSlain = clampInt(stats.mobsSlain, 0, STAT_CAPS.mobsSlain, 0);
-  const bossesDefeated = clampInt(stats.bossesDefeated, 0, STAT_CAPS.bossesDefeated, 0);
   const coins = clampInt(userRow.coins, 0, MAX_COINS_TOTAL, 0);
-  const minigameWins = clampInt(stats.minigameWins, 0, STAT_CAPS.minigameWins, 0);
-  const advancements = clampInt(stats.advancements, 0, STAT_CAPS.advancements, 0);
 
   await db.prepare(
     `INSERT INTO ov_leaderboard (
@@ -527,18 +605,18 @@ async function syncUserLeaderboardRow(db, userRow, now) {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON DUPLICATE KEY UPDATE
       username = VALUES(username),
-      xp = VALUES(xp),
-      level = VALUES(level),
+      xp = GREATEST(xp, VALUES(xp)),
+      level = GREATEST(level, VALUES(level)),
       badge = VALUES(badge),
-      blocks_mined = VALUES(blocks_mined),
-      mobs_slain = VALUES(mobs_slain),
-      bosses_defeated = VALUES(bosses_defeated),
+      blocks_mined = GREATEST(blocks_mined, VALUES(blocks_mined)),
+      mobs_slain = GREATEST(mobs_slain, VALUES(mobs_slain)),
+      bosses_defeated = GREATEST(bosses_defeated, VALUES(bosses_defeated)),
       coins = VALUES(coins),
-      minigame_wins = VALUES(minigame_wins),
-      advancements = VALUES(advancements),
+      minigame_wins = GREATEST(minigame_wins, VALUES(minigame_wins)),
+      advancements = GREATEST(advancements, VALUES(advancements)),
       updated_at = VALUES(updated_at)`
   ).bind(
-    `u:${userRow.id}`,
+    playerKey,
     userRow.id,
     userRow.username,
     xp,
@@ -657,10 +735,13 @@ async function handleProfileWrite(request, context) {
   let body;
   try {
     const text = await request.text();
-    if (text && text.length > MAX_BODY_BYTES) {
+    const byteLen = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text || '').length : (text || '').length;
+    if (byteLen > MAX_BODY_BYTES) {
       return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
     }
-    body = text && text.trim() ? JSON.parse(text) : {};
+    body = text && text.trim()
+      ? JSON.parse(text, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v))
+      : {};
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
   }

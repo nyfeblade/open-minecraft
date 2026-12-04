@@ -429,10 +429,12 @@ export async function POST(request, context) {
   let body;
   try {
     const text = await request.text();
-    if (text && text.length > MAX_BODY_BYTES) {
+    if (text && utf8ByteLength(text) > MAX_BODY_BYTES) {
       return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
     }
-    body = text && text.trim() ? JSON.parse(text) : null;
+    body = text && text.trim()
+      ? JSON.parse(text, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v))
+      : null;
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
   }
@@ -533,6 +535,22 @@ export async function POST(request, context) {
     const updatedAt = normalizeTimestamp(rawUpdatedAt, now);
 
     if (existing) {
+      const rawExpected = body.expected_updated_at !== undefined
+        ? body.expected_updated_at
+        : (body.expectedUpdatedAt !== undefined ? body.expectedUpdatedAt : body.baseUpdatedAt);
+      const expectedTs = rawExpected !== undefined && rawExpected !== null && rawExpected !== ''
+        ? normalizeTimestamp(rawExpected, now)
+        : null;
+      const serverUpdatedAt = Number(existing.updated_at) || 0;
+      if (!body.force && expectedTs !== null && expectedTs > 0 && serverUpdatedAt > expectedTs) {
+        return jsonResponse(request, {
+          ok: false,
+          conflict: true,
+          error: 'Cloud world has a newer version on the server',
+          serverWorld: formatWorldMeta(existing),
+          serverTime: now
+        }, 409);
+      }
       const createdAt = Number(existing.created_at) || normalizeTimestamp(rawCreatedAt, now);
       await db.prepare(
         `UPDATE ov_worlds

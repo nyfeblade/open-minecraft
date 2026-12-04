@@ -231,10 +231,12 @@
     var h = el.offsetHeight || 80;
     var x = (clientX || 0) + 14;
     var y = (clientY || 0) + 14;
-    if (x + w > vw - 8) x = Math.max(8, (clientX || 0) - w - 14);
-    if (y + h > vh - 8) y = Math.max(8, vh - h - 8);
-    el.style.left = x + 'px';
-    el.style.top = y + 'px';
+    if (x + w > vw - 8) x = (clientX || 0) - w - 14;
+    if (y + h > vh - 8) y = (clientY || 0) - h - 14;
+    x = Math.max(8, Math.min(Math.max(8, vw - w - 8), x));
+    y = Math.max(8, Math.min(Math.max(8, vh - h - 8), y));
+    el.style.left = Math.round(x) + 'px';
+    el.style.top = Math.round(y) + 'px';
   }
 
   function hideTooltip() {
@@ -1564,7 +1566,10 @@
 
   function scheduleStandaloneToastPump() {
     if (!standaloneToastsEnabled || typeof document === 'undefined' || typeof setInterval === 'undefined') return;
-    // Defer slightly so host ui.js tickToasts() can claim toasts if it owns #adv-toast-container
+    // Host UI owns #adv-toast-container when mounted; yield to prevent duplicate toast rendering
+    var legacyContainerNow = document.getElementById('adv-toast-container');
+    var gNow = MC.gameInstance || MC.game;
+    if (legacyContainerNow && gNow && gNow.ui) return;
     if (toastPumpTimer) return;
     var lastTime = Date.now();
     toastPumpTimer = setInterval(function () {
@@ -1573,8 +1578,7 @@
       lastTime = now;
       var legacyContainer = document.getElementById('adv-toast-container');
       var g = MC.gameInstance || MC.game;
-      if (legacyContainer && g && g.ui && g.ui._toastTickedByCaller) {
-        // Legacy UI is actively polling popToast(), stop standalone pump
+      if (legacyContainer && g && g.ui) {
         clearInterval(toastPumpTimer);
         toastPumpTimer = null;
         return;
@@ -2513,6 +2517,21 @@
       rbState.search = searchEl.value || '';
       renderRecipeBookPanel();
     });
+    searchEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        if (searchEl.value) {
+          e.preventDefault();
+          e.stopPropagation();
+          searchEl.value = '';
+          rbState.search = '';
+          renderRecipeBookPanel();
+        } else {
+          searchEl.blur();
+        }
+        return;
+      }
+      e.stopPropagation();
+    });
 
     var craftBtn = document.createElement('button');
     craftBtn.type = 'button';
@@ -2558,7 +2577,8 @@
     if (typeof document === 'undefined' || !rbState.wrapEl) return;
 
     var ctx = rbState.context || {};
-    var gridSize = ctx.gridSize === 3 ? 3 : 2;
+    var rawGridSize = typeof ctx.getGridSize === 'function' ? ctx.getGridSize() : ctx.gridSize;
+    var gridSize = rawGridSize === 3 ? 3 : 2;
     var inv = typeof ctx.getInventory === 'function' ? ctx.getInventory() : ctx.inventory;
     var craftGrid = typeof ctx.getCraftGrid === 'function' ? ctx.getCraftGrid() : ctx.craftGrid;
 
@@ -2685,7 +2705,7 @@
     btn.innerHTML = '<span class="mc-rb-book-icon"></span>';
     btn.addEventListener('click', function () {
       playUiClick();
-      toggleRecipeBook(context || rbState.context);
+      toggleRecipeBook(rbState.context || context);
     });
     rbState.toggleButtons.push(btn);
     return btn;

@@ -269,8 +269,13 @@
 
   function renderBlockCrack(gl, viewProj, bx, by, bz, breakProgressOrStage, subBoxes) {
     if (!gl || !viewProj) return false;
-    var stage = (breakProgressOrStage > 1.0 && Number.isInteger(breakProgressOrStage))
-      ? clamp(breakProgressOrStage, 0, 9)
+    if (typeof breakProgressOrStage !== 'number' || isNaN(breakProgressOrStage) || breakProgressOrStage < 0) {
+      return false;
+    }
+    // Integer values 0..9 represent discrete crack stages (matching renderer.js state.crackStage);
+    // fractional values in (0, 1) represent normalized break progress.
+    var stage = (Number.isInteger(breakProgressOrStage) && breakProgressOrStage >= 0 && breakProgressOrStage <= 9)
+      ? breakProgressOrStage
       : getCrackStage(breakProgressOrStage);
     if (stage < 0) return false;
 

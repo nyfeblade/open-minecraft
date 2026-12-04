@@ -228,7 +228,7 @@
       var status = resp.status;
       return resp.text().then(function (txt) {
         var json = txt ? safeJsonParse(txt, null) : null;
-        if (!json || typeof json !== 'object') {
+        if (!json || typeof json !== 'object' || Array.isArray(json)) {
           return { ok: false, networkError: status >= 500 || status === 0, status: status, error: 'Invalid server response' };
         }
         var out = {};
@@ -236,9 +236,11 @@
           if (Object.prototype.hasOwnProperty.call(json, k)) out[k] = json[k];
         }
         out.status = status;
-        out.networkError = false;
+        out.networkError = status === 503 || status === 502 || status === 504;
         if (out.ok !== true) out.ok = false;
         return out;
+      }).catch(function () {
+        return { ok: false, networkError: true, status: status, error: 'Failed to read server response' };
       });
     }).catch(function (err) {
       return { ok: false, networkError: true, status: 0, error: err && err.message ? err.message : 'Network error' };
@@ -472,7 +474,10 @@
 
         return post().then(function (res) {
           if (res && !res.ok && res.status === 404) {
-            return syncWorldToCloud(game).then(post);
+            return syncWorldToCloud(game).then(function (synced) {
+              if (!synced || synced.syncState === 'local-only') return res;
+              return post();
+            });
           }
           return res;
         }).then(function (res) {
@@ -480,11 +485,19 @@
             auto.uploadedHashes[worldId] = dataHash;
             auto.fingerprints[worldId] = fingerprint;
             auto.dirty = false;
+            auto.consecutiveFailures = 0;
+            auto.backoffUntil = 0;
             if (kind === 'auto' && !res.deduped) auto.lastAutoAt = Date.now();
+          } else if (kind === 'auto' && res && (res.networkError || res.status >= 500 || res.status === 429)) {
+            auto.consecutiveFailures = (auto.consecutiveFailures || 0) + 1;
+            var delay = Math.min(30 * 60 * 1000, 15000 * Math.pow(2, Math.min(6, auto.consecutiveFailures - 1)));
+            auto.backoffUntil = Date.now() + delay;
           }
           return res;
         });
       });
+    }).catch(function (err) {
+      return { ok: false, error: (err && err.message) ? err.message : 'Snapshot creation failed' };
     });
   }
 
@@ -500,6 +513,9 @@
     var now = typeof nowOverride === 'number' ? nowOverride : Date.now();
     auto.lastTickAt = now;
     if (auto.running) return Promise.resolve({ ok: true, skipped: 'busy' });
+    if (auto.backoffUntil && now < auto.backoffUntil) {
+      return Promise.resolve({ ok: true, skipped: 'backoff' });
+    }
     var game = getGame();
     if (!game || !game.world || !game.currentWorldMeta || game.isPreview) {
       return Promise.resolve({ ok: true, skipped: 'no-world' });
@@ -623,7 +639,14 @@
           delete auto.uploadedHashes[worldId];
           delete auto.fingerprints[worldId];
           if (inWorld && game && typeof game._startWorldInternal === 'function') {
-            game._startWorldInternal(finalRecord, false);
+            try {
+              game._startWorldInternal(finalRecord, false);
+            } catch (reloadErr) {
+              if (prevTimer !== null) game.autoSaveTimer = prevTimer;
+              res.reloadError = (reloadErr && reloadErr.message) ? reloadErr.message : 'Could not reload restored world';
+              res.reloaded = false;
+              return res;
+            }
           }
           if (typeof config.onRollback === 'function') {
             try { config.onRollback(finalRecord, res); } catch (_) {}
@@ -635,8 +658,12 @@
       }).catch(function (err) {
         if (inWorld && prevTimer !== null) game.autoSaveTimer = prevTimer;
         res.reloadError = err && err.message ? err.message : 'Could not reload restored world';
+        res.reloaded = false;
         return res;
       });
+    }).catch(function (err) {
+      if (inWorld && prevTimer !== null) game.autoSaveTimer = prevTimer;
+      return { ok: false, error: (err && err.message) ? err.message : 'Rollback request failed' };
     });
   }
 
@@ -1161,6 +1188,8 @@
     });
   }
 
+  var _snapEscHandler = null;
+
   function openModal(worldId, worldName) {
     var game = getGame();
     var wid = worldId || (game && game.currentWorldMeta ? game.currentWorldMeta.id : '');
@@ -1173,6 +1202,16 @@
     ui.banner = null;
     ui.confirm = null;
     ui.busy = false;
+    if (!_snapEscHandler && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      _snapEscHandler = function (ev) {
+        if (ev && ev.key === 'Escape' && ui.open) {
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          closeModal();
+        }
+      };
+      window.addEventListener('keydown', _snapEscHandler, true);
+    }
     renderModal();
     return refreshModal();
   }
@@ -1180,6 +1219,10 @@
   function closeModal() {
     ui.open = false;
     ui.confirm = null;
+    if (_snapEscHandler && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('keydown', _snapEscHandler, true);
+      _snapEscHandler = null;
+    }
     renderModal();
   }
 
@@ -1361,6 +1404,7 @@
     // Modal
     openModal: openModal,
     closeModal: closeModal,
+    isOpen: function () { return !!ui.open; },
     renderModalHtml: renderModalHtml,
     renderSnapshotRowHtml: renderSnapshotRowHtml,
     renderVisitRowHtml: renderVisitRowHtml,

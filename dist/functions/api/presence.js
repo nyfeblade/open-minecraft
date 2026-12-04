@@ -894,7 +894,7 @@ async function buildPresenceSnapshot(db, me, sinceMs, now) {
   const latestRes = await db.prepare(
     `SELECT id, sender_id, sender_username, body, filtered, read_at, created_at
      FROM ov_direct_messages
-     WHERE recipient_id = ? AND created_at > ?
+     WHERE recipient_id = ? AND created_at > ? AND read_at = 0
      ORDER BY created_at DESC
      LIMIT 20`
   ).bind(me.id, sinceMs).all();

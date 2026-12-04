@@ -1554,10 +1554,13 @@
     this._mpUnsubscribers = [];
 
     this._hoveredSlot = null;
+    this._dragState = null;
     this._lastClickTime = 0;
     this._lastClickSlotKey = '';
     this._lastClickItemId = 0;
     this._lastClickWasPickup = false;
+    this._lastToastMsg = '';
+    this._lastToastAt = 0;
 
     this._lastHearts = -1;
     this._heartFlashType = null;
@@ -2039,10 +2042,10 @@
     if (MC.PerfHighFPS && typeof MC.PerfHighFPS.getSettings === 'function') {
       var ps = MC.PerfHighFPS.getSettings();
       if (this.el.btnCycleFpsLimit) {
-        this.el.btnCycleFpsLimit.textContent = 'Max FPS: ' + (ps.fpsLimit > 0 ? (ps.fpsLimit + ' FPS') : 'Unlimited');
+        this.el.btnCycleFpsLimit.textContent = 'Max FPS: ' + (ps.maxFps > 0 ? (ps.maxFps + ' FPS') : 'Unlimited');
       }
       if (this.el.btnCycleRenderScale) {
-        this.el.btnCycleRenderScale.textContent = 'Render Scale: ' + (ps.resolutionScale > 0 ? (Math.round(ps.resolutionScale * 100) + '%') : 'Auto');
+        this.el.btnCycleRenderScale.textContent = 'Render Scale: ' + (ps.renderScale === 'auto' || !ps.renderScale ? 'Auto' : (Math.round(ps.renderScale * 100) + '%'));
       }
       if (this.el.btnToggleFrustum) {
         this.el.btnToggleFrustum.textContent = 'Frustum Culling: ' + (ps.frustumCulling !== false ? 'ON' : 'OFF');
@@ -2079,13 +2082,25 @@
   };
 
   UI.prototype.showToast = function (msg) {
-    if (!this.el.toastBanner) return;
-    this.el.toastBanner.textContent = msg;
+    if (!this.el.toastBanner || !msg) return;
+    var text = String(msg);
+    var now = Date.now();
+    if (this._lastToastMsg === text && (now - this._lastToastAt) < 1200 && this.el.toastBanner.classList.contains('visible')) {
+      if (this._toastTimer) clearTimeout(this._toastTimer);
+      var selfDup = this;
+      this._toastTimer = setTimeout(function () {
+        if (selfDup.el.toastBanner) selfDup.el.toastBanner.classList.remove('visible');
+      }, 2400);
+      return;
+    }
+    this._lastToastMsg = text;
+    this._lastToastAt = now;
+    this.el.toastBanner.textContent = text;
     this.el.toastBanner.classList.add('visible');
     if (this._toastTimer) clearTimeout(this._toastTimer);
     var self = this;
     this._toastTimer = setTimeout(function () {
-      self.el.toastBanner.classList.remove('visible');
+      if (self.el.toastBanner) self.el.toastBanner.classList.remove('visible');
     }, 2400);
   };
 
@@ -2299,6 +2314,89 @@
     }
   };
 
+  UI.prototype._isDraggableSlot = function (container, index) {
+    if (container === 'player' || container === 'craft' || container === 'chest' || container === 'offhand') return true;
+    if (container === 'furnace' && (index === 0 || index === 1)) return true;
+    return false;
+  };
+
+  UI.prototype._handleSlotDragEnter = function (container, index) {
+    var ds = this._dragState;
+    if (!ds || this.screen !== 'modal') return;
+    if (!this._isDraggableSlot(container, index)) return;
+    var key = container + ':' + index;
+    if (ds.seen[key]) return;
+
+    var slotItem = this._getSlotItem(container, index);
+    if (ds.mode === 'right') {
+      if (!this.cursorItem || this.cursorItem.count <= 0) {
+        this._dragState = null;
+        return;
+      }
+      if (!slotItem) {
+        var one = cloneItem(this.cursorItem);
+        one.count = 1;
+        this._setSlotItem(container, index, one);
+        this.cursorItem.count -= 1;
+        if (this.cursorItem.count <= 0) this.cursorItem = null;
+        ds.seen[key] = true;
+        this._afterSlotMutation();
+      } else if (canStackTogether(slotItem, this.cursorItem) && slotItem.count < maxStackOf(slotItem.id)) {
+        slotItem.count += 1;
+        this._setSlotItem(container, index, slotItem);
+        this.cursorItem.count -= 1;
+        if (this.cursorItem.count <= 0) this.cursorItem = null;
+        ds.seen[key] = true;
+        this._afterSlotMutation();
+      }
+      return;
+    }
+
+    if (ds.mode === 'left' && ds.baseCursor && ds.baseCursor.count >= 2) {
+      if (slotItem && (!canStackTogether(slotItem, ds.baseCursor) || slotItem.count >= maxStackOf(slotItem.id))) {
+        return;
+      }
+      ds.seen[key] = true;
+      ds.slots.push({
+        container: container,
+        index: index,
+        baseSlot: slotItem ? cloneItem(slotItem) : null
+      });
+      var count = ds.slots.length;
+      if (count < 2) return;
+      var total = ds.baseCursor.count;
+      var perSlot = Math.floor(total / count);
+      if (perSlot <= 0) return;
+      var maxS = maxStackOf(ds.baseCursor.id);
+      var used = 0;
+      for (var i = 0; i < count; i++) {
+        var entry = ds.slots[i];
+        var base = entry.baseSlot ? cloneItem(entry.baseSlot) : null;
+        if (!base) {
+          var put = Math.min(perSlot, maxS);
+          var placed = cloneItem(ds.baseCursor);
+          placed.count = put;
+          this._setSlotItem(entry.container, entry.index, placed);
+          used += put;
+        } else {
+          var add = Math.min(perSlot, maxS - base.count);
+          base.count += add;
+          this._setSlotItem(entry.container, entry.index, base);
+          used += add;
+        }
+      }
+      var rem = total - used;
+      if (rem > 0) {
+        var remItem = cloneItem(ds.baseCursor);
+        remItem.count = rem;
+        this.cursorItem = remItem;
+      } else {
+        this.cursorItem = null;
+      }
+      this._afterSlotMutation();
+    }
+  };
+
   UI.prototype._attachSlotEvents = function (el, container, index) {
     if (!el) return;
     var self = this;
@@ -2310,6 +2408,9 @@
     });
     el.addEventListener('mouseenter', function () {
       self._hoveredSlot = { container: container, index: index };
+      if (self._dragState) {
+        self._handleSlotDragEnter(container, index);
+      }
       var item = self._getSlotItem(container, index);
       if (item) self._showTooltip(item);
       else self._hideTooltip();
@@ -2459,10 +2560,10 @@
       this.el.btnCycleFpsLimit.addEventListener('click', function () {
         self._playClick();
         if (!MC.PerfHighFPS) return;
-        var cur = MC.PerfHighFPS.getSettings().fpsLimit || 0;
+        var cur = MC.PerfHighFPS.getSettings().maxFps || 0;
         var opts = [0, 60, 120, 144, 240];
         var next = opts[(opts.indexOf(cur) + 1) % opts.length];
-        MC.PerfHighFPS.updateSettings({ fpsLimit: next });
+        MC.PerfHighFPS.updateSettings({ maxFps: next });
         self._syncSettingsUI();
       });
     }
@@ -2470,14 +2571,17 @@
       this.el.btnCycleRenderScale.addEventListener('click', function () {
         self._playClick();
         if (!MC.PerfHighFPS) return;
-        var cur = MC.PerfHighFPS.getSettings().resolutionScale || 0;
-        var opts = [0, 1.0, 0.85, 0.75, 0.5];
+        var cur = MC.PerfHighFPS.getSettings().renderScale;
+        var opts = ['auto', 1.0, 0.85, 0.75, 0.5];
         var idx = 0;
         for (var oi = 0; oi < opts.length; oi++) {
-          if (Math.abs(opts[oi] - cur) < 0.02) { idx = oi; break; }
+          if (opts[oi] === cur || (typeof cur === 'number' && typeof opts[oi] === 'number' && Math.abs(opts[oi] - cur) < 0.02)) {
+            idx = oi;
+            break;
+          }
         }
         var next = opts[(idx + 1) % opts.length];
-        MC.PerfHighFPS.updateSettings({ resolutionScale: next });
+        MC.PerfHighFPS.updateSettings({ renderScale: next });
         self._syncSettingsUI();
       });
     }
@@ -2789,6 +2893,20 @@
       this.el.recipeSearch.addEventListener('input', function () {
         self._renderRecipeBook();
       });
+      this.el.recipeSearch.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+          if (self.el.recipeSearch.value) {
+            e.preventDefault();
+            e.stopPropagation();
+            self.el.recipeSearch.value = '';
+            self._renderRecipeBook();
+          } else {
+            self.el.recipeSearch.blur();
+          }
+          return;
+        }
+        e.stopPropagation();
+      });
     }
 
     // Death screen
@@ -2859,9 +2977,32 @@
       }
     });
 
-    // Global UI keyboard shortcuts: Escape (title options / singleplayer / account), 1-9 Hotbar Hover Swap
+    // Clear active inventory drag-distribute on mouseup / blur
+    window.addEventListener('mouseup', function () {
+      self._dragState = null;
+    });
+    window.addEventListener('blur', function () {
+      self._dragState = null;
+    });
+
+    // Global UI keyboard shortcuts: Escape (title options / singleplayer / account / overlays), 1-9 Hotbar Hover Swap
     window.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
+        if (MC.Presence && typeof MC.Presence.isInviteModalOpen === 'function' && MC.Presence.isInviteModalOpen()) {
+          e.preventDefault();
+          MC.Presence.closeInviteModal();
+          return;
+        }
+        if (MC.Snapshots && typeof MC.Snapshots.isOpen === 'function' && MC.Snapshots.isOpen()) {
+          e.preventDefault();
+          MC.Snapshots.closeModal();
+          return;
+        }
+        if (MC.Replays && typeof MC.Replays.isBrowserOpen === 'function' && MC.Replays.isBrowserOpen()) {
+          e.preventDefault();
+          MC.Replays.closeBrowser();
+          return;
+        }
         var acctModal = document.getElementById('mc-account-modal');
         if (acctModal && !acctModal.classList.contains('hidden')) {
           self.closeAccountModal();
@@ -2873,14 +3014,19 @@
           return;
         }
         if (self.screen === 'title' && self.el.pauseScreen && !self.el.pauseScreen.classList.contains('hidden')) {
+          if (self.el.pauseControls && !self.el.pauseControls.classList.contains('hidden')) {
+            self.showPauseSubView('settings');
+            return;
+          }
           self.el.pauseScreen.classList.add('hidden');
           self._optionsReturnScreen = 'pause';
           return;
         }
       }
       if (e.ctrlKey || e.altKey || e.metaKey) return;
-      var activeTag = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement.tagName : '';
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      var activeEl = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement : null;
+      var activeTag = activeEl && activeEl.tagName ? String(activeEl.tagName).toUpperCase() : '';
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || (activeEl && activeEl.isContentEditable)) return;
 
       if (self.screen !== 'modal' || !self._hoveredSlot) return;
       if (e.key >= '1' && e.key <= '9') {
@@ -3120,10 +3266,11 @@
     this._hideAllStandaloneModals();
     if (isModal && standaloneEl) standaloneEl.classList.remove('hidden');
 
-    if (this.el.deathScreen) this.el.deathScreen.classList.toggle('hidden', !isDeath);
-    if (this.el.hud) this.el.hud.classList.toggle('hidden', isTitle || modalOverTitle);
-    if (this.el.chatWrap) this.el.chatWrap.classList.toggle('hidden', isTitle || modalOverTitle);
-    if (this.el.crosshair) this.el.crosshair.classList.toggle('visible', isPlaying);
+    var replayPlaying = Boolean(MC.Replays && typeof MC.Replays.isPlaying === 'function' && MC.Replays.isPlaying());
+    if (this.el.deathScreen) this.el.deathScreen.classList.toggle('hidden', !isDeath || replayPlaying);
+    if (this.el.hud) this.el.hud.classList.toggle('hidden', isTitle || modalOverTitle || replayPlaying);
+    if (this.el.chatWrap) this.el.chatWrap.classList.toggle('hidden', isTitle || modalOverTitle || replayPlaying);
+    if (this.el.crosshair) this.el.crosshair.classList.toggle('visible', isPlaying && !replayPlaying);
 
     if (!isModal) {
       this._hideTooltip();
@@ -3575,7 +3722,12 @@
     var self = this;
     return {
       containerEl: this.el.mcRbHost || null,
-      gridSize: this.craftSize === 3 ? 3 : 2,
+      get gridSize() {
+        return self.craftSize === 3 ? 3 : 2;
+      },
+      getGridSize: function () {
+        return self.craftSize === 3 ? 3 : 2;
+      },
       getInventory: function () {
         var ctx = self._getGameCtx();
         return ctx && ctx.player ? ctx.player.inventory : null;
@@ -3625,7 +3777,7 @@
     if (MC.Advancements && typeof MC.Advancements.open === 'function') {
       this._releasePointerLockIfActive();
       if (this.screen === 'modal') {
-        this.closeModal();
+        this.closeModal({ suppressResume: true });
       }
       MC.Advancements.open(tabId || this.advancementsTab || 'story');
       return;
@@ -3685,9 +3837,11 @@
     this.openModal(tab, null);
   };
 
-  UI.prototype.closeModal = function () {
+  UI.prototype.closeModal = function (opts) {
+    var suppressResume = !!(opts && opts.suppressResume);
+    this._dragState = null;
     if (this._v4ModalActive) {
-      this.closeV4Modal();
+      this.closeV4Modal(opts);
       return;
     }
     if (this.screen !== 'modal') return;
@@ -3727,7 +3881,7 @@
     this._hideTooltip();
     this.markInventoryDirty();
     this.setScreen(returnScreen);
-    if (returnScreen === 'playing' && this.cb.onCloseOverlay) this.cb.onCloseOverlay();
+    if (!suppressResume && returnScreen === 'playing' && this.cb.onCloseOverlay) this.cb.onCloseOverlay();
   };
 
   UI.prototype._returnTempItemsToPlayer = function () {
@@ -4091,10 +4245,15 @@
           var beF = this._getBlockEntity();
           if (beF) {
             var info = getItemInfo(slotItem.id);
-            var isSmeltable = MC.SMELT_RECIPES && MC.SMELT_RECIPES[slotItem.id];
+            var isSmeltable = (MC.Furnace && typeof MC.Furnace.getSmeltResult === 'function')
+              ? !!MC.Furnace.getSmeltResult(slotItem.id)
+              : !!(MC.SMELT_RECIPES && MC.SMELT_RECIPES[slotItem.id]);
+            var fuelTimeVal = (MC.Furnace && typeof MC.Furnace.getFuelTime === 'function')
+              ? MC.Furnace.getFuelTime(slotItem.id)
+              : ((info && info.fuelTime) || 0);
             if (isSmeltable && (!beF.input || canStackTogether(beF.input, slotItem))) {
               moved = this._insertSingleFurnaceSlot(beF, 'input', slotItem);
-            } else if (info && info.fuelTime > 0 && (!beF.fuel || canStackTogether(beF.fuel, slotItem))) {
+            } else if (fuelTimeVal > 0 && (!beF.fuel || canStackTogether(beF.fuel, slotItem))) {
               moved = this._insertSingleFurnaceSlot(beF, 'fuel', slotItem);
             }
           }
@@ -4315,9 +4474,10 @@
       return;
     }
 
-    // Right Click: split stack or place 1
+    // Right Click: split stack or place 1 (plus drag-paint across subsequent slots while held)
     if (button === 2) {
       this._lastClickTime = 0;
+      this._dragState = null;
       if (!this.cursorItem) {
         if (slotItem) {
           var half = Math.ceil(slotItem.count / 2);
@@ -4328,31 +4488,40 @@
           this._setSlotItem(container, index, slotItem.count > 0 ? slotItem : null);
         }
       } else {
+        var startedRightDrag = false;
         if (!slotItem) {
           var one = cloneItem(this.cursorItem);
           one.count = 1;
           this._setSlotItem(container, index, one);
           this.cursorItem.count--;
           if (this.cursorItem.count <= 0) this.cursorItem = null;
+          startedRightDrag = true;
         } else if (canStackTogether(slotItem, this.cursorItem) && slotItem.count < maxStackOf(slotItem.id)) {
           slotItem.count++;
           this._setSlotItem(container, index, slotItem);
           this.cursorItem.count--;
           if (this.cursorItem.count <= 0) this.cursorItem = null;
+          startedRightDrag = true;
         } else {
           var tmpR = cloneItem(slotItem);
           this._setSlotItem(container, index, this.cursorItem);
           this.cursorItem = tmpR;
+        }
+        if (startedRightDrag && this.cursorItem && this.cursorItem.count > 0 && this._isDraggableSlot(container, index)) {
+          var seenR = Object.create(null);
+          seenR[container + ':' + index] = true;
+          this._dragState = { mode: 'right', seen: seenR };
         }
       }
       this._afterSlotMutation();
       return;
     }
 
-    // Left Click: double-click gather, pick up, place, stack merge, or swap
+    // Left Click: double-click gather, pick up, place, stack merge, swap, or drag-distribute
     var nowMs = Date.now();
     var slotKey = container + ':' + index;
     var isFastSecondClick = (nowMs - this._lastClickTime) < 350 && this._lastClickSlotKey === slotKey;
+    this._dragState = null;
 
     if (isFastSecondClick && this.cursorItem && maxStackOf(this.cursorItem.id) > 1 &&
         this._lastClickWasPickup && this._lastClickItemId === this.cursorItem.id && !slotItem) {
@@ -4361,6 +4530,12 @@
       this._afterSlotMutation();
       return;
     }
+
+    var preLeftDragCursor = (this.cursorItem && this.cursorItem.count >= 2 && this._isDraggableSlot(container, index) &&
+      (!slotItem || (canStackTogether(slotItem, this.cursorItem) && slotItem.count < maxStackOf(slotItem.id))))
+      ? cloneItem(this.cursorItem)
+      : null;
+    var preLeftDragSlot = preLeftDragCursor ? (slotItem ? cloneItem(slotItem) : null) : null;
 
     if (!this.cursorItem) {
       if (slotItem) {
@@ -4403,6 +4578,16 @@
       this._setSlotItem(container, index, this.cursorItem);
       this.cursorItem = tmp;
       this._lastClickTime = 0;
+    }
+    if (preLeftDragCursor) {
+      var seenL = Object.create(null);
+      seenL[slotKey] = true;
+      this._dragState = {
+        mode: 'left',
+        baseCursor: preLeftDragCursor,
+        slots: [{ container: container, index: index, baseSlot: preLeftDragSlot }],
+        seen: seenL
+      };
     }
     this._afterSlotMutation();
   };
@@ -4476,7 +4661,7 @@
 
     if (container === 'anvilOut') {
       if (!this.anvilResult || !this.anvilCanApply) return;
-      if (!hbItem) {
+      if (!hbItem && !this.cursorItem) {
         if (this._consumeAnvilResult(false)) {
           pSlots[hotIdx] = this.cursorItem;
           this.cursorItem = null;
@@ -4639,10 +4824,25 @@
 
   UI.prototype._positionTooltip = function (x, y) {
     if (!this.el.tooltip) return;
-    var tx = Math.min((window.innerWidth || 1024) - 200, x + 14);
-    var ty = Math.max(8, y - 36);
-    this.el.tooltip.style.left = tx + 'px';
-    this.el.tooltip.style.top = ty + 'px';
+    var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1024;
+    var vh = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 768;
+    var pad = 8;
+    var w = this.el.tooltip.offsetWidth || 220;
+    var h = this.el.tooltip.offsetHeight || 64;
+    var cx = Number(x) || 0;
+    var cy = Number(y) || 0;
+    var tx = cx + 14;
+    if (tx + w > vw - pad) {
+      tx = cx - w - 14;
+    }
+    tx = Math.max(pad, Math.min(Math.max(pad, vw - w - pad), tx));
+    var ty = cy - 36;
+    if (ty + h > vh - pad) {
+      ty = vh - h - pad;
+    }
+    ty = Math.max(pad, Math.min(Math.max(pad, vh - h - pad), ty));
+    this.el.tooltip.style.left = Math.round(tx) + 'px';
+    this.el.tooltip.style.top = Math.round(ty) + 'px';
   };
 
   UI.prototype._hideTooltip = function () {
@@ -5753,7 +5953,11 @@
 
   UI.prototype.updateBossBar = function (boss) {
     if (!this.el.bossBar) return;
-    if (boss && boss.hp > 0) {
+    var active = !!(boss && boss.hp > 0);
+    if (typeof document !== 'undefined' && document.body && document.body.classList) {
+      document.body.classList.toggle('ov-boss-active', active);
+    }
+    if (active) {
       var bType = String(boss.type || '').toLowerCase();
       var bName = boss.name || (bType === 'wither' ? 'Wither' : (bType === 'warden' ? 'Warden' : 'Ender Dragon'));
       var isWither = bType === 'wither' || bName.toLowerCase().indexOf('wither') !== -1;
@@ -5849,18 +6053,31 @@
     this._toastTickedByCaller = true;
     var container = this.el.advToastContainer;
     if (!container || typeof document === 'undefined') return;
+    if (!this._advStandaloneDisabled && MC.Advancements && typeof MC.Advancements.configure === 'function') {
+      this._advStandaloneDisabled = true;
+      try { MC.Advancements.configure({ standaloneToasts: false }); } catch (_) {}
+    }
     var step = (typeof dt === 'number' && isFinite(dt) && dt > 0) ? Math.min(dt, 0.25) : 0.016;
 
-    // Pop new advancement toasts (up to 3 visible concurrently, single unified stack)
+    // Pop new advancement toasts (up to 3 visible concurrently, deduplicated by id)
     if (MC.Advancements && typeof MC.Advancements.popToast === 'function') {
       while (this._activeToasts.length < 3) {
         var next = MC.Advancements.popToast();
         if (!next) break;
+        var nextKey = String(next.id || next.title || '');
+        var dup = false;
+        for (var d = 0; d < this._activeToasts.length; d++) {
+          if (this._activeToasts[d].key && this._activeToasts[d].key === nextKey) {
+            dup = true;
+            break;
+          }
+        }
+        if (dup) continue;
         var isChallenge = next.frame === 'challenge';
         var isGoal = next.frame === 'goal';
         var card = document.createElement('div');
         card.className = 'adv-toast' + (isChallenge ? ' adv-toast-challenge' : (isGoal ? ' adv-toast-goal' : ''));
-        var iconItem = makeItem(next.iconId || 1, 1);
+        var iconItem = makeItem(next.iconId || next.iconItem || 1, 1);
         var hdr = isChallenge ? 'Challenge Complete!' : (isGoal ? 'Goal Reached!' : 'Advancement Made!');
         var xpHtml = (next.xpReward && next.xpReward > 0) ? ('<div class="adv-toast-xp">+' + next.xpReward + ' XP</div>') : '';
         card.innerHTML =
@@ -5871,7 +6088,7 @@
             xpHtml +
           '</div>';
         container.appendChild(card);
-        this._activeToasts.push({ el: card, age: 0, leaving: false });
+        this._activeToasts.push({ el: card, key: nextKey, age: 0, leaving: false });
       }
     }
 
@@ -5888,6 +6105,9 @@
         this._activeToasts.splice(i, 1);
       }
     }
+    if (document.body && document.body.classList) {
+      document.body.classList.toggle('ov-adv-toast-active', this._activeToasts.length > 0);
+    }
   };
 
   UI.prototype._renderHeartsBar = function (hp, flashType, withered) {
@@ -5903,6 +6123,7 @@
 
   UI.prototype.updateHUD = function (dt, data) {
     if (!data) return;
+    if (MC.Replays && typeof MC.Replays.isPlaying === 'function' && MC.Replays.isPlaying()) return;
     this._uiTime += (dt || 0);
 
     // Environmental, Portal, Sleep & Damage Overlays
@@ -6420,10 +6641,18 @@
 
     if (user && (user.username || user.displayName)) {
       var uname = user.displayName || user.username;
+      var isOfflineAcct = user.offline === true || String(user.id || '').indexOf('local_') === 0;
       if (nameEl) nameEl.textContent = uname;
       if (subEl) {
-        subEl.textContent = 'Cloud Sync: ON' + cosTag;
-        subEl.classList.add('synced');
+        if (isOfflineAcct) {
+          subEl.textContent = 'Local-only account (NOT synced online)';
+          subEl.classList.remove('synced');
+          subEl.style.color = '#ffaa00';
+        } else {
+          subEl.textContent = 'Cloud Sync: ON' + cosTag;
+          subEl.classList.add('synced');
+          subEl.style.color = '';
+        }
       }
       if (btnEl) btnEl.textContent = 'Account';
     } else {
@@ -6431,6 +6660,7 @@
       if (subEl) {
         subEl.textContent = 'Local saves only' + cosTag;
         subEl.classList.remove('synced');
+        subEl.style.color = '';
       }
       if (btnEl) btnEl.textContent = 'Sign In / Account';
     }
@@ -6467,8 +6697,17 @@
       if (titleEl) titleEl.textContent = 'Minecraft Account';
       var pName = document.getElementById('mc-acct-profile-name');
       var pCode = document.getElementById('mc-acct-profile-code');
+      var isOfflineAcct = user.offline === true || String(user.id || '').indexOf('local_') === 0;
       if (pName) pName.textContent = user.displayName || user.username;
-      if (pCode) pCode.textContent = 'Friend Code: ' + (user.friendCode || user.id || 'OV-PLAYER');
+      if (pCode) {
+        if (isOfflineAcct) {
+          pCode.textContent = 'Local-only account (NOT synced online — sign out and register again)';
+          pCode.style.color = '#b86b00';
+        } else {
+          pCode.textContent = 'Friend Code: ' + (user.friendCode || user.id || 'OV-PLAYER');
+          pCode.style.color = '';
+        }
+      }
       var modalHead = document.getElementById('mc-acct-modal-head');
       if (modalHead) drawPixelHeadToCanvas(modalHead, this.settings && this.settings.playerSkin);
       return;
@@ -6753,7 +6992,12 @@
             return;
           }
           var user = (res && res.user) || self._getActiveAuthUser() || { username: username };
-          self._setAccountStatus((isReg ? 'Account created! Signed in as ' : 'Signed in as ') + (user.displayName || user.username) + '.', false);
+          var isOfflineRes = Boolean((res && res.online === false) || (user && (user.offline === true || String(user.id || '').indexOf('local_') === 0)));
+          if (isOfflineRes) {
+            self._setAccountStatus('Could not reach the online server. Signed in locally only (NOT synced online).', true);
+          } else {
+            self._setAccountStatus((isReg ? 'Account created! Signed in as ' : 'Signed in as ') + (user.displayName || user.username) + '.', false);
+          }
           if (pEl) pEl.value = '';
           self.refreshAccountBadge();
           self._syncAccountModalView();
@@ -7071,7 +7315,7 @@
       mpOnlineBtn._mcBound = true;
       mpOnlineBtn.addEventListener('click', function () {
         self._playClick();
-        self.closeModal();
+        self.closeModal({ suppressResume: true });
         self.openOnlineHub('play');
       });
     }
@@ -7080,7 +7324,7 @@
       mpRealmsBtn._mcBound = true;
       mpRealmsBtn.addEventListener('click', function () {
         self._playClick();
-        self.closeModal();
+        self.closeModal({ suppressResume: true });
         if (self.cb && typeof self.cb.onOpenRealms === 'function') self.cb.onOpenRealms();
         else if (MC.Realms && typeof MC.Realms.openModal === 'function') MC.Realms.openModal();
       });
@@ -7320,6 +7564,7 @@
 
   UI.prototype.setCameraMode = function (mode, label) {
     var m = ((Math.floor(mode || 0) % 3) + 3) % 3;
+    this._lastCameraMode = m;
     var shortLabels = ['1st Person', '3rd Person Back', '3rd Person Front'];
     var text = 'Camera: ' + (shortLabels[m] || '1st Person') + ' (F5)';
     if (this.el && this.el.btnPauseCamera) this.el.btnPauseCamera.textContent = text;
@@ -7417,14 +7662,15 @@
     if (this.el.v4Overlay) this.el.v4Overlay.classList.add('hidden');
   };
 
-  UI.prototype.closeV4Modal = function () {
+  UI.prototype.closeV4Modal = function (opts) {
     if (!this._v4ModalActive) return;
+    var suppressResume = !!(opts && opts.suppressResume);
     this._cleanupV4ModalMounts();
     var ret = this._v4ModalReturnScreen || 'playing';
     this._v4ModalActive = null;
     this._v4ModalReturnScreen = 'playing';
     this.setScreen(ret);
-    if (ret === 'playing' && this.cb && typeof this.cb.onCloseOverlay === 'function') {
+    if (!suppressResume && ret === 'playing' && this.cb && typeof this.cb.onCloseOverlay === 'function') {
       this.cb.onCloseOverlay();
     }
   };
@@ -7502,22 +7748,22 @@
           if (msg) self.showToast(msg);
         },
         onOpenRealms: function (realmId) {
-          self._v4ModalActive = null;
+          self.closeV4Modal({ suppressResume: true });
           if (self.cb && typeof self.cb.onOpenRealms === 'function') self.cb.onOpenRealms(realmId);
           else if (MC.Realms && typeof MC.Realms.openModal === 'function') MC.Realms.openModal();
         },
         onOpenWorldMap: function (worldId) {
-          self._v4ModalActive = null;
+          self.closeV4Modal({ suppressResume: true });
           if (self.cb && typeof self.cb.onOpenWorldMap === 'function') self.cb.onOpenWorldMap(worldId);
           else if (MC.WorldMap && typeof MC.WorldMap.openModal === 'function') MC.WorldMap.openModal(MC.gameInstance || null);
         },
         onOpenReplays: function (replayId) {
-          self._v4ModalActive = null;
+          self.closeV4Modal({ suppressResume: true });
           if (self.cb && typeof self.cb.onOpenReplays === 'function') self.cb.onOpenReplays(replayId);
           else if (MC.Replays && typeof MC.Replays.openBrowser === 'function') MC.Replays.openBrowser(MC.gameInstance || null);
         },
         onOpenPacks: function (packId) {
-          self._v4ModalActive = null;
+          self.closeV4Modal({ suppressResume: true });
           if (self.cb && typeof self.cb.onOpenPacks === 'function') self.cb.onOpenPacks(packId);
           else if (MC.Packs && typeof MC.Packs.openModal === 'function') MC.Packs.openModal(MC.gameInstance || null);
         },
@@ -7885,6 +8131,9 @@
     if (!this.el.roomHudPill) return;
     var connected = !!(mpStatus && mpStatus.connected && (mpStatus.roomCode || mpStatus.room));
     this.el.roomHudPill.classList.toggle('hidden', !connected);
+    if (typeof document !== 'undefined' && document.body && document.body.classList) {
+      document.body.classList.toggle('ov-room-pill-active', connected);
+    }
     if (!connected) return;
 
     var code = mpStatus.roomCode || mpStatus.room || 'ROOM';

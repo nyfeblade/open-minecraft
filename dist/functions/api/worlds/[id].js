@@ -442,10 +442,12 @@ export async function PUT(request, context) {
   let body;
   try {
     const text = await request.text();
-    if (text && text.length > MAX_BODY_BYTES) {
+    if (text && utf8ByteLength(text) > MAX_BODY_BYTES) {
       return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
     }
-    body = text && text.trim() ? JSON.parse(text) : null;
+    body = text && text.trim()
+      ? JSON.parse(text, (k, v) => (k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v))
+      : null;
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
   }
@@ -569,7 +571,9 @@ export async function PUT(request, context) {
         )
       : (existing.payload_encoding || 'json');
 
-    const nextUpdatedAt = clientUpdatedAt !== null ? clientUpdatedAt : now;
+    const nextUpdatedAt = clientUpdatedAt !== null
+      ? clientUpdatedAt
+      : (force ? Math.max(now, serverUpdatedAt + 1) : now);
 
     await db.prepare(
       `UPDATE ov_worlds

@@ -1002,8 +1002,14 @@
     '    lightCol = max(lightCol, vec3(1.24, 1.04, 0.78) * fPulse);',
     '  } else if (abs(layer - 66.0) < 0.5 || abs(layer - 97.0) < 0.5 || abs(layer - 177.0) < 0.5) {',
     '    lightCol = max(lightCol, vec3(1.14, 0.98, 0.74));',
-    '  } else if (abs(layer - 41.0) < 0.5 || abs(layer - 137.0) < 0.5) {',
+    '  } else if (abs(layer - 41.0) < 0.5 || abs(layer - 137.0) < 0.5 || abs(layer - 138.0) < 0.5) {',
     '    lightCol = max(lightCol, vec3(1.10, 0.95, 0.74));',
+    '  } else if (abs(layer - 215.0) < 0.5) {',
+    '    lightCol = max(lightCol, vec3(1.06, 0.88, 0.56));',
+    '  } else if (abs(layer - 221.0) < 0.5) {',
+    '    lightCol = max(lightCol, vec3(0.86, 0.64, 1.12));',
+    '  } else if (abs(layer - 224.0) < 0.5) {',
+    '    lightCol = max(lightCol, vec3(0.36, 0.92, 1.02));',
     '  } else if (abs(layer - 93.0) < 0.5 || abs(layer - 123.0) < 0.5 || abs(layer - 130.0) < 0.5) {',
     '    lightCol = max(lightCol, vec3(1.14, 0.44, 0.38));',
     '  } else if (abs(layer - 80.0) < 0.5) {',
@@ -2324,6 +2330,10 @@
     this._fovOffset = 0.0;
     this._nightVision = 0.0;
     this._lastRenderTimeSec = null;
+    this._lastViewBobEnabled = true;
+    this._actorWalkState = new Map();
+    this._sprintDustAcc = 0.0;
+    this._lastLandDipVel = 0.0;
 
     // v4 Graphics preset, handheld dynamic light & Warden Darkness state
     this._baseCanvasWidth = canvas.clientWidth || canvas.width || 1280;
@@ -2924,6 +2934,8 @@
       animPlayer.attackAnim = 0.5 + 0.45 * Math.sin(timeSec * 9.0);
       animPlayer.swingProgress = animPlayer.attackAnim;
       animPlayer.walkDist = (animPlayer.walkDist || 0) + Math.sin(timeSec * 8.5) * 0.55;
+      animPlayer.limbSwing = animPlayer.walkDist * WALK_LIMB_PER_BLOCK;
+      animPlayer.limbSwingAmount = 0.55;
       animPlayer.vx = 1.6;
     } else if (emoteKey === 'cheer') {
       dy = Math.abs(Math.sin(timeSec * 8.0)) * 0.42;
@@ -3515,7 +3527,7 @@
     var renderDist = state.renderDist || (MC.CONST ? MC.CONST.DEFAULT_RENDER_DIST : 6);
     var timeSec = state.timeSec || 0;
     var blockFlicker = 0.965 + 0.035 * Math.sin(timeSec * 7.3) * Math.sin(timeSec * 13.1);
-    var viewDist = Math.max(48.0, renderDist * 16.0);
+    var viewDist = Math.max(24.0, (renderDist - 0.35) * 16.0);
 
     if (isEnd) {
       var eZenith = [0.035, 0.018, 0.075];
@@ -3644,12 +3656,25 @@
       cloudCol = mix3(cloudCol, mix3([0.12, 0.14, 0.18], [0.58, 0.62, 0.68], dayFactor), rain * 0.78);
     }
 
-    // Fog color & distances
+    // Fog color & distances (render-distance-aware so chunk horizon blends seamlessly)
     var fogCol = horizon.slice();
     var fogStart = viewDist * (rain > 0 ? 0.38 : 0.56);
     var fogEnd = viewDist * (rain > 0 ? 0.88 : 0.98);
-
-    if (underwater === 1) {
+    if (MC.VisualPolish && typeof MC.VisualPolish.computeAtmosphericFog === 'function') {
+      var vpFog = MC.VisualPolish.computeAtmosphericFog({
+        renderDist: renderDist,
+        dimension: 'overworld',
+        dayFactor: dayFactor,
+        rain: rain,
+        underwater: underwater,
+        horizon: horizon
+      });
+      if (vpFog) {
+        fogCol = vpFog.fogCol || fogCol;
+        fogStart = vpFog.fogStart;
+        fogEnd = vpFog.fogEnd;
+      }
+    } else if (underwater === 1) {
       fogCol = [0.06, 0.27, 0.49];
       fogStart = 1.5;
       fogEnd = 22.0;
@@ -4262,26 +4287,68 @@
   };
 
   Renderer.prototype._buildFallbackPlayerParts = function (player, timeSec, lightPair) {
-    var px = player.x || 0, py = player.y || 0, pz = player.z || 0;
-    var yaw = player.yaw || 0;
-    var pitch = player.pitch || 0;
-    var walk = player.walkDist || 0;
-    var swing = Math.sin(walk * 2.4) * 0.45 * (player.onGround !== false ? 1.0 : 0.25);
+    var kin = computePlayerLimbKinematics(player, timeSec || 0);
+    var px = player.x || 0;
+    var py = (player.y || 0) + kin.bodyBounce;
+    var pz = player.z || 0;
+    var s = 0.9375;
+    var u = 1.0 / 16.0;
+    var crouch = kin.crouching ? 1 : 0;
+    var rootDrop = crouch ? (-2.0 * u) : 0;
     var parts = [];
-    var mkPart = function (offX, offY, offZ, sx, sy, sz, rx, ry, tint) {
-      var m = new Float32Array(16);
-      var cy = Math.cos(-yaw), sy2 = Math.sin(-yaw);
-      var wx = px + offX * cy + offZ * sy2;
-      var wz = pz - offX * sy2 + offZ * cy;
-      mat4BoxModel(m, [wx, py + offY, wz], [sx, sy, sz], rx, -yaw + ry, 0, null);
-      return { mat: m, skinLayer: -1, tint: tint, light: lightPair };
+    var pushBox = function (jointM, cx, cy, cz, sx, sy, sz, tint) {
+      var m = new Float32Array(jointM);
+      if (cx || cy || cz) tpMatTr(m, cx, cy, cz);
+      tpMatSc(m, sx, sy, sz);
+      parts.push({ mat: m, skinLayer: -1, tint: tint, light: lightPair });
     };
-    parts.push(mkPart(0, 1.56, 0, 0.46, 0.46, 0.46, pitch * 0.7, 0, [0.85, 0.66, 0.52, 1]));
-    parts.push(mkPart(0, 1.02, 0, 0.48, 0.68, 0.24, 0, 0, [0.18, 0.62, 0.72, 1]));
-    parts.push(mkPart(0.36, 1.02, 0, 0.22, 0.66, 0.22, -swing, 0, [0.85, 0.66, 0.52, 1]));
-    parts.push(mkPart(-0.36, 1.02, 0, 0.22, 0.66, 0.22, swing, 0, [0.85, 0.66, 0.52, 1]));
-    parts.push(mkPart(0.13, 0.35, 0, 0.22, 0.68, 0.22, swing, 0, [0.22, 0.26, 0.56, 1]));
-    parts.push(mkPart(-0.13, 0.35, 0, 0.22, 0.68, 0.22, -swing, 0, [0.22, 0.26, 0.56, 1]));
+
+    var rootM = tpMatIdent();
+    tpMatTr(rootM, px, py, pz);
+    tpMatRY(rootM, Math.PI - kin.bodyYaw);
+    tpMatSc(rootM, s, s, s);
+    if (rootDrop) tpMatTr(rootM, 0, rootDrop, 0);
+
+    // Hip-pivoted Right (-X) & Left (+X) legs
+    var rLegJ = new Float32Array(rootM);
+    tpMatTr(rLegJ, -2 * u, 12 * u, crouch ? -2 * u : 0);
+    tpMatRY(rLegJ, kin.rLegRy);
+    tpMatRX(rLegJ, kin.rLegRx);
+    pushBox(rLegJ, 0, -6 * u, 0, 4 * u, 12 * u, 4 * u, [0.22, 0.26, 0.56, 1]);
+
+    var lLegJ = new Float32Array(rootM);
+    tpMatTr(lLegJ, 2 * u, 12 * u, crouch ? -2 * u : 0);
+    tpMatRY(lLegJ, kin.lLegRy);
+    tpMatRX(lLegJ, kin.lLegRx);
+    pushBox(lLegJ, 0, -6 * u, 0, 4 * u, 12 * u, 4 * u, [0.22, 0.26, 0.56, 1]);
+
+    // Waist-pivoted Torso, Head & Shoulder-pivoted Arms
+    var upperM = new Float32Array(rootM);
+    tpMatTr(upperM, 0, 12 * u, crouch ? -1.5 * u : 0);
+    tpMatRY(upperM, kin.torsoRy);
+    tpMatRX(upperM, kin.torsoRx);
+    pushBox(upperM, 0, 6 * u, 0, 8 * u, 12 * u, 4 * u, [0.18, 0.62, 0.72, 1]);
+
+    var headJ = new Float32Array(upperM);
+    tpMatTr(headJ, 0, 12 * u, 0);
+    tpMatRY(headJ, kin.headYaw);
+    tpMatRX(headJ, -kin.headPitch - kin.torsoRx * 0.65);
+    pushBox(headJ, 0, 4 * u, 0, 8 * u, 8 * u, 8 * u, [0.85, 0.66, 0.52, 1]);
+
+    var rArmJ = new Float32Array(upperM);
+    tpMatTr(rArmJ, -6 * u, 10 * u, 0);
+    tpMatRY(rArmJ, kin.rArmRy);
+    tpMatRX(rArmJ, kin.rArmRx);
+    tpMatRZ(rArmJ, kin.rArmRz);
+    pushBox(rArmJ, 0, -4 * u, 0, 4 * u, 12 * u, 4 * u, [0.85, 0.66, 0.52, 1]);
+
+    var lArmJ = new Float32Array(upperM);
+    tpMatTr(lArmJ, 6 * u, 10 * u, 0);
+    tpMatRY(lArmJ, kin.lArmRy);
+    tpMatRX(lArmJ, kin.lArmRx);
+    tpMatRZ(lArmJ, kin.lArmRz);
+    pushBox(lArmJ, 0, -4 * u, 0, 4 * u, 12 * u, 4 * u, [0.85, 0.66, 0.52, 1]);
+
     return parts;
   };
 
@@ -4540,6 +4607,30 @@
       p.swayFreq = 1.7;
       p.fullBright = true;
       p.maxAge = cfg.maxAge || (3.0 + Math.random() * 1.8);
+    } else if (style === 'sprint_dust' || style === 'step_dust') {
+      p.style = 'sprint_dust';
+      var shade = 0.82 + Math.random() * 0.30;
+      if (cfg.color) {
+        p.color = [
+          clamp(cfg.color[0] * shade, 0, 1),
+          clamp(cfg.color[1] * shade, 0, 1),
+          clamp(cfg.color[2] * shade, 0, 1),
+          cfg.color.length > 3 ? cfg.color[3] : 0.92
+        ];
+      } else {
+        p.color = [0.56 * shade, 0.49 * shade, 0.38 * shade, 0.90];
+      }
+      p.size = cfg.size || (0.062 + Math.random() * 0.042);
+      p.gravity = -9.6;
+      p.drag = 0.93;
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.9;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (0.95 + Math.random() * 0.95);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.9;
+      p.spinX = (Math.random() - 0.5) * 8.0;
+      p.spinY = (Math.random() - 0.5) * 8.0;
+      p.spinZ = (Math.random() - 0.5) * 6.0;
+      p.fullBright = false;
+      p.maxAge = cfg.maxAge || (0.30 + Math.random() * 0.22);
     }
 
     this.particles.push(p);
@@ -4730,6 +4821,72 @@
       if (Math.random() < safeDt * 38.0) {
         this.spawnParticle('firework_trail', state.player.x, state.player.y + 0.6, state.player.z);
       }
+    }
+
+    // 5. Tactile ground block dust crumbs when sprinting or landing on solid blocks
+    if (state.player && !state.isReplayCamera && world && typeof world.getBlock === 'function' &&
+        state.player.onGround && !state.player.flying && !state.player.inWater && !state.player.inLava &&
+        !state.player.dead && !hasPlayerEffect(state.player, 'invisibility')) {
+      var pl = state.player;
+      var belowBid = world.getBlock(Math.floor(pl.x), Math.floor(pl.y - 0.1), Math.floor(pl.z));
+      var belowSolid = belowBid > 0 && (typeof world.isSolid === 'function'
+        ? world.isSolid(Math.floor(pl.x), Math.floor(pl.y - 0.1), Math.floor(pl.z))
+        : (belowBid !== 12 && belowBid !== 13));
+      if (belowSolid) {
+        var bInfo = (MC.BLOCK_DATA && MC.BLOCK_DATA[belowBid]) || null;
+        var dustCol = (bInfo && Array.isArray(bInfo.mapColor))
+          ? [bInfo.mapColor[0] / 255, bInfo.mapColor[1] / 255, bInfo.mapColor[2] / 255, 0.92]
+          : [0.54, 0.47, 0.36, 0.90];
+        var hSpd = Math.hypot(pl.vx || 0, pl.vz || 0);
+        if (pl.sprinting && hSpd > 3.2) {
+          this._sprintDustAcc = (this._sprintDustAcc || 0) + safeDt;
+          if (this._sprintDustAcc >= 0.068) {
+            this._sprintDustAcc = 0;
+            var dirX = (pl.vx || 0) / hSpd;
+            var dirZ = (pl.vz || 0) / hSpd;
+            for (var sdi = 0; sdi < 2; sdi++) {
+              this.spawnParticle('sprint_dust',
+                pl.x - dirX * 0.22 + (Math.random() - 0.5) * 0.34,
+                pl.y + 0.06,
+                pl.z - dirZ * 0.22 + (Math.random() - 0.5) * 0.34,
+                {
+                  color: dustCol,
+                  vx: -dirX * (0.65 + Math.random() * 0.85) + (Math.random() - 0.5) * 0.7,
+                  vy: 1.05 + Math.random() * 0.85,
+                  vz: -dirZ * (0.65 + Math.random() * 0.85) + (Math.random() - 0.5) * 0.7
+                }
+              );
+            }
+          }
+        } else {
+          this._sprintDustAcc = 0;
+        }
+        var curLandVel = typeof pl.landDipVel === 'number' ? pl.landDipVel : 0;
+        if (curLandVel < -1.3 && (this._lastLandDipVel || 0) >= -1.3) {
+          for (var ldi = 0; ldi < 4; ldi++) {
+            var ang = (ldi / 4) * Math.PI * 2 + Math.random() * 0.8;
+            this.spawnParticle('sprint_dust',
+              pl.x + Math.cos(ang) * 0.22,
+              pl.y + 0.05,
+              pl.z + Math.sin(ang) * 0.22,
+              {
+                color: dustCol,
+                vx: Math.cos(ang) * (0.85 + Math.random() * 0.65),
+                vy: 0.9 + Math.random() * 0.75,
+                vz: Math.sin(ang) * (0.85 + Math.random() * 0.65),
+                size: 0.075 + Math.random() * 0.035
+              }
+            );
+          }
+        }
+        this._lastLandDipVel = curLandVel;
+      } else {
+        this._sprintDustAcc = 0;
+        this._lastLandDipVel = typeof pl.landDipVel === 'number' ? pl.landDipVel : 0;
+      }
+    } else {
+      this._sprintDustAcc = 0;
+      this._lastLandDipVel = (state.player && typeof state.player.landDipVel === 'number') ? state.player.landDipVel : 0;
     }
   };
 
@@ -5105,6 +5262,16 @@
           ctx.fillText(cleanLines[dl], it.x, top + sPadY + lineH * (dl + 0.5));
         }
         ctx.restore();
+      }
+    }
+
+    // 4. Java 1.9+ Crosshair Attack Cooldown Indicator
+    if (MC.CombatPolish && typeof MC.CombatPolish.renderCrosshairIndicator === 'function' && state.player && state.player.combatPolish && !state.isReplayCamera) {
+      var cpState = typeof state.player.combatPolish.getCrosshairState === 'function'
+        ? state.player.combatPolish.getCrosshairState()
+        : null;
+      if (cpState && cpState.show) {
+        MC.CombatPolish.renderCrosshairIndicator(ctx, w * 0.5, h * 0.5, cpState, dpr);
       }
     }
   };
@@ -5661,8 +5828,22 @@
     var gl = this.gl;
     var id = offhandItem.id;
     var nvVal = this._nightVision || 0.0;
-    var bobX = typeof offhandItem.bobX === 'number' ? offhandItem.bobX : (player && player.bobX ? player.bobX : 0);
-    var bobY = typeof offhandItem.bobY === 'number' ? offhandItem.bobY : (player && player.bobY ? player.bobY : 0);
+    var viewBobOn = this._lastViewBobEnabled !== false && !(player && player.viewBobbing === false);
+    var landDip = (player && typeof player.landDip === 'number') ? player.landDip : (typeof offhandItem.landDip === 'number' ? offhandItem.landDip : 0);
+    var bobX = viewBobOn
+      ? (typeof offhandItem.handBobX === 'number'
+        ? offhandItem.handBobX
+        : (player && typeof player.handBobX === 'number'
+          ? player.handBobX * 0.85
+          : (typeof offhandItem.bobX === 'number' ? offhandItem.bobX : (player && player.bobX ? player.bobX : 0))))
+      : 0;
+    var bobY = viewBobOn
+      ? (typeof offhandItem.handBobY === 'number'
+        ? offhandItem.handBobY
+        : (player && typeof player.handBobY === 'number'
+          ? player.handBobY * 0.85
+          : (typeof offhandItem.bobY === 'number' ? offhandItem.bobY : (player && player.bobY ? player.bobY : 0))))
+      : (landDip * 3.8);
     var light = typeof offhandItem.light === 'number' ? offhandItem.light : 240;
     var hasGlint = !!(
       offhandItem.glint || offhandItem.enchanted ||
@@ -5965,6 +6146,508 @@
     return buildThirdPersonHandItemParts(heldSlot, fistFrame, 1, lightPair, isBlockingMain);
   };
 
+  var WALK_STEP_STRIDE = 1.65;
+  var WALK_LIMB_FREQ = 0.6662;
+  var WALK_LIMB_PER_BLOCK = Math.PI / (WALK_STEP_STRIDE * WALK_LIMB_FREQ);
+  var SPRINT_FOV_BOOST_DEG = 9.0;
+
+  function wrapAngleRad(a) {
+    var twoPi = Math.PI * 2;
+    return (((a + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
+  }
+
+  // Authentic Java Edition hip- & shoulder-pivoted biped limb kinematics
+  function computePlayerLimbKinematics(playerObj, timeSec) {
+    playerObj = playerObj || {};
+    var t = timeSec || 0;
+    var vx = playerObj.vx || 0;
+    var vy = playerObj.vy || 0;
+    var vz = playerObj.vz || 0;
+    var speed = Math.hypot(vx, vz);
+    var sprinting = !!playerObj.sprinting;
+    var crouching = !!(playerObj.sneaking || playerObj.crouching);
+    var swimming = !!(playerObj.swimming || (playerObj.inWater && speed > 0.3));
+    var riding = !!(playerObj.ridingBoat || playerObj.ridingMinecart || playerObj.riding || playerObj.inBoat || playerObj.inMinecart);
+    var gliding = !!(playerObj.gliding || playerObj.isGliding);
+    var flying = !!playerObj.flying;
+    var onGround = playerObj.onGround !== undefined ? !!playerObj.onGround : true;
+    var airBlend = typeof playerObj.airBlend === 'number'
+      ? clamp(playerObj.airBlend, 0, 1)
+      : ((!onGround && !flying && !swimming && !gliding && !riding) ? 1.0 : 0.0);
+
+    var limbSwing;
+    if (typeof playerObj.limbSwing === 'number' && isFinite(playerObj.limbSwing)) {
+      limbSwing = playerObj.limbSwing;
+    } else if (typeof playerObj.walkDist === 'number' && isFinite(playerObj.walkDist)) {
+      limbSwing = playerObj.walkDist * WALK_LIMB_PER_BLOCK;
+    } else if (typeof playerObj.bobPhase === 'number' && isFinite(playerObj.bobPhase)) {
+      limbSwing = playerObj.bobPhase / WALK_LIMB_FREQ;
+    } else if (typeof playerObj.walkPhase === 'number' && isFinite(playerObj.walkPhase)) {
+      limbSwing = playerObj.walkPhase / WALK_LIMB_FREQ;
+    } else {
+      limbSwing = t * (sprinting ? 14.0 : 10.5);
+    }
+
+    var limbSwingAmount;
+    if (typeof playerObj.limbSwingAmount === 'number' && isFinite(playerObj.limbSwingAmount)) {
+      limbSwingAmount = clamp(playerObj.limbSwingAmount, 0, 1.15);
+    } else if (flying || riding || gliding) {
+      limbSwingAmount = 0;
+    } else if (!onGround && !swimming) {
+      limbSwingAmount = 0;
+    } else if (crouching) {
+      limbSwingAmount = clamp((speed / 1.55) * 0.36, 0, 0.42);
+    } else if (sprinting) {
+      limbSwingAmount = clamp(speed / 5.612, 0, 1.0);
+    } else {
+      limbSwingAmount = clamp((speed / 4.317) * 0.76, 0, 0.85);
+    }
+
+    var stridePhase = limbSwing * WALK_LIMB_FREQ;
+    var legCos = Math.cos(stridePhase);
+    var strideSinAbs = Math.abs(Math.sin(stridePhase));
+
+    // Legs pivot strictly from hip joints in opposite phase
+    var rLegRx = legCos * 1.4 * limbSwingAmount;
+    var lLegRx = -legCos * 1.4 * limbSwingAmount;
+    var rLegRy = 0;
+    var lLegRy = 0;
+
+    // Graceful mid-air tuck/stride blend when airborne/jumping
+    if (airBlend > 0.001 && !riding && !gliding && !swimming && !flying) {
+      var airTuck = clamp(-vy * 0.04, -0.18, 0.22);
+      var airDamp = 1.0 - airBlend * 0.65;
+      rLegRx = rLegRx * airDamp + (airTuck - 0.14) * airBlend;
+      lLegRx = lLegRx * airDamp + (airTuck + 0.14) * airBlend;
+    }
+
+    var idleSway = Math.sin(t * 2.4) * 0.04;
+    var idleRoll = Math.cos(t * 1.8) * 0.025;
+    // Arms counter-swing from shoulder joints opposite the legs
+    var rArmRx = -legCos * 1.0 * limbSwingAmount + idleSway;
+    var lArmRx = legCos * 1.0 * limbSwingAmount - idleSway;
+    var rArmRy = 0;
+    var lArmRy = 0;
+    var rArmRz = -0.05 - idleRoll;
+    var lArmRz = 0.05 + idleRoll;
+
+    var torsoRx = (crouching ? 0.45 : 0) + ((sprinting && !crouching) ? 0.12 * limbSwingAmount : 0);
+    var torsoRy = 0;
+    var bodyBounce = (!riding && !swimming && !gliding && !flying)
+      ? (strideSinAbs * (crouching ? 0.02 : 0.05) * limbSwingAmount * (1.0 - airBlend))
+      : 0;
+
+    var yaw = playerObj.yaw || 0;
+    var bodyYaw = playerObj.bodyYaw !== undefined ? playerObj.bodyYaw : yaw;
+    var headYaw = clamp(wrapAngleRad(bodyYaw - yaw), -1.1, 1.1);
+    var headPitch = clamp(playerObj.pitch || 0, -1.45, 1.45);
+
+    var heldSlot = extractThirdPersonHeldSlot(playerObj);
+    var heldId = heldSlot ? (heldSlot.id || 0) : 0;
+    var offSlot = extractThirdPersonOffhandSlot(playerObj);
+    var offId = offSlot ? (offSlot.id || 0) : 0;
+    var shieldId = (MC.ITEMS && MC.ITEMS.SHIELD !== undefined) ? MC.ITEMS.SHIELD : 187;
+    var blockingMain = !!(playerObj.isBlocking && playerObj.blockingHand === 'main');
+    var blockingOff = !!(offId === shieldId && playerObj.isBlocking && playerObj.blockingHand !== 'main');
+    var attack = clamp(playerObj.attackAnim || playerObj.swingProgress || 0, 0, 1);
+    var bowCharge = clamp(playerObj.bowCharge || 0, 0, 1);
+    var eating = (playerObj.eatingTimer || 0) > 0;
+
+    if (riding) {
+      rLegRx = -1.28; lLegRx = -1.28; rLegRy = -0.22; lLegRy = 0.22;
+      rArmRx = -0.55; lArmRx = -0.55;
+      torsoRx = 0;
+    } else if (gliding) {
+      var gWave = Math.sin(t * 6.0) * 0.04;
+      rLegRx = 0.08 + gWave; lLegRx = 0.08 - gWave;
+      rArmRx = -0.22; lArmRx = -0.22;
+      rArmRz = -0.18; lArmRz = 0.18;
+    } else if (swimming) {
+      var swimPh = Math.sin(t * 7.5);
+      rLegRx = swimPh * 0.55; lLegRx = -swimPh * 0.55;
+      rArmRx = -2.2 + Math.cos(t * 5.5) * 0.5;
+      lArmRx = -2.2 - Math.cos(t * 5.5) * 0.5;
+    }
+
+    if (heldId > 0) {
+      rArmRx = rArmRx * 0.5 - 0.28;
+    }
+    if (bowCharge > 0) {
+      rArmRx = -Math.PI * 0.5 - headPitch;
+      rArmRy = -0.12;
+      lArmRx = -Math.PI * 0.5 - headPitch + 0.1;
+      lArmRy = 0.55;
+    } else {
+      if (blockingMain) {
+        rArmRx = -0.88;
+        rArmRy = 0.52;
+      } else if (eating) {
+        rArmRx = -1.15 + Math.sin(t * 28) * 0.12;
+        rArmRy = 0.48;
+      } else if (attack > 0) {
+        var sArc = Math.sin(attack * Math.PI);
+        rArmRx -= sArc * 1.45;
+        rArmRy += sArc * 0.45;
+        torsoRy -= sArc * 0.22;
+      }
+      if (!riding && !swimming && !gliding) {
+        if (blockingOff) {
+          lArmRx = -0.86;
+          lArmRy = -0.56;
+        } else if (offId === shieldId) {
+          lArmRx = lArmRx * 0.45 - 0.22;
+        } else if (offId > 0) {
+          lArmRx = lArmRx * 0.5 - 0.26;
+        }
+      }
+    }
+
+    return {
+      limbSwing: limbSwing,
+      limbSwingAmount: limbSwingAmount,
+      stridePhase: stridePhase,
+      airBlend: airBlend,
+      rLegRx: rLegRx,
+      lLegRx: lLegRx,
+      rLegRy: rLegRy,
+      lLegRy: lLegRy,
+      rArmRx: rArmRx,
+      rArmRy: rArmRy,
+      rArmRz: rArmRz,
+      lArmRx: lArmRx,
+      lArmRy: lArmRy,
+      lArmRz: lArmRz,
+      torsoRx: torsoRx,
+      torsoRy: torsoRy,
+      bodyBounce: bodyBounce,
+      bodyYaw: bodyYaw,
+      headYaw: headYaw,
+      headPitch: headPitch,
+      crouching: crouching,
+      sprinting: sprinting,
+      riding: riding,
+      swimming: swimming,
+      gliding: gliding,
+      blockingOff: blockingOff
+    };
+  }
+
+  // First-person camera view bobbing, grounded landing impact dip, micro-roll & FOV feel
+  function computeFirstPersonCameraFeel(state, solvedCam, fovOffset) {
+    state = state || {};
+    var settings = state.settings || {};
+    var player = state.player || null;
+    var cameraMode = (player && typeof player.cameraMode === 'number')
+      ? player.cameraMode
+      : (typeof state.cameraMode === 'number' ? state.cameraMode : 0);
+    var isReplay = !!state.isReplayCamera;
+    var isFirstPerson = (cameraMode === 0 && !isReplay);
+    var viewBobEnabled = isFirstPerson && settings.viewBobbing !== false && !(player && player.viewBobbing === false);
+
+    var bobX = (viewBobEnabled && player && typeof player.bobX === 'number') ? player.bobX : 0;
+    var bobY = (viewBobEnabled && player && typeof player.bobY === 'number') ? player.bobY : 0;
+    var bobRoll = (viewBobEnabled && player && typeof player.bobRoll === 'number') ? player.bobRoll : 0;
+    var landDip = (isFirstPerson && player && typeof player.landDip === 'number') ? player.landDip : 0;
+
+    var basePos = (solvedCam && solvedCam.camPos) ? solvedCam.camPos : [0, 0, 0];
+    var right = (solvedCam && solvedCam.right) ? solvedCam.right.slice() : [1, 0, 0];
+    var up = (solvedCam && solvedCam.up) ? solvedCam.up.slice() : [0, 1, 0];
+    var forward = (solvedCam && solvedCam.forward) ? solvedCam.forward.slice() : [0, 0, -1];
+
+    var camPos = [
+      basePos[0] + right[0] * bobX,
+      basePos[1] + bobY + landDip,
+      basePos[2] + right[2] * bobX
+    ];
+
+    var baseFov = state.fovDeg || 70;
+    var portalAlpha = clamp(typeof state.portalAlpha === 'number' ? state.portalAlpha : 0, 0, 1);
+    var timeSec = state.timeSec || 0;
+    var portalFovWobble = portalAlpha > 0.001 ? Math.sin(timeSec * 3.4) * 5.5 * portalAlpha : 0.0;
+    var combatPolish = player && player.combatPolish ? player.combatPolish : null;
+    var effectiveBaseFov = (combatPolish && typeof combatPolish.getEffectiveFov === 'function')
+      ? combatPolish.getEffectiveFov(baseFov)
+      : baseFov;
+    var fovDeg = clamp(effectiveBaseFov + (fovOffset || 0) + portalFovWobble, 30.0, 115.0);
+
+    return {
+      camPos: camPos,
+      right: right,
+      up: up,
+      forward: forward,
+      bobX: bobX,
+      bobY: bobY,
+      bobRoll: bobRoll,
+      landDip: landDip,
+      fovDeg: fovDeg,
+      viewBobEnabled: viewBobEnabled
+    };
+  }
+
+  Renderer.computePlayerLimbKinematics = computePlayerLimbKinematics;
+  Renderer.computeFirstPersonCameraFeel = computeFirstPersonCameraFeel;
+
+  // Displacement-driven stride tracking for remote multiplayer players and replay actors
+  Renderer.prototype._resolveActorLocomotion = function (actor, dt, actorKey) {
+    if (!actor || typeof actor.x !== 'number') return actor;
+    if (typeof actor.limbSwing === 'number' && typeof actor.limbSwingAmount === 'number') {
+      return actor;
+    }
+    if (!this._actorWalkState) this._actorWalkState = new Map();
+    var key = String(actorKey || actor.peerId || actor.id || 'actor');
+    var st = this._actorWalkState.get(key);
+    var safeDt = (dt && dt > 0) ? clamp(dt, 0.001, 0.1) : 0.016;
+    var curYaw = actor.yaw || 0;
+    if (!st) {
+      st = {
+        x: actor.x || 0,
+        y: actor.y || 0,
+        z: actor.z || 0,
+        walkDist: typeof actor.walkDist === 'number' ? actor.walkDist : 0,
+        limbSwing: 0,
+        limbSwingAmount: 0,
+        bodyYaw: actor.bodyYaw !== undefined ? actor.bodyYaw : curYaw,
+        airBlend: 0
+      };
+      this._actorWalkState.set(key, st);
+    } else {
+      var dx = (actor.x || 0) - st.x;
+      var dy = (actor.y || 0) - st.y;
+      var dz = (actor.z || 0) - st.z;
+      var horizDist = Math.hypot(dx, dz);
+      if (horizDist > 4.0) {
+        dx = 0; dz = 0; horizDist = 0;
+        st.bodyYaw = actor.bodyYaw !== undefined ? actor.bodyYaw : curYaw;
+      }
+      var horizSpeed = horizDist / safeDt;
+      var vyEst = typeof actor.vy === 'number' ? actor.vy : (dy / safeDt);
+      var grounded = actor.onGround !== undefined
+        ? !!actor.onGround
+        : (!actor.flying && !actor.gliding && Math.abs(vyEst) < 2.0);
+      var crouching = !!(actor.sneaking || actor.crouching);
+      var sprinting = !!actor.sprinting || (!crouching && horizSpeed > 4.8);
+
+      if (grounded && !actor.flying && !actor.gliding && !actor.ridingBoat && !actor.ridingMinecart && horizDist > 1e-4) {
+        st.walkDist += horizDist;
+      } else if (actor.inWater && !actor.flying && horizDist > 1e-4) {
+        st.walkDist += horizDist * 0.65;
+      }
+      st.limbSwing = st.walkDist * WALK_LIMB_PER_BLOCK;
+
+      var targetAmt = 0;
+      if (grounded && !actor.flying && !actor.gliding && !actor.ridingBoat && !actor.ridingMinecart && horizSpeed > 0.08) {
+        if (crouching) {
+          targetAmt = clamp((horizSpeed / 1.55) * 0.36, 0, 0.42);
+        } else if (sprinting) {
+          targetAmt = clamp(0.78 + Math.max(0, (horizSpeed - 4.317) / 1.295) * 0.22, 0.78, 1.0);
+        } else {
+          targetAmt = clamp((horizSpeed / 4.317) * 0.76, 0, 0.85);
+        }
+      }
+      var dampRate = (targetAmt > st.limbSwingAmount) ? 14.0 : (grounded ? 11.0 : 8.5);
+      st.limbSwingAmount += (targetAmt - st.limbSwingAmount) * (1.0 - Math.exp(-dampRate * safeDt));
+      if (targetAmt === 0 && st.limbSwingAmount < 1e-4) st.limbSwingAmount = 0;
+
+      var targetAir = (!grounded && !actor.flying && !actor.inWater && !actor.gliding && !actor.ridingBoat && !actor.ridingMinecart) ? 1.0 : 0.0;
+      st.airBlend += (targetAir - st.airBlend) * (1.0 - Math.exp(-10.0 * safeDt));
+      if (targetAir === 0 && st.airBlend < 1e-4) st.airBlend = 0;
+
+      if (horizDist > 0.002 && !actor.flying) {
+        var moveYaw = Math.atan2(dx, -dz);
+        var relMove = wrapAngleRad(moveYaw - curYaw);
+        var targetBodyYaw = Math.abs(relMove) > Math.PI * 0.65 ? wrapAngleRad(moveYaw + Math.PI) : moveYaw;
+        st.bodyYaw = wrapAngleRad(st.bodyYaw + wrapAngleRad(targetBodyYaw - st.bodyYaw) * (1.0 - Math.exp(-10.0 * safeDt)));
+      } else {
+        var hd = wrapAngleRad(curYaw - st.bodyYaw);
+        if (Math.abs(hd) > 0.72) {
+          var ex = hd - (hd > 0 ? 0.72 : -0.72);
+          st.bodyYaw = wrapAngleRad(st.bodyYaw + ex * (1.0 - Math.exp(-12.0 * safeDt)));
+        }
+      }
+      var clampedHd = wrapAngleRad(curYaw - st.bodyYaw);
+      if (clampedHd > 1.05) st.bodyYaw = wrapAngleRad(curYaw - 1.05);
+      else if (clampedHd < -1.05) st.bodyYaw = wrapAngleRad(curYaw + 1.05);
+
+      st.x = actor.x || 0;
+      st.y = actor.y || 0;
+      st.z = actor.z || 0;
+    }
+
+    return Object.assign({}, actor, {
+      walkDist: st.walkDist,
+      limbSwing: st.limbSwing,
+      limbSwingAmount: st.limbSwingAmount,
+      bodyYaw: st.bodyYaw,
+      airBlend: st.airBlend,
+      vx: actor.vx !== undefined ? actor.vx : 0,
+      vz: actor.vz !== undefined ? actor.vz : 0
+    });
+  };
+
+  // Apply hip- & shoulder-pivoted biped walking pose to MC.Models.buildPlayerParts output
+  Renderer.prototype._applyThirdPersonWalkPose = function (parts, playerObj, timeSec, isSlim) {
+    var kin = computePlayerLimbKinematics(playerObj, timeSec);
+    var rightArmMat = null;
+    var leftArmMat = null;
+    var rLegMat = null;
+    var lLegMat = null;
+
+    if (!parts || parts.length === 0 || kin.riding || kin.gliding || kin.swimming) {
+      if (parts) {
+        for (var fi = 0; fi < parts.length; fi++) {
+          var fp = parts[fi];
+          if (!fp || !fp.uvBox || typeof fp.skinLayer !== 'number') continue;
+          var isSkin = (fp.skinLayer >= 0 && fp.skinLayer <= 3) || fp.skinLayer === this._customPlayerSkinLayer || fp.skinLayer >= 50;
+          if (!isSkin) continue;
+          if (!rightArmMat && fp.uvBox[0] === 40 && fp.uvBox[1] === 16 && fp.uvBox[3] === 12) rightArmMat = fp.mat;
+          else if (!leftArmMat && fp.uvBox[0] === 32 && fp.uvBox[1] === 48 && fp.uvBox[3] === 12) leftArmMat = fp.mat;
+          else if (!rLegMat && fp.uvBox[0] === 0 && fp.uvBox[1] === 16 && fp.uvBox[3] === 12) rLegMat = fp.mat;
+          else if (!lLegMat && fp.uvBox[0] === 16 && fp.uvBox[1] === 48 && fp.uvBox[3] === 12) lLegMat = fp.mat;
+        }
+      }
+      return { rightArmMat: rightArmMat, leftArmMat: leftArmMat, rLegMat: rLegMat, lLegMat: lLegMat, kinematics: kin };
+    }
+
+    var s = 0.9375;
+    var px = 1.0 / 16.0;
+    var armW = isSlim ? 3 : 4;
+    var shoulderX = (4 + armW * 0.5) * px;
+    var crouch = kin.crouching ? 1 : 0;
+    var rootDrop = crouch ? (-2.0 * px) : 0;
+
+    var rootM = tpMatIdent();
+    tpMatTr(rootM, playerObj.x || 0, (playerObj.y || 0) + kin.bodyBounce, playerObj.z || 0);
+    tpMatRY(rootM, Math.PI - kin.bodyYaw);
+    tpMatSc(rootM, s, s, s);
+    if (rootDrop) tpMatTr(rootM, 0, rootDrop, 0);
+
+    // Hip joints (exact top of each 12px leg box)
+    var rLegJoint = new Float32Array(rootM);
+    tpMatTr(rLegJoint, -2 * px, 12 * px, crouch ? (-2.0 * px) : 0);
+    tpMatRY(rLegJoint, kin.rLegRy);
+    tpMatRX(rLegJoint, kin.rLegRx);
+
+    var lLegJoint = new Float32Array(rootM);
+    tpMatTr(lLegJoint, 2 * px, 12 * px, crouch ? (-2.0 * px) : 0);
+    tpMatRY(lLegJoint, kin.lLegRy);
+    tpMatRX(lLegJoint, kin.lLegRx);
+
+    var buildLegBox = function (jointM, cyPx, wPx, hPx, dPx, infPx) {
+      var m = new Float32Array(jointM);
+      tpMatTr(m, 0, cyPx * px, 0);
+      tpMatSc(m, (wPx + infPx * 2) * px, (hPx + infPx * 2) * px, (dPx + infPx * 2) * px);
+      return m;
+    };
+    rLegMat = buildLegBox(rLegJoint, -6, 4, 12, 4, 0);
+    lLegMat = buildLegBox(lLegJoint, -6, 4, 12, 4, 0);
+
+    // Waist-pivoted upper body (torso, head, shoulders & folded elytra)
+    var upperM = new Float32Array(rootM);
+    tpMatTr(upperM, 0, 12 * px, crouch ? (-1.5 * px) : 0);
+    tpMatRY(upperM, kin.torsoRy);
+    tpMatRX(upperM, kin.torsoRx);
+
+    var headJoint = new Float32Array(upperM);
+    tpMatTr(headJoint, 0, 12 * px, 0);
+    tpMatRY(headJoint, kin.headYaw);
+    tpMatRX(headJoint, -kin.headPitch - kin.torsoRx * 0.65);
+
+    var rArmJoint = new Float32Array(upperM);
+    tpMatTr(rArmJoint, -shoulderX, 10 * px, 0);
+    tpMatRY(rArmJoint, kin.rArmRy);
+    tpMatRX(rArmJoint, kin.rArmRx);
+    tpMatRZ(rArmJoint, kin.rArmRz);
+
+    var lArmJoint = new Float32Array(upperM);
+    tpMatTr(lArmJoint, shoulderX, 10 * px, 0);
+    tpMatRY(lArmJoint, kin.lArmRy);
+    tpMatRX(lArmJoint, kin.lArmRx);
+    tpMatRZ(lArmJoint, kin.lArmRz);
+
+    rightArmMat = buildLegBox(rArmJoint, -4, armW, 12, 4, 0);
+    leftArmMat = buildLegBox(lArmJoint, -4, armW, 12, 4, 0);
+
+    var elytraSkin = (MC.SKINS && MC.SKINS.ELYTRA !== undefined) ? MC.SKINS.ELYTRA : 41;
+    var elytraIdx = 0;
+
+    for (var pi = 0; pi < parts.length; pi++) {
+      var pt = parts[pi];
+      if (!pt || !pt.uvBox) continue;
+      var ub = pt.uvBox;
+      var sl = typeof pt.skinLayer === 'number' ? pt.skinLayer : -1;
+      var isArmor = (sl >= 4 && sl <= 6);
+
+      if (ub[0] === 0 && ub[1] === 16 && ub[3] === 12) {
+        // Right leg / leggings / boots
+        if (isArmor) {
+          var rOrigH = Math.hypot(pt.mat[4], pt.mat[5], pt.mat[6]);
+          pt.mat = rOrigH < 0.48
+            ? buildLegBox(rLegJoint, -9.5, 4, 5, 4, 0.85)
+            : buildLegBox(rLegJoint, -12 * 0.38, 4, 12 * 0.72, 4, 0.55);
+        } else {
+          pt.mat = rLegMat;
+        }
+      } else if (ub[0] === 16 && ub[1] === 48 && ub[3] === 12) {
+        // Left leg / leggings / boots
+        if (isArmor) {
+          var lOrigH = Math.hypot(pt.mat[4], pt.mat[5], pt.mat[6]);
+          pt.mat = lOrigH < 0.48
+            ? buildLegBox(lLegJoint, -9.5, 4, 5, 4, 0.85)
+            : buildLegBox(lLegJoint, -12 * 0.38, 4, 12 * 0.72, 4, 0.55);
+        } else {
+          pt.mat = lLegMat;
+        }
+      } else if (ub[0] === 16 && ub[1] === 16 && ub[2] === 8 && ub[3] === 12) {
+        // Torso / chestplate
+        pt.mat = buildLegBox(upperM, 6, 8, 12, 4, isArmor ? 0.85 : 0);
+      } else if (ub[0] === 16 && ub[1] === 24 && ub[2] === 8 && ub[3] === 4) {
+        // Waist leggings band
+        pt.mat = buildLegBox(upperM, 2, 8, 4, 4, 0.55);
+      } else if (ub[0] === 0 && ub[1] === 0 && ub[2] === 8 && ub[3] === 8) {
+        // Head / helmet
+        pt.mat = buildLegBox(headJoint, 4, 8, 8, 8, isArmor ? 0.9 : 0);
+      } else if (ub[0] === 32 && ub[1] === 0 && ub[2] === 8 && ub[3] === 8) {
+        // Hat overlay
+        pt.mat = buildLegBox(headJoint, 4, 8, 8, 8, 0.5);
+      } else if (ub[0] === 40 && ub[1] === 16 && ub[3] === 12) {
+        // Right arm / right chestplate sleeve
+        pt.mat = isArmor ? buildLegBox(rArmJoint, -4, armW, 12, 4, 0.8) : rightArmMat;
+      } else if (ub[0] === 32 && ub[1] === 48 && ub[3] === 12) {
+        // Left arm / left chestplate sleeve
+        pt.mat = isArmor ? buildLegBox(lArmJoint, -4, armW, 12, 4, 0.8) : leftArmMat;
+      } else if (sl === elytraSkin) {
+        // Folded Elytra wing mounted on upper back
+        var eSide = (elytraIdx % 2 === 0) ? -1 : 1;
+        elytraIdx++;
+        var eSwing = Math.abs(Math.cos(kin.stridePhase) * kin.limbSwingAmount);
+        var wRx = 0.22 + crouch * 0.34 + eSwing * 0.08;
+        var wRy = 0.10;
+        var wRz = 0.18 + crouch * 0.14 + Math.sin((timeSec || 0) * 2.2) * 0.02;
+        var em = new Float32Array(upperM);
+        tpMatTr(em, eSide * 1.5 * px, 11.5 * px, -2.5 * px);
+        tpMatRY(em, eSide * wRy);
+        tpMatRX(em, wRx);
+        tpMatRZ(em, eSide * wRz);
+        if (eSide < 0) {
+          tpMatRY(em, Math.PI);
+          tpMatTr(em, 4.5 * px, -9.5 * px, 1.0 * px);
+        } else {
+          tpMatTr(em, 4.5 * px, -9.5 * px, -1.0 * px);
+        }
+        tpMatSc(em, 10 * px, 20 * px, 2 * px);
+        pt.mat = em;
+      }
+    }
+
+    return {
+      rightArmMat: rightArmMat,
+      leftArmMat: leftArmMat,
+      rLegMat: rLegMat,
+      lLegMat: lLegMat,
+      kinematics: kin
+    };
+  };
+
   // Compute left-arm shoulder pose for 3rd-person offhand item/shield and sync the left arm mesh in parts
   Renderer.prototype._applyThirdPersonOffhandArmPose = function (parts, playerObj, timeSec, isSlim) {
     var leftArmMat = null;
@@ -5983,61 +6666,29 @@
     var offSlot = extractThirdPersonOffhandSlot(playerObj);
     if (!offSlot || !offSlot.id) return leftArmMat;
 
-    var vx = playerObj.vx || 0, vz = playerObj.vz || 0;
-    var speed = Math.hypot(vx, vz);
-    var sprinting = !!playerObj.sprinting;
-    var crouching = !!(playerObj.sneaking || playerObj.crouching);
-    var swimming = !!(playerObj.swimming || (playerObj.inWater && speed > 0.3));
-    var riding = !!(playerObj.ridingBoat || playerObj.riding || playerObj.inBoat || playerObj.inMinecart);
-    var gliding = !!(playerObj.gliding || playerObj.isGliding);
-    if (swimming || gliding || riding) return leftArmMat;
-
-    var id = offSlot.id;
-    var shieldId = (MC.ITEMS && MC.ITEMS.SHIELD !== undefined) ? MC.ITEMS.SHIELD : 187;
-    var isShield = (id === shieldId);
-    var blockingOff = !!(isShield && playerObj.isBlocking && playerObj.blockingHand !== 'main');
-    var bowCharge = clamp(playerObj.bowCharge || 0, 0, 1);
-    if (bowCharge > 0) return leftArmMat;
-
-    var amp = clamp(speed * (sprinting ? 0.22 : 0.25), 0, sprinting ? 1.15 : 0.85);
-    var phase = playerObj.walkDist !== undefined ? playerObj.walkDist * 2.2 : (playerObj.bobPhase !== undefined ? playerObj.bobPhase : (timeSec || 0) * (sprinting ? 11 : 8));
-    var sw = Math.sin(phase) * amp;
-    var bodyYaw = playerObj.bodyYaw !== undefined ? playerObj.bodyYaw : (playerObj.yaw || 0);
-    var idleSway = Math.sin((timeSec || 0) * 2.4) * 0.04;
-    var attack = clamp(playerObj.attackAnim || playerObj.swingProgress || 0, 0, 1);
-    var torsoRy = (attack > 0 && !playerObj.isBlocking && !((playerObj.eatingTimer || 0) > 0)) ? (-Math.sin(attack * Math.PI) * 0.22) : 0;
-
-    var lArmRx = sw * 0.8 - idleSway;
-    var lArmRy = 0;
-    var lArmRz = 0.04;
-    if (blockingOff) {
-      lArmRx = -0.86;
-      lArmRy = -0.56;
-    } else if (isShield) {
-      lArmRx = lArmRx * 0.45 - 0.22;
-    } else {
-      lArmRx = lArmRx * 0.5 - 0.26;
-    }
+    var kin = computePlayerLimbKinematics(playerObj, timeSec);
+    if (kin.swimming || kin.gliding || kin.riding) return leftArmMat;
+    if (clamp(playerObj.bowCharge || 0, 0, 1) > 0) return leftArmMat;
 
     var s = 0.9375;
     var px = 1.0 / 16.0;
     var armW = isSlim ? 3 : 4;
     var shoulderX = (4 + armW * 0.5) * px;
-    var torsoRx = (crouching ? 0.45 : 0) + (sprinting ? 0.14 : 0);
-    var rootDrop = crouching ? (-2.0 * px) : 0;
+    var crouch = kin.crouching ? 1 : 0;
+    var rootDrop = crouch ? (-2.0 * px) : 0;
 
     var baseM = tpMatIdent();
-    tpMatTr(baseM, playerObj.x || 0, playerObj.y || 0, playerObj.z || 0);
-    tpMatRY(baseM, Math.PI - bodyYaw);
+    tpMatTr(baseM, playerObj.x || 0, (playerObj.y || 0) + kin.bodyBounce, playerObj.z || 0);
+    tpMatRY(baseM, Math.PI - kin.bodyYaw);
     tpMatSc(baseM, s, s, s);
     if (rootDrop) tpMatTr(baseM, 0, rootDrop, 0);
-    tpMatTr(baseM, 0, 12 * px, crouching ? (-1.5 * px) : 0);
-    tpMatRY(baseM, torsoRy);
-    tpMatRX(baseM, torsoRx);
+    tpMatTr(baseM, 0, 12 * px, crouch ? (-1.5 * px) : 0);
+    tpMatRY(baseM, kin.torsoRy);
+    tpMatRX(baseM, kin.torsoRx);
     tpMatTr(baseM, shoulderX, 10 * px, 0);
-    tpMatRY(baseM, lArmRy);
-    tpMatRX(baseM, lArmRx);
-    tpMatRZ(baseM, lArmRz);
+    tpMatRY(baseM, kin.lArmRy);
+    tpMatRX(baseM, kin.lArmRx);
+    tpMatRZ(baseM, kin.lArmRz);
 
     var newArmMat = new Float32Array(baseM);
     tpMatTr(newArmMat, 0, -4 * px, 0);
@@ -6048,7 +6699,6 @@
         var pt = parts[pi];
         if (!pt || !pt.uvBox || pt.uvBox[0] !== 32 || pt.uvBox[1] !== 48 || pt.uvBox[3] !== 12) continue;
         if (typeof pt.skinLayer === 'number' && pt.skinLayer >= 4 && pt.skinLayer <= 6) {
-          // Left chestplate armor sleeve (inflate: 0.8)
           var armorM = new Float32Array(baseM);
           tpMatTr(armorM, 0, -4 * px, 0);
           tpMatSc(armorM, (armW + 1.6) * px, 13.6 * px, 5.6 * px);
@@ -6076,49 +6726,26 @@
     if (leftArmMat) {
       fistFrame = buildThirdPersonFistFrame(leftArmMat);
     } else {
-      var vx = playerObj.vx || 0, vz = playerObj.vz || 0;
-      var speed = Math.hypot(vx, vz);
-      var sprinting = !!playerObj.sprinting;
-      var crouching = !!(playerObj.sneaking || playerObj.crouching);
-      var riding = !!(playerObj.ridingBoat || playerObj.riding || playerObj.inBoat || playerObj.inMinecart);
-      var amp = clamp(speed * (sprinting ? 0.22 : 0.25), 0, sprinting ? 1.15 : 0.85);
-      var phase = playerObj.walkDist !== undefined ? playerObj.walkDist * 2.2 : (playerObj.bobPhase !== undefined ? playerObj.bobPhase : (timeSec || 0) * (sprinting ? 11 : 8));
-      var sw = Math.sin(phase) * amp;
-      var bodyYaw = playerObj.bodyYaw !== undefined ? playerObj.bodyYaw : (playerObj.yaw || 0);
-      var idleSway = Math.sin((timeSec || 0) * 2.4) * 0.04;
-
-      var lArmRx = sw * 0.8 - idleSway;
-      var lArmRy = 0;
-      var lArmRz = 0.04;
-      if (riding) {
-        lArmRx = -0.55;
-      } else if (blockingOff) {
-        lArmRx = -0.86;
-        lArmRy = -0.56;
-      } else if (isShield) {
-        lArmRx = lArmRx * 0.45 - 0.22;
-      } else {
-        lArmRx = lArmRx * 0.5 - 0.26;
-      }
-
+      var kinOff = computePlayerLimbKinematics(playerObj, timeSec);
       var s = 0.9375;
       var px = 1.0 / 16.0;
       var armW = isSlim ? 3 : 4;
       var shoulderX = (4 + armW * 0.5) * px;
-      var torsoRx = (crouching && !riding) ? 0.45 : (sprinting ? 0.14 : 0);
-      var rootDrop = (crouching && !riding) ? (-2.0 * px) : 0;
+      var crouch = (kinOff.crouching && !kinOff.riding) ? 1 : 0;
+      var rootDrop = crouch ? (-2.0 * px) : 0;
 
       var armM = tpMatIdent();
-      tpMatTr(armM, playerObj.x || 0, (playerObj.y || 0) + (riding ? 0.18 : 0), playerObj.z || 0);
-      tpMatRY(armM, Math.PI - bodyYaw);
+      tpMatTr(armM, playerObj.x || 0, (playerObj.y || 0) + (kinOff.riding ? 0.18 : kinOff.bodyBounce), playerObj.z || 0);
+      tpMatRY(armM, Math.PI - kinOff.bodyYaw);
       tpMatSc(armM, s, s, s);
       if (rootDrop) tpMatTr(armM, 0, rootDrop, 0);
-      tpMatTr(armM, 0, 12 * px, (crouching && !riding) ? (-1.5 * px) : 0);
-      tpMatRX(armM, torsoRx);
+      tpMatTr(armM, 0, 12 * px, crouch ? (-1.5 * px) : 0);
+      tpMatRY(armM, kinOff.torsoRy);
+      tpMatRX(armM, kinOff.torsoRx);
       tpMatTr(armM, shoulderX, 10 * px, 0);
-      tpMatRY(armM, lArmRy);
-      tpMatRX(armM, lArmRx);
-      tpMatRZ(armM, lArmRz);
+      tpMatRY(armM, kinOff.lArmRy);
+      tpMatRX(armM, kinOff.lArmRx);
+      tpMatRZ(armM, kinOff.lArmRz);
       tpMatTr(armM, 0, -4 * px, 0);
       tpMatSc(armM, armW * px, 12 * px, 4 * px);
       fistFrame = buildThirdPersonFistFrame(armM);
@@ -6145,8 +6772,22 @@
     var nvVal = this._nightVision || 0.0;
     var swing = heldItem && typeof heldItem.swingProgress === 'number' ? clamp(heldItem.swingProgress, 0, 1) : 0;
     if (swing === 0 && player && typeof player.attackAnim === 'number') swing = clamp(player.attackAnim, 0, 1);
-    var bobX = heldItem && typeof heldItem.bobX === 'number' ? heldItem.bobX : 0;
-    var bobY = heldItem && typeof heldItem.bobY === 'number' ? heldItem.bobY : 0;
+    var viewBobOn = this._lastViewBobEnabled !== false && !(player && player.viewBobbing === false);
+    var landDip = (player && typeof player.landDip === 'number') ? player.landDip : (heldItem && typeof heldItem.landDip === 'number' ? heldItem.landDip : 0);
+    var bobX = viewBobOn
+      ? (heldItem && typeof heldItem.handBobX === 'number'
+        ? heldItem.handBobX
+        : (player && typeof player.handBobX === 'number'
+          ? player.handBobX
+          : (heldItem && typeof heldItem.bobX === 'number' ? heldItem.bobX : 0)))
+      : 0;
+    var bobY = viewBobOn
+      ? (heldItem && typeof heldItem.handBobY === 'number'
+        ? heldItem.handBobY
+        : (player && typeof player.handBobY === 'number'
+          ? player.handBobY
+          : (heldItem && typeof heldItem.bobY === 'number' ? heldItem.bobY : 0)))
+      : (landDip * 4.5);
     var equipBob = (heldItem && typeof heldItem.equipBob === 'number')
       ? heldItem.equipBob
       : (player && typeof player.equipBob === 'number' ? player.equipBob : 0);
@@ -6172,14 +6813,33 @@
     // Optional first-person arm rig from MC.Models when bare-handed (or when rig supplies skinned arm)
     if (id === 0) {
       if (MC.Models && typeof MC.Models.buildFirstPersonRig === 'function' && this.skinAtlas) {
-        var fpPlayer = player || {
-          swingProgress: swing,
-          attackAnim: swing,
-          equipBob: equipBob,
-          bobPhase: 0,
-          vx: 0,
-          vz: 0
-        };
+        var fpPlayer;
+        if (player) {
+          var canBareBob = viewBobOn && player.onGround !== false && !player.flying;
+          var syncedPhase = typeof player.bobPhase === 'number'
+            ? (player.bobPhase - Math.PI * 0.5)
+            : (typeof player.walkPhase === 'number' ? (player.walkPhase - Math.PI * 0.5) : 0);
+          var bareSpeedScale = canBareBob ? (typeof player.walkAmp === 'number' ? player.walkAmp * 4.5 : Math.hypot(player.vx || 0, player.vz || 0)) : 0;
+          fpPlayer = Object.assign({}, player, {
+            bobPhase: syncedPhase,
+            vx: bareSpeedScale,
+            vz: 0
+          });
+        } else {
+          var replayBobOn = state.viewBobbing !== false;
+          var replayBobPhase = (typeof state.walkPhase === 'number' && isFinite(state.walkPhase))
+            ? (state.walkPhase - Math.PI * 0.5)
+            : 0;
+          var replayMoveSpd = replayBobOn && typeof state.walkAmp === 'number' ? state.walkAmp * 4.5 : 0;
+          fpPlayer = {
+            swingProgress: swing,
+            attackAnim: swing,
+            equipBob: equipBob,
+            bobPhase: replayBobPhase,
+            vx: replayMoveSpd,
+            vz: 0
+          };
+        }
         var activeArmModel = (player && player.armModel) ||
           (MC.SkinStudio && typeof MC.SkinStudio.getArmModel === 'function' ? MC.SkinStudio.getArmModel() : 'classic');
         var rigSkinKey = activeArmModel === 'slim' ? 'alex' : (skinName || 'steve');
@@ -6196,8 +6856,12 @@
             fogEnd: 2000.0
           };
           var lpArm = [(light >> 4) & 15, light & 15];
+          var bareLandShift = landDip * 0.42;
           for (var ai = 0; ai < rig.armParts.length; ai++) {
             if (!rig.armParts[ai].light) rig.armParts[ai].light = lpArm;
+            if (bareLandShift && rig.armParts[ai].mat) {
+              rig.armParts[ai].mat[13] += bareLandShift;
+            }
           }
           if (this._hasCustomPlayerSkin) {
             this._remapPlayerSkinParts(rig.armParts, this._customPlayerSkinLayer);
@@ -6431,7 +7095,7 @@
     var effectiveBaseFov = (combatPolish && typeof combatPolish.getEffectiveFov === 'function')
       ? combatPolish.getEffectiveFov(baseFov)
       : baseFov;
-    var targetFovOffset = (state.sprinting ? 7.0 : 0.0) - (combatPolish ? 0.0 : (14.0 * bowCharge));
+    var targetFovOffset = (state.sprinting ? SPRINT_FOV_BOOST_DEG : 0.0) - (combatPolish ? 0.0 : (14.0 * bowCharge));
     if (dt === null || dt <= 0) {
       this._fovOffset = targetFovOffset;
     } else {
@@ -6457,18 +7121,18 @@
       this._nightVision += (targetNV - this._nightVision) * nvBlend;
     }
 
-    var portalFovWobble = portalAlpha > 0.001 ? Math.sin(timeSec * 3.4) * 5.5 * portalAlpha : 0.0;
-    var fovDeg = clamp(effectiveBaseFov + this._fovOffset + portalFovWobble, 30.0, 115.0);
-    var fovRad = (fovDeg * Math.PI) / 180;
-
     // F5 / V 3-mode camera (0: FP, 1: 3P Back w/ raycast clamp, 2: 3P Front w/ raycast clamp)
     var solvedCam = computeThirdPersonCamera(eyePos, yaw, pitch, cameraMode, state.world);
-    var camPos = solvedCam.camPos;
-    var forward = solvedCam.forward;
-    var right = solvedCam.right;
-    var up = solvedCam.up;
+    var camFeel = computeFirstPersonCameraFeel(state, solvedCam, this._fovOffset);
+    this._lastViewBobEnabled = camFeel.viewBobEnabled;
+    var fovDeg = camFeel.fovDeg;
+    var fovRad = (fovDeg * Math.PI) / 180;
+    var camPos = camFeel.camPos;
+    var forward = camFeel.forward;
+    var right = camFeel.right;
+    var up = camFeel.up;
 
-    // Apply directional ±6° camera roll on damage hits (MC.CombatPolish) + Nether Portal sway
+    // Apply directional ±6° camera roll on damage hits (MC.CombatPolish) + walking micro-roll + Nether Portal sway
     var damageRollRad = 0.0;
     if (combatPolish && typeof combatPolish.getDamageCameraState === 'function') {
       var camDmg = combatPolish.getDamageCameraState();
@@ -6479,6 +7143,7 @@
       damageRollRad = 0.20 * Math.tanh(damageTilt * 1.4);
     }
     var rollRad = damageRollRad
+      + camFeel.bobRoll
       + (portalAlpha > 0.001 ? Math.cos(timeSec * 2.7) * 0.035 * portalAlpha : 0.0);
     if (Math.abs(rollRad) > 1e-5) {
       var cr = Math.cos(rollRad), sr = Math.sin(rollRad);
@@ -6889,9 +7554,16 @@
       }
 
       // Crisp wireframe selection outline matching exact block bounding box(es)
+      var selCol = [0.05, 0.05, 0.05, 0.72];
+      if (MC.VisualPolish && typeof MC.VisualPolish.computeSelectionOutlineColor === 'function') {
+        var selLight = (world && typeof world.getLight === 'function') ? world.getLight(bx, by, bz) : 240;
+        var selSky = (selLight >> 4) & 15;
+        var selBlk = selLight & 15;
+        selCol = MC.VisualPolish.computeSelectionOutlineColor(selSky, selBlk, atmo.dayFactor, targetBlockId);
+      }
       gl.useProgram(this.lineProg.program);
       gl.bindVertexArray(this.wireCube.vao);
-      gl.uniform4f(this.lineProg.u.uColor, 0.05, 0.05, 0.05, 0.72);
+      gl.uniform4f(this.lineProg.u.uColor, selCol[0], selCol[1], selCol[2], selCol[3]);
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(false);
       gl.enable(gl.BLEND);
@@ -7097,9 +7769,10 @@
         var rp = remotePlayers[rpi2];
         if (!rp || typeof rp.x !== 'number') continue;
         var rpLight = this._sampleLightPair(state.world, rp.x, rp.y + 1.0, rp.z);
-        var rpObj = rp;
-        if (rp.bobPhase === undefined && rp.walkPhase !== undefined) {
-          rpObj = Object.assign({}, rp, { bobPhase: rp.walkPhase });
+        var rpPeerKey = rp.peerId || rp.id || null;
+        var rpObj = this._resolveActorLocomotion(rp, dt, rpPeerKey ? ('remote_' + rpPeerKey) : ('remote_' + rpi2));
+        if (rpObj.bobPhase === undefined && rpObj.walkPhase !== undefined) {
+          rpObj = Object.assign({}, rpObj, { bobPhase: rpObj.walkPhase });
         }
         var rpEmote = this._preparePlayerEmote(rpObj, timeSec);
         var rpAnimForModels = rpEmote.animPlayer;
@@ -7111,19 +7784,9 @@
           ? MC.Models.buildPlayerParts(rpAnimForModels, timeSec, rpLight, rp.skin || 'steve')
           : this._buildFallbackPlayerParts(rpAnimForModels, timeSec, rpLight);
         var rpIsSlim = rp.armModel === 'slim' || rp.skin === 'alex';
-        var rpRightArmMat = null;
-        if (rpParts) {
-          for (var rrai = 0; rrai < rpParts.length; rrai++) {
-            var rrp = rpParts[rrai];
-            if (rrp && rrp.uvBox && rrp.uvBox[0] === 40 && rrp.uvBox[1] === 16 && rrp.uvBox[3] === 12 &&
-                typeof rrp.skinLayer === 'number' && rrp.skinLayer >= 0 && rrp.skinLayer <= 3) {
-              rpRightArmMat = rrp.mat;
-              break;
-            }
-          }
-        }
-        var rpLeftArmMat = this._applyThirdPersonOffhandArmPose(rpParts, rpEmote.animPlayer, timeSec, rpIsSlim);
-        var rpPeerKey = rp.peerId || rp.id || null;
+        var rpPose = this._applyThirdPersonWalkPose(rpParts, rpEmote.animPlayer, timeSec, rpIsSlim);
+        var rpRightArmMat = rpPose.rightArmMat;
+        var rpLeftArmMat = rpPose.leftArmMat;
         if (rpParts && rpPeerKey && this._remoteSkinLayers.has(String(rpPeerKey))) {
           var rpSkinSlot = this._remoteSkinLayers.get(String(rpPeerKey));
           rpSkinSlot.lastUsed = ++this._remoteSkinUseSeq;
@@ -7169,7 +7832,8 @@
     if ((cameraMode === 1 || cameraMode === 2) && state.player && !state.playerPartsIncluded) {
       var plInvisible = hasPlayerEffect(state.player, 'invisibility');
       var plLight = this._sampleLightPair(state.world, state.player.x, state.player.y + 1.0, state.player.z);
-      var plEmote = this._preparePlayerEmote(state.player, timeSec);
+      var plTracked = this._resolveActorLocomotion(state.player, dt, 'local_player');
+      var plEmote = this._preparePlayerEmote(plTracked, timeSec);
       var plArmModel = (state.player && state.player.armModel) ||
         (MC.SkinStudio && typeof MC.SkinStudio.getArmModel === 'function' ? MC.SkinStudio.getArmModel() : 'classic');
       var plIsSlim = plArmModel === 'slim' || String(skinName || '').toLowerCase() === 'alex';
@@ -7182,18 +7846,9 @@
       var pParts = (MC.Models && typeof MC.Models.buildPlayerParts === 'function')
         ? MC.Models.buildPlayerParts(plAnimForModels, timeSec, plLight, plBuildSkin)
         : (plInvisible ? [] : this._buildFallbackPlayerParts(plAnimForModels, timeSec, plLight));
-      var plRightArmMat = null;
-      if (pParts) {
-        for (var prai = 0; prai < pParts.length; prai++) {
-          var prp = pParts[prai];
-          if (prp && prp.uvBox && prp.uvBox[0] === 40 && prp.uvBox[1] === 16 && prp.uvBox[3] === 12 &&
-              typeof prp.skinLayer === 'number' && prp.skinLayer >= 0 && prp.skinLayer <= 3) {
-            plRightArmMat = prp.mat;
-            break;
-          }
-        }
-      }
-      var plLeftArmMat = this._applyThirdPersonOffhandArmPose(pParts, plEmote.animPlayer, timeSec, plIsSlim);
+      var plPose = this._applyThirdPersonWalkPose(pParts, plEmote.animPlayer, timeSec, plIsSlim);
+      var plRightArmMat = plPose.rightArmMat;
+      var plLeftArmMat = plPose.leftArmMat;
       if (pParts && this._hasCustomPlayerSkin) {
         this._remapPlayerSkinParts(pParts, this._customPlayerSkinLayer);
         this._appendSkinOverlayParts(pParts, this._customPlayerSkinPixels, this._customPlayerSkinLayer);

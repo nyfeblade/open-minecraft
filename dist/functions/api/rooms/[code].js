@@ -3,10 +3,11 @@
 
 const ROOM_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 const SIGNAL_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const RELAY_TTL_MS = 2 * 60 * 1000; // 2 minutes
-const PEER_STALE_MS = 90 * 1000; // 90 seconds (3x 30s heartbeat)
+const RELAY_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const PEER_STALE_MS = 5 * 60 * 1000; // 5 minutes (safe across background-tab timer throttling)
 const DEFAULT_MAX_PLAYERS = 8;
 const MAX_ALLOWED_PLAYERS = 32;
+const MAX_ROOM_BLOCK_DIFFS = 500;
 const VALID_DIMENSIONS = new Set(['overworld', 'nether', 'end']);
 const VALID_MODES = new Set([
   'survival',
@@ -19,7 +20,7 @@ const VALID_MODES = new Set([
   'hardcore'
 ]);
 const VALID_SIGNAL_TYPES = new Set(['offer', 'answer', 'ice', 'peer_join', 'peer_leave', 'renegotiate']);
-const MAX_RELAY_BATCH = 20;
+const MAX_RELAY_BATCH = 40;
 const MAX_RELAY_EVENT_BYTES = 16384; // 16 KB per event
 const MAX_SIGNAL_PAYLOAD_BYTES = 65536; // 64 KB per signal
 const MAX_BODY_BYTES = 262144; // 256 KB request body cap
@@ -216,11 +217,213 @@ function makeSignalId(now) {
 }
 
 function nextRelayEventId(now) {
-  const randByte = randomBytes(2);
-  const jitter = ((randByte[0] << 8) | randByte[1]) % 500;
-  const candidate = now * 1000 + jitter;
-  lastRelayId = candidate > lastRelayId ? candidate : lastRelayId + 1;
+  // Strictly monotonic ID (no random jitter that could reorder concurrent events)
+  const base = now * 1000;
+  lastRelayId = base > lastRelayId ? base : lastRelayId + 1;
   return lastRelayId;
+}
+
+function clampFinite(val, min, max, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return n < min ? min : (n > max ? max : n);
+}
+
+function round3(n) {
+  return Math.round(n * 1000) / 1000;
+}
+
+function round4(n) {
+  return Math.round(n * 10000) / 10000;
+}
+
+function sanitizePlayerState(raw, now) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const x = clampFinite(raw.x, -30000000, 30000000, NaN);
+  const y = clampFinite(raw.y, -256, 512, NaN);
+  const z = clampFinite(raw.z, -30000000, 30000000, NaN);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+
+  const armor = [0, 0, 0, 0];
+  if (Array.isArray(raw.a)) {
+    for (let i = 0; i < 4; i++) {
+      const aid = Number(raw.a[i]);
+      armor[i] = Number.isFinite(aid) && aid > 0 ? Math.min(4095, Math.floor(aid)) : 0;
+    }
+  }
+
+  return {
+    x: round3(x),
+    y: round3(y),
+    z: round3(z),
+    vx: round3(clampFinite(raw.vx, -60, 60, 0)),
+    vy: round3(clampFinite(raw.vy, -80, 80, 0)),
+    vz: round3(clampFinite(raw.vz, -60, 60, 0)),
+    yaw: round4(clampFinite(raw.yaw, -100, 100, 0)),
+    pitch: round4(clampFinite(raw.pitch, -3.2, 3.2, 0)),
+    dim: normalizeDimension(raw.dim || raw.dimension),
+    wp: round3(clampFinite(raw.wp, -1e6, 1e6, 0)),
+    sw: round3(clampFinite(raw.sw, 0, 1, 0)),
+    sn: raw.sn ? 1 : 0,
+    sp: raw.sp ? 1 : 0,
+    og: raw.og === 0 || raw.og === false ? 0 : 1,
+    gl: raw.gl ? 1 : 0,
+    fl: raw.fl ? 1 : 0,
+    iw: raw.iw ? 1 : 0,
+    h: Math.max(0, Math.min(4095, Math.floor(clampFinite(raw.h, 0, 4095, 0)))),
+    hg: raw.hg ? 1 : 0,
+    a: armor,
+    ag: Math.floor(clampFinite(raw.ag, 0, 15, 0)) & 15,
+    seq: Math.max(0, Math.floor(clampFinite(raw.seq, 0, 2147483647, 0))),
+    ts: Number.isFinite(Number(raw.ts)) ? Math.floor(Number(raw.ts)) : now,
+    updatedAt: now
+  };
+}
+
+function sanitizeCosmeticsObj(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  const keys = Object.keys(raw);
+  const cap = Math.min(keys.length, 24);
+  for (let i = 0; i < cap; i++) {
+    const k = keys[i];
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const v = raw[k];
+    if (typeof v === 'string') out[k.slice(0, 48)] = v.slice(0, 256);
+    else if (typeof v === 'number' && Number.isFinite(v)) out[k.slice(0, 48)] = v;
+    else if (typeof v === 'boolean') out[k.slice(0, 48)] = v;
+  }
+  const str = JSON.stringify(out);
+  return str.length <= 2048 ? out : null;
+}
+
+function ensureRoomWorldOnHost(players, hostId) {
+  let hostEntry = players.find((p) => p && (p.peerId === hostId || p.role === 'host')) || players[0];
+  if (!hostEntry) return null;
+  if (!hostEntry._roomWorld || typeof hostEntry._roomWorld !== 'object') {
+    hostEntry._roomWorld = {
+      dayTime: 0.14,
+      dayCount: 1,
+      weather: 'clear',
+      diffSeq: 0,
+      blockDiffs: []
+    };
+  }
+  if (!Array.isArray(hostEntry._roomWorld.blockDiffs)) {
+    hostEntry._roomWorld.blockDiffs = [];
+  }
+  if (!Number.isFinite(Number(hostEntry._roomWorld.diffSeq))) {
+    hostEntry._roomWorld.diffSeq = hostEntry._roomWorld.blockDiffs.length;
+  }
+  return hostEntry._roomWorld;
+}
+
+function recordRoomBlockDiff(players, hostId, rawBlock, peerId, now) {
+  if (!rawBlock || typeof rawBlock !== 'object') return null;
+  const x = Number(rawBlock.x);
+  const y = Number(rawBlock.y);
+  const z = Number(rawBlock.z);
+  const id = Number(rawBlock.id);
+  if (
+    !Number.isInteger(x) || Math.abs(x) > 30000000 ||
+    !Number.isInteger(y) || y < 0 || y >= 128 ||
+    !Number.isInteger(z) || Math.abs(z) > 30000000 ||
+    !Number.isInteger(id) || id < 0 || id > 255
+  ) {
+    return null;
+  }
+  const rw = ensureRoomWorldOnHost(players, hostId);
+  if (!rw) return null;
+  const dim = normalizeDimension(rawBlock.dim || rawBlock.dimension);
+  const meta = Number.isFinite(Number(rawBlock.meta)) ? (Math.floor(Number(rawBlock.meta)) & 255) : 0;
+  rw.diffSeq = (Number(rw.diffSeq) || 0) + 1;
+  const entry = {
+    seq: rw.diffSeq,
+    dim,
+    x,
+    y,
+    z,
+    id,
+    meta,
+    peerId: peerId || '',
+    ts: now
+  };
+  // Coalesce repeated edits at the same block coordinate so room diff stays compact
+  const existingIdx = rw.blockDiffs.findIndex(
+    (d) => d && d.dim === dim && d.x === x && d.y === y && d.z === z
+  );
+  if (existingIdx >= 0) {
+    rw.blockDiffs.splice(existingIdx, 1);
+  }
+  rw.blockDiffs.push(entry);
+  if (rw.blockDiffs.length > MAX_ROOM_BLOCK_DIFFS) {
+    rw.blockDiffs = rw.blockDiffs.slice(-MAX_ROOM_BLOCK_DIFFS);
+  }
+  return entry;
+}
+
+function updateRoomWorldMeta(players, hostId, worldMeta) {
+  if (!worldMeta || typeof worldMeta !== 'object') return false;
+  const rw = ensureRoomWorldOnHost(players, hostId);
+  if (!rw) return false;
+  let changed = false;
+  if (typeof worldMeta.dayTime === 'number' && Number.isFinite(worldMeta.dayTime)) {
+    rw.dayTime = ((worldMeta.dayTime % 1) + 1) % 1;
+    changed = true;
+  }
+  if (typeof worldMeta.dayCount === 'number' && Number.isFinite(worldMeta.dayCount) && worldMeta.dayCount >= 1) {
+    rw.dayCount = Math.min(1000000, Math.floor(worldMeta.dayCount));
+    changed = true;
+  }
+  if (worldMeta.weather === 'clear' || worldMeta.weather === 'rain' || worldMeta.weather === 'snow') {
+    rw.weather = worldMeta.weather;
+    changed = true;
+  }
+  return changed;
+}
+
+function extractRoomWorldState(row, players, includeDiffs) {
+  const hostEntry = players.find((p) => p && (p.peerId === row.host_id || p.role === 'host')) || null;
+  const rw = (hostEntry && hostEntry._roomWorld && typeof hostEntry._roomWorld === 'object')
+    ? hostEntry._roomWorld
+    : null;
+  const gameMode = row.game_mode || normalizeGameMode(row.world_mode);
+  const worldMode = row.world_mode || gameMode;
+  const out = {
+    seed: row.seed,
+    worldMode,
+    gameMode,
+    dimension: row.dimension || 'overworld',
+    dayTime: rw && typeof rw.dayTime === 'number' ? rw.dayTime : 0.14,
+    dayCount: rw && typeof rw.dayCount === 'number' ? rw.dayCount : 1,
+    weather: rw && typeof rw.weather === 'string' ? rw.weather : 'clear',
+    diffSeq: rw && Number.isFinite(Number(rw.diffSeq)) ? Number(rw.diffSeq) : 0
+  };
+  if (includeDiffs) {
+    out.blockDiffs = rw && Array.isArray(rw.blockDiffs) ? rw.blockDiffs : [];
+  }
+  return out;
+}
+
+function extractPlayerStates(players, excludePeerId) {
+  const out = [];
+  for (let i = 0; i < players.length; i++) {
+    const p = players[i];
+    if (!p || !p.peerId || p.peerId === excludePeerId) continue;
+    if (!p.state && !p.cosmetics) continue;
+    const item = {
+      peerId: p.peerId,
+      name: p.name,
+      skin: p.skin || 'steve',
+      role: p.role || 'guest',
+      dimension: p.dimension || 'overworld',
+      joinedAt: p.joinedAt
+    };
+    if (p.state) item.state = p.state;
+    if (p.cosmetics) item.cosmetics = p.cosmetics;
+    out.push(item);
+  }
+  return out;
 }
 
 function safeJsonParse(raw, fallback) {
@@ -263,7 +466,7 @@ function upsertPlayer(players, entry, now) {
   const idx = out.findIndex((p) => p.peerId === entry.peerId);
   if (idx >= 0) {
     const prev = out[idx];
-    out[idx] = {
+    const next = {
       peerId: prev.peerId,
       name: entry.name || prev.name,
       skin: entry.skin || prev.skin || 'steve',
@@ -273,8 +476,14 @@ function upsertPlayer(players, entry, now) {
       lastSeenAt: now,
       tokenHash: entry.tokenHash || prev.tokenHash || ''
     };
+    if (entry.state !== undefined) next.state = entry.state;
+    else if (prev.state) next.state = prev.state;
+    if (entry.cosmetics !== undefined) next.cosmetics = entry.cosmetics;
+    else if (prev.cosmetics) next.cosmetics = prev.cosmetics;
+    if (prev._roomWorld) next._roomWorld = prev._roomWorld;
+    out[idx] = next;
   } else {
-    out.push({
+    const created = {
       peerId: entry.peerId,
       name: entry.name || 'Player',
       skin: entry.skin || 'steve',
@@ -283,7 +492,10 @@ function upsertPlayer(players, entry, now) {
       joinedAt: entry.joinedAt || now,
       lastSeenAt: now,
       tokenHash: entry.tokenHash || ''
-    });
+    };
+    if (entry.state) created.state = entry.state;
+    if (entry.cosmetics) created.cosmetics = entry.cosmetics;
+    out.push(created);
   }
   return out;
 }
@@ -500,6 +712,8 @@ export async function GET(request, context) {
     const signals = [];
     const relayEvents = [];
     let latestEventId = since >= 1e14 ? since : 0;
+    let playerStates = null;
+    let worldState = null;
 
     if (peerId) {
       const authed = await verifyPeerToken(players, peerId, rawToken);
@@ -509,6 +723,15 @@ export async function GET(request, context) {
           error: 'Valid room token required to poll signals or relay events',
           code
         }, 401);
+      }
+
+      // Keep active pollers alive so background tabs / relay guests are never stale-pruned
+      const peerIdx = players.findIndex((p) => p && p.peerId === peerId);
+      if (peerIdx >= 0 && (now - (Number(players[peerIdx].lastSeenAt) || 0) > 15000)) {
+        players[peerIdx].lastSeenAt = now;
+        await db.prepare(
+          'UPDATE ov_rooms SET player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
+        ).bind(players.length, JSON.stringify(players), now, code).run();
       }
 
       const sigRes = await db.prepare(
@@ -579,17 +802,24 @@ export async function GET(request, context) {
           createdAt: Number(r.created_at)
         });
       }
+
+      const includeDiffs = url.searchParams.get('includeDiffs') === '1' || since === 0;
+      playerStates = extractPlayerStates(players, peerId);
+      worldState = extractRoomWorldState(row, players, includeDiffs);
     }
 
     const roomMeta = serializeRoom(row, players, effectiveCount);
-    return jsonResponse(request, {
+    const resp = {
       ok: true,
       ...roomMeta,
       signals,
       relayEvents,
       latestEventId,
       serverTime: now
-    });
+    };
+    if (playerStates) resp.playerStates = playerStates;
+    if (worldState) resp.worldState = worldState;
+    return jsonResponse(request, resp);
   } catch (err) {
     console.error('[api/rooms/:code GET]', err && err.message ? err.message : err);
     return jsonResponse(request, {
@@ -736,6 +966,8 @@ export async function POST(request, context) {
         peerToken: issuedToken,
         signalId: joinSignalId,
         ...roomMeta,
+        worldState: extractRoomWorldState(row, updatedPlayers, true),
+        playerStates: extractPlayerStates(updatedPlayers, peerId),
         serverTime: now
       });
     }
@@ -772,7 +1004,15 @@ export async function POST(request, context) {
          VALUES (?, ?, ?, ?, ?, ?, ?)`
       ).bind(id, code, fromPeerId, toPeerId, sigType, payloadStr, now).run();
 
-      await db.prepare('UPDATE ov_rooms SET updated_at = ? WHERE code = ?').bind(now, code).run();
+      const senderIdx = currentPlayers.findIndex((p) => p && p.peerId === fromPeerId);
+      if (senderIdx >= 0) {
+        currentPlayers[senderIdx].lastSeenAt = now;
+        await db.prepare(
+          'UPDATE ov_rooms SET player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
+        ).bind(currentPlayers.length, JSON.stringify(currentPlayers), now, code).run();
+      } else {
+        await db.prepare('UPDATE ov_rooms SET updated_at = ? WHERE code = ?').bind(now, code).run();
+      }
 
       return jsonResponse(request, {
         ok: true,
@@ -787,12 +1027,12 @@ export async function POST(request, context) {
     }
 
     // -------------------------------------------------------------------------
-    // Action: relay — store HTTP-relay fallback gameplay events (single or batch)
+    // Action: relay / sync — 1-RTT live state + reliable event relay + diff sync
     // -------------------------------------------------------------------------
-    if (action === 'relay') {
+    if (action === 'relay' || action === 'sync') {
       const fromPeerId = cleanString(body.fromPeerId || body.peerId, '', 64);
       if (!fromPeerId) {
-        return jsonResponse(request, { ok: false, error: 'relay requires fromPeerId' }, 400);
+        return jsonResponse(request, { ok: false, error: `${action} requires fromPeerId` }, 400);
       }
 
       const currentPlayers = parsePlayers(row.players_json, now);
@@ -801,13 +1041,52 @@ export async function POST(request, context) {
         return jsonResponse(request, { ok: false, error: 'Valid room token required to relay events' }, 403);
       }
 
-      const incoming = Array.isArray(body.events)
-        ? body.events.slice(0, MAX_RELAY_BATCH)
-        : [{
-            type: body.type || body.eventType || 'event',
-            toPeerId: body.toPeerId || '',
-            payload: body.payload !== undefined ? body.payload : null
-          }];
+      let playersDirty = false;
+      const senderIdx = currentPlayers.findIndex((p) => p && p.peerId === fromPeerId);
+      if (senderIdx >= 0) {
+        currentPlayers[senderIdx].lastSeenAt = now;
+        playersDirty = true;
+        if (body.state && typeof body.state === 'object') {
+          const cleanState = sanitizePlayerState(body.state, now);
+          if (cleanState) {
+            currentPlayers[senderIdx].state = cleanState;
+            currentPlayers[senderIdx].dimension = cleanState.dim;
+          }
+        }
+        if (body.cosmetics && typeof body.cosmetics === 'object') {
+          const cleanCos = sanitizeCosmeticsObj(body.cosmetics);
+          if (cleanCos) currentPlayers[senderIdx].cosmetics = cleanCos;
+        }
+        if (body.skin) {
+          currentPlayers[senderIdx].skin = normalizeSkinId(body.skin);
+        }
+      }
+
+      const isHostSender = fromPeerId === row.host_id;
+      if (isHostSender && body.worldMeta && typeof body.worldMeta === 'object') {
+        if (updateRoomWorldMeta(currentPlayers, row.host_id, body.worldMeta)) {
+          playersDirty = true;
+        }
+      }
+      if (isHostSender && Array.isArray(body.blockDiffs)) {
+        const cap = Math.min(body.blockDiffs.length, 64);
+        for (let i = 0; i < cap; i++) {
+          if (recordRoomBlockDiff(currentPlayers, row.host_id, body.blockDiffs[i], fromPeerId, now)) {
+            playersDirty = true;
+          }
+        }
+      }
+
+      let incoming = [];
+      if (Array.isArray(body.events)) {
+        incoming = body.events.slice(0, MAX_RELAY_BATCH);
+      } else if (body.type || body.eventType || body.payload !== undefined) {
+        incoming = [{
+          type: body.type || body.eventType || 'event',
+          toPeerId: body.toPeerId || '',
+          payload: body.payload !== undefined ? body.payload : null
+        }];
+      }
 
       const ids = [];
       let latestEventId = 0;
@@ -816,10 +1095,39 @@ export async function POST(request, context) {
         if (!item || typeof item !== 'object') continue;
         const evtType = cleanString(item.type || item.eventType, 'event', 32);
         const toPeer = cleanString(item.toPeerId || item.to, '', 64);
-        const payloadStr = JSON.stringify(item.payload !== undefined ? item.payload : null);
+        const payloadObj = item.payload !== undefined ? item.payload : null;
+        const payloadStr = JSON.stringify(payloadObj);
         if (payloadStr.length > MAX_RELAY_EVENT_BYTES) {
           continue;
         }
+
+        // Mirror live state, cosmetics, and block diffs into room snapshot for instant catch-up
+        if (payloadObj && typeof payloadObj === 'object') {
+          const innerType = payloadObj.type || evtType;
+          if (innerType === 'block') {
+            if (recordRoomBlockDiff(currentPlayers, row.host_id, payloadObj, fromPeerId, now)) {
+              playersDirty = true;
+            }
+          } else if (innerType === 'state' && senderIdx >= 0) {
+            const cleanState = sanitizePlayerState(payloadObj, now);
+            if (cleanState) {
+              currentPlayers[senderIdx].state = cleanState;
+              currentPlayers[senderIdx].dimension = cleanState.dim;
+              playersDirty = true;
+            }
+          } else if (innerType === 'cosmetics' && senderIdx >= 0 && payloadObj.cosmetics) {
+            const cleanCos = sanitizeCosmeticsObj(payloadObj.cosmetics);
+            if (cleanCos) {
+              currentPlayers[senderIdx].cosmetics = cleanCos;
+              playersDirty = true;
+            }
+          } else if (innerType === 'world_time' && isHostSender) {
+            if (updateRoomWorldMeta(currentPlayers, row.host_id, payloadObj)) {
+              playersDirty = true;
+            }
+          }
+        }
+
         const eventId = nextRelayEventId(now);
         await db.prepare(
           `INSERT INTO ov_relay_events (id, room_code, from_peer, to_peer, evt_type, payload, created_at)
@@ -829,17 +1137,109 @@ export async function POST(request, context) {
         if (eventId > latestEventId) latestEventId = eventId;
       }
 
-      await db.prepare('UPDATE ov_rooms SET updated_at = ? WHERE code = ?').bind(now, code).run();
+      if (playersDirty) {
+        await db.prepare(
+          'UPDATE ov_rooms SET player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
+        ).bind(currentPlayers.length, JSON.stringify(currentPlayers), now, code).run();
+      } else {
+        await db.prepare('UPDATE ov_rooms SET updated_at = ? WHERE code = ?').bind(now, code).run();
+      }
 
-      return jsonResponse(request, {
+      const wantUpdates = action === 'sync' || body.since !== undefined || body.includeUpdates === true;
+      const resp = {
         ok: true,
-        action: 'relay',
+        action,
         code,
         ids,
         count: ids.length,
+        relayed: ids.length,
         latestEventId,
         serverTime: now
-      });
+      };
+
+      if (wantUpdates) {
+        const sinceRaw = Number(body.since || 0);
+        const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : 0;
+        let readLatestId = Math.max(latestEventId, since >= 1e14 ? since : 0);
+        let relayRes;
+        if (since > 0 && since < 1e14) {
+          relayRes = await db.prepare(
+            `SELECT id, from_peer, to_peer, evt_type, payload, created_at
+             FROM ov_relay_events
+             WHERE room_code = ? AND created_at > ?
+             ORDER BY id ASC
+             LIMIT 100`
+          ).bind(code, since).all();
+        } else if (since >= 1e14) {
+          relayRes = await db.prepare(
+            `SELECT id, from_peer, to_peer, evt_type, payload, created_at
+             FROM ov_relay_events
+             WHERE room_code = ? AND id > ?
+             ORDER BY id ASC
+             LIMIT 100`
+          ).bind(code, since).all();
+        } else {
+          relayRes = await db.prepare(
+            `SELECT id, from_peer, to_peer, evt_type, payload, created_at
+             FROM ov_relay_events
+             WHERE room_code = ?
+             ORDER BY id ASC
+             LIMIT 100`
+          ).bind(code).all();
+        }
+
+        const relayRows = Array.isArray(relayRes && relayRes.results)
+          ? relayRes.results
+          : (Array.isArray(relayRes) ? relayRes : []);
+        const relayEvents = [];
+        for (const r of relayRows) {
+          const idNum = Number(r.id);
+          if (idNum > readLatestId) readLatestId = idNum;
+          if (r.from_peer === fromPeerId) continue;
+          if (r.to_peer && r.to_peer !== fromPeerId) continue;
+          relayEvents.push({
+            id: idNum,
+            fromPeerId: r.from_peer,
+            toPeerId: r.to_peer || '',
+            type: r.evt_type,
+            payload: safeJsonParse(r.payload, null),
+            createdAt: Number(r.created_at)
+          });
+        }
+
+        const signals = [];
+        if (body.includeSignals) {
+          const sigRes = await db.prepare(
+            `SELECT id, from_peer, to_peer, sig_type, payload, created_at
+             FROM ov_signals
+             WHERE room_code = ? AND to_peer = ?
+             ORDER BY created_at ASC
+             LIMIT 64`
+          ).bind(code, fromPeerId).all();
+          const sigRows = Array.isArray(sigRes && sigRes.results) ? sigRes.results : (Array.isArray(sigRes) ? sigRes : []);
+          for (const s of sigRows) {
+            signals.push({
+              id: s.id,
+              fromPeerId: s.from_peer,
+              toPeerId: s.to_peer,
+              type: s.sig_type,
+              payload: safeJsonParse(s.payload, null),
+              createdAt: Number(s.created_at)
+            });
+            await db.prepare('DELETE FROM ov_signals WHERE id = ?').bind(s.id).run();
+          }
+        }
+
+        resp.latestEventId = readLatestId;
+        resp.players = sanitizePlayersList(currentPlayers);
+        resp.playerCount = currentPlayers.length;
+        resp.playerStates = extractPlayerStates(currentPlayers, fromPeerId);
+        resp.worldState = extractRoomWorldState(row, currentPlayers, Boolean(body.includeDiffs));
+        resp.relayEvents = relayEvents;
+        if (body.includeSignals) resp.signals = signals;
+      }
+
+      return jsonResponse(request, resp);
     }
 
     // -------------------------------------------------------------------------
@@ -908,15 +1308,28 @@ export async function POST(request, context) {
       }
 
       const existing = players.find((p) => p.peerId === peerId);
+      const cleanState = body.state && typeof body.state === 'object' ? sanitizePlayerState(body.state, now) : undefined;
+      const cleanCos = body.cosmetics && typeof body.cosmetics === 'object' ? sanitizeCosmeticsObj(body.cosmetics) : undefined;
       players = upsertPlayer(players, {
         peerId,
         name: body.name ? cleanString(body.name, existing ? existing.name : 'Player', 48) : (existing ? existing.name : 'Player'),
         skin: body.skin ? normalizeSkinId(body.skin) : (existing ? existing.skin : 'steve'),
         role: peerId === row.host_id ? 'host' : 'guest',
-        dimension: body.dimension ? normalizeDimension(body.dimension) : (existing ? existing.dimension : row.dimension)
+        dimension: body.dimension ? normalizeDimension(body.dimension) : (cleanState ? cleanState.dim : (existing ? existing.dimension : row.dimension)),
+        state: cleanState,
+        cosmetics: cleanCos
       }, now);
 
       const isHost = peerId === row.host_id;
+      if (isHost && body.worldMeta && typeof body.worldMeta === 'object') {
+        updateRoomWorldMeta(players, row.host_id, body.worldMeta);
+      }
+      if (isHost && Array.isArray(body.blockDiffs)) {
+        const cap = Math.min(body.blockDiffs.length, 64);
+        for (let i = 0; i < cap; i++) {
+          recordRoomBlockDiff(players, row.host_id, body.blockDiffs[i], peerId, now);
+        }
+      }
       const nextDim = (isHost && body.dimension)
         ? normalizeDimension(body.dimension)
         : row.dimension;
@@ -948,6 +1361,7 @@ export async function POST(request, context) {
         maxPlayers,
         updatedAt: now,
         players: sanitizePlayersList(players),
+        worldState: extractRoomWorldState(row, players, false),
         serverTime: now
       });
     }
