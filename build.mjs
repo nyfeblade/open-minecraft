@@ -14,7 +14,7 @@ const DIST_DIR = path.join(PROJECT_DIR, 'dist');
 const DIST_OUT = path.join(DIST_DIR, 'index.html');
 const DOCS_OUT = path.resolve(PROJECT_DIR, '..', 'index.html');
 
-// Exact module load order from internal/architecture.md
+// Exact 18-module load order from internal/revamp-v3-wave2.md
 const JS_FILES = [
   'registry.js',
   'noise.js',
@@ -23,12 +23,15 @@ const JS_FILES = [
   'world.js',
   'mesher.js',
   'textures.js',
+  'models.js',
   'renderer.js',
   'audio.js',
   'inventory.js',
+  'advancements.js',
   'entities.js',
   'player.js',
   'storage.js',
+  'multiplayer.js',
   'ui.js',
   'main.js',
 ];
@@ -84,7 +87,13 @@ function validateHtmlFragment(html, label, errors) {
   const linkRe = /<link\b[^>]*>/gi;
   let match;
   while ((match = linkRe.exec(html)) !== null) {
-    errors.push(`${label}:${findLineNumber(html, match.index)}: forbidden <link> tag "${match[0]}"`);
+    const tag = match[0];
+    const isInlineDataIcon =
+      /\brel\s*=\s*(?:"(?:shortcut\s+)?icon"|'(?:shortcut\s+)?icon')/i.test(tag) &&
+      /\bhref\s*=\s*(?:"data:[^"]*"|'data:[^']*')/i.test(tag);
+    if (!isInlineDataIcon) {
+      errors.push(`${label}:${findLineNumber(html, match.index)}: forbidden <link> tag "${tag}"`);
+    }
   }
 
   // Inspect HTML markup outside inline <script> bodies for external src= or protocol-relative URLs
@@ -297,7 +306,7 @@ function main() {
   const totalBytes = Buffer.byteLength(bundledHtml, 'utf8');
   const totalLines = countLines(bundledHtml);
 
-  console.log('Open Minecraft build succeeded.\n');
+  console.log('OpenVoxel v3 build succeeded.\n');
   console.log('Modules (in load order):');
   for (const mod of modules) {
     const padded = mod.relName.padEnd(20);

@@ -124,12 +124,42 @@
           op = 15;
         } else if (id === BLK.WATER || id === BLK.ICE) {
           op = 2;
-        } else if (id === BLK.OAK_LEAVES || id === BLK.BIRCH_LEAVES || id === BLK.SPRUCE_LEAVES) {
+        } else if (
+          id === BLK.OAK_LEAVES || id === BLK.BIRCH_LEAVES || id === BLK.SPRUCE_LEAVES ||
+          id === (BLK.JUNGLE_LEAVES || 192) || id === (BLK.ACACIA_LEAVES || 196) || id === (BLK.CHERRY_LEAVES || 201)
+        ) {
           op = 1;
         } else {
-          // Glass, Torch, Tall Grass, Flowers, Sugar Cane, Ladder let direct sunlight pass
           op = 0;
         }
+      } else {
+        // Fallback defaults for Wave 1 & Wave 2 blocks if registry is minimal
+        if (id === 62 || id === 72 || id === 91 || id === 92 || id === 206) emit = 15;
+        else if (id === 99) emit = 10;
+        else if (id === 63 || id === 67 || id === 88) emit = 7;
+        else if (id === 73) emit = 4;
+        else if (id === 75) emit = 1;
+        if (id === 192 || id === 196 || id === 201) {
+          op = 1;
+        } else if (
+            id === 55 || id === 56 || id === 61 || id === 62 || id === 63 ||
+            id === 64 || id === 65 || id === 66 || id === 67 || id === 68 ||
+            id === 69 || id === 70 || id === 73 ||
+            id === 74 || id === 75 || id === 77 || id === 80 || id === 81 ||
+            id === 82 || id === 83 || id === 84 || id === 85 || id === 86 ||
+            id === 87 || id === 88 || id === 91 || id === 92 || id === 93 ||
+            id === 94 || id === 95 || id === 96 || id === 97 || id === 98 ||
+            id === 99 || id === 230 || (id >= 231 && id <= 237)
+        ) {
+          op = 0;
+        }
+      }
+      // Guarantee Wave 2 light emitters always carry canonical light levels
+      if (emit === 0) {
+        if (id === (BLK.BREWING_STAND || 75)) emit = 1;
+        else if (id === (BLK.ENDER_CHEST || 88)) emit = 7;
+        else if (id === (BLK.LANTERN || 91) || id === (BLK.CAMPFIRE || 92) || id === (BLK.SHROOMLIGHT || 206)) emit = 15;
+        else if (id === (BLK.SOUL_FIRE || 99)) emit = 10;
       }
       opacityTable[id] = op;
       emissionTable[id] = emit;
@@ -142,9 +172,17 @@
     return opacityTable[id & 255];
   }
 
-  function getEmission(id) {
+  function getEmission(id, meta) {
     ensureTables();
-    return emissionTable[id & 255];
+    const blkId = id & 255;
+    const BLK = MC.BLOCKS || {};
+    if (blkId === (BLK.REDSTONE_TORCH || 67) && ((meta || 0) & 8)) {
+      return 0;
+    }
+    if (blkId === (BLK.CAMPFIRE || 92)) {
+      return ((meta || 0) & 4) ? (emissionTable[blkId] || 15) : 0;
+    }
+    return emissionTable[blkId];
   }
 
   function getChunkFor(world, wx, wz) {
@@ -160,10 +198,11 @@
     affected.add(cx + ',' + cz);
     const lx = wx & 15;
     const lz = wz & 15;
-    if (lx === 0) affected.add((cx - 1) + ',' + cz);
-    else if (lx === 15) affected.add((cx + 1) + ',' + cz);
-    if (lz === 0) affected.add(cx + ',' + (cz - 1));
-    else if (lz === 15) affected.add(cx + ',' + (cz + 1));
+    const dx = lx === 0 ? -1 : (lx === 15 ? 1 : 0);
+    const dz = lz === 0 ? -1 : (lz === 15 ? 1 : 0);
+    if (dx !== 0) affected.add((cx + dx) + ',' + cz);
+    if (dz !== 0) affected.add(cx + ',' + (cz + dz));
+    if (dx !== 0 && dz !== 0) affected.add((cx + dx) + ',' + (cz + dz));
   }
 
   function getSkyFast(world, wx, wy, wz) {
@@ -372,7 +411,7 @@
           nChunk.light[nIdx] = nLight & 0xF0;
           touchAffected(nx, nz, affected);
           remQ.push4(nx, ny, nz, nBlk);
-          const nEmit = emissionTable[nChunk.blocks[nIdx]];
+          const nEmit = getEmission(nChunk.blocks[nIdx], nChunk.meta ? nChunk.meta[nIdx] : 0);
           if (nEmit > 0) {
             emitters.push(nx, ny, nz, nEmit);
           }
@@ -420,7 +459,7 @@
             const id = blocks[idx];
             const op = opacityTable[id];
             const sky = op < 15 ? Math.max(0, NETHER_AMBIENT_SKY - op) : 0;
-            const emit = emissionTable[id];
+            const emit = getEmission(id, chunk.meta ? chunk.meta[idx] : 0);
             if (sky > 0 || emit > 0) {
               light[idx] = (sky << 4) | emit;
             }
@@ -457,7 +496,7 @@
               }
             }
 
-            const emit = emissionTable[id];
+            const emit = getEmission(id, chunk.meta ? chunk.meta[idx] : 0);
             if (sky > 0 || emit > 0) {
               light[idx] = (sky << 4) | emit;
             }
@@ -610,7 +649,9 @@
 
     const oldOp = opacityTable[oldId & 255];
     const newOp = opacityTable[newId & 255];
-    const newEmit = emissionTable[newId & 255];
+    const curIdx = (wy << 8) | ((wz & 15) << 4) | (wx & 15);
+    const curMeta = chunk.meta ? chunk.meta[curIdx] : 0;
+    const newEmit = getEmission(newId & 255, curMeta);
 
     // --- 1. Incremental Block Light ---
     blkAddQ.clear();

@@ -12,19 +12,26 @@
   const LS_SETTINGS_KEY = LS_PREFIX + 'settings';
 
   const EXPORT_FORMAT = 'open-minecraft-world';
-  const SCHEMA_VERSION = 1;
+  const ALT_EXPORT_FORMAT = 'openvoxel-world';
+  const SCHEMA_VERSION = 4;
   const VALID_GAMEMODES = { survival: true, creative: true };
   const VALID_WEATHERS = { clear: true, rain: true, snow: true };
+  const VALID_DIMENSIONS = { overworld: true, nether: true, end: true };
+  const VALID_SKINS = { steve: true, alex: true, knight: true, explorer: true };
 
   const DEFAULT_SETTINGS = Object.freeze({
-    renderDist: 6,
+    renderDist: 5,
     fovDeg: 75,
     sensitivity: 0.0022,
-    masterVolume: 0.65,
+    masterVolume: 0.75,
+    sfxVolume: 0.85,
+    musicVolume: 0.55,
     musicEnabled: true,
     clouds: true,
     smoothLighting: true,
-    particles: true
+    particles: true,
+    viewBobbing: true,
+    playerSkin: 'steve'
   });
 
   // In-memory mirrors / fallbacks ensure operations never fail or throw
@@ -43,17 +50,39 @@
     return val;
   }
 
+  function sanitizeSensitivity(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return DEFAULT_SETTINGS.sensitivity;
+    // Support legacy multiplier sensitivity (0.2..5.0) alongside direct radians/px (0.0005..0.01)
+    const rad = n > 0.05 ? n * 0.0022 : n;
+    return clampNumber(rad, 0.0005, 0.01, DEFAULT_SETTINGS.sensitivity);
+  }
+
+  function sanitizeSkin(val) {
+    if (typeof val === 'string') {
+      const lower = val.trim().toLowerCase();
+      if (VALID_SKINS[lower]) return lower;
+    }
+    return DEFAULT_SETTINGS.playerSkin;
+  }
+
   function sanitizeSettings(input) {
     const src = (input && typeof input === 'object') ? input : {};
+    const fovInput = src.fovDeg !== undefined ? src.fovDeg : src.fov;
+    const musicInput = src.musicEnabled !== undefined ? src.musicEnabled : src.music;
     return {
       renderDist: Math.round(clampNumber(Number(src.renderDist), 2, 16, DEFAULT_SETTINGS.renderDist)),
-      fovDeg: Math.round(clampNumber(Number(src.fovDeg), 50, 110, DEFAULT_SETTINGS.fovDeg)),
-      sensitivity: clampNumber(Number(src.sensitivity), 0.0005, 0.01, DEFAULT_SETTINGS.sensitivity),
+      fovDeg: Math.round(clampNumber(Number(fovInput), 50, 110, DEFAULT_SETTINGS.fovDeg)),
+      sensitivity: sanitizeSensitivity(src.sensitivity),
       masterVolume: clampNumber(Number(src.masterVolume), 0, 1, DEFAULT_SETTINGS.masterVolume),
-      musicEnabled: typeof src.musicEnabled === 'boolean' ? src.musicEnabled : DEFAULT_SETTINGS.musicEnabled,
+      sfxVolume: clampNumber(Number(src.sfxVolume), 0, 1, DEFAULT_SETTINGS.sfxVolume),
+      musicVolume: clampNumber(Number(src.musicVolume), 0, 1, DEFAULT_SETTINGS.musicVolume),
+      musicEnabled: typeof musicInput === 'boolean' ? musicInput : DEFAULT_SETTINGS.musicEnabled,
       clouds: typeof src.clouds === 'boolean' ? src.clouds : DEFAULT_SETTINGS.clouds,
       smoothLighting: typeof src.smoothLighting === 'boolean' ? src.smoothLighting : DEFAULT_SETTINGS.smoothLighting,
-      particles: typeof src.particles === 'boolean' ? src.particles : DEFAULT_SETTINGS.particles
+      particles: typeof src.particles === 'boolean' ? src.particles : DEFAULT_SETTINGS.particles,
+      viewBobbing: typeof src.viewBobbing === 'boolean' ? src.viewBobbing : DEFAULT_SETTINGS.viewBobbing,
+      playerSkin: sanitizeSkin(src.playerSkin)
     };
   }
 
@@ -109,6 +138,14 @@
     return 'clear';
   }
 
+  function normalizeDimension(dim) {
+    if (typeof dim === 'string') {
+      const lower = dim.trim().toLowerCase();
+      if (VALID_DIMENSIONS[lower]) return lower;
+    }
+    return 'overworld';
+  }
+
   function generateWorldId() {
     const ts = Date.now().toString(36);
     const rand = Math.random().toString(36).slice(2, 8);
@@ -151,6 +188,38 @@
     });
   }
 
+  function sanitizeEnderChest(arr) {
+    const out = new Array(27).fill(null);
+    if (!Array.isArray(arr)) return out;
+    const len = Math.min(27, arr.length);
+    for (let i = 0; i < len; i++) {
+      const slot = arr[i];
+      if (slot && typeof slot === 'object' && slot.id) {
+        out[i] = safeClone(slot);
+      }
+    }
+    return out;
+  }
+
+  function normalizeLoadedRecord(rec) {
+    if (!rec || typeof rec !== 'object') return null;
+    const out = safeClone(rec);
+    if (!out || typeof out !== 'object') return null;
+    if (Array.isArray(out.enderChest)) {
+      out.enderChest = sanitizeEnderChest(out.enderChest);
+    } else if (out.worldState && Array.isArray(out.worldState.enderChest)) {
+      out.enderChest = sanitizeEnderChest(out.worldState.enderChest);
+    } else if (out.modifications && Array.isArray(out.modifications.enderChest)) {
+      out.enderChest = sanitizeEnderChest(out.modifications.enderChest);
+    } else {
+      out.enderChest = new Array(27).fill(null);
+    }
+    if (out.advancements === undefined) {
+      out.advancements = { unlocked: {} };
+    }
+    return out;
+  }
+
   function buildWorldRecord(input, existing) {
     const now = Date.now();
     const src = (input && typeof input === 'object') ? input : {};
@@ -180,15 +249,44 @@
       }
     }
 
+    record.version = SCHEMA_VERSION;
     record.id = id;
     record.name = normalizeName(src.name !== undefined ? src.name : (prev ? prev.name : 'New World'));
     record.seed = normalizeSeed(src.seed !== undefined ? src.seed : (prev ? prev.seed : undefined));
     record.gameMode = normalizeGameMode(src.gameMode !== undefined ? src.gameMode : (prev ? prev.gameMode : 'survival'));
+    record.dimension = normalizeDimension(src.dimension !== undefined ? src.dimension : (prev ? prev.dimension : 'overworld'));
     record.dayTime = dayTime;
     record.weather = normalizeWeather(src.weather !== undefined ? src.weather : (prev ? prev.weather : 'clear'));
     record.player = src.player !== undefined ? safeClone(src.player) : (prev ? safeClone(prev.player) : null);
     record.inventory = src.inventory !== undefined ? safeClone(src.inventory) : (prev ? safeClone(prev.inventory) : null);
     record.modifications = src.modifications !== undefined ? safeClone(src.modifications) : (prev ? safeClone(prev.modifications) : null);
+    record.dragonDefeated = typeof src.dragonDefeated === 'boolean' ? src.dragonDefeated : (prev ? !!prev.dragonDefeated : false);
+    if (Array.isArray(src.enderChest)) {
+      record.enderChest = sanitizeEnderChest(src.enderChest);
+    } else if (src.worldState && Array.isArray(src.worldState.enderChest)) {
+      record.enderChest = sanitizeEnderChest(src.worldState.enderChest);
+    } else if (src.modifications && Array.isArray(src.modifications.enderChest)) {
+      record.enderChest = sanitizeEnderChest(src.modifications.enderChest);
+    } else if (prev && Array.isArray(prev.enderChest)) {
+      record.enderChest = sanitizeEnderChest(prev.enderChest);
+    } else {
+      record.enderChest = new Array(27).fill(null);
+    }
+    if (src.advancements !== undefined) {
+      record.advancements = safeClone(src.advancements);
+    } else if (MC.Advancements && typeof MC.Advancements.exportState === 'function') {
+      record.advancements = safeClone(MC.Advancements.exportState());
+    } else if (prev && prev.advancements !== undefined) {
+      record.advancements = safeClone(prev.advancements);
+    } else {
+      record.advancements = { unlocked: {} };
+    }
+    if (src.boats !== undefined) record.boats = safeClone(src.boats);
+    else if (prev && prev.boats !== undefined) record.boats = safeClone(prev.boats);
+    if (src.endCrystals !== undefined) record.endCrystals = safeClone(src.endCrystals);
+    else if (prev && prev.endCrystals !== undefined) record.endCrystals = safeClone(prev.endCrystals);
+    if (src.playerSkin !== undefined) record.playerSkin = sanitizeSkin(src.playerSkin);
+    else if (prev && prev.playerSkin !== undefined) record.playerSkin = sanitizeSkin(prev.playerSkin);
     record.createdAt = createdAt;
     record.updatedAt = now;
 
@@ -476,7 +574,7 @@
             return store.get(key);
           });
           if (rec && typeof rec === 'object') {
-            return safeClone(rec);
+            return normalizeLoadedRecord(rec);
           }
         } catch (_err) {
           demoteFromIndexedDB();
@@ -485,15 +583,15 @@
 
       if (activeBackend === 'localStorage') {
         const rec = lsGetWorld(key);
-        if (rec) return safeClone(rec);
+        if (rec) return normalizeLoadedRecord(rec);
       }
 
       if (memoryWorlds.has(key)) {
-        return safeClone(memoryWorlds.get(key));
+        return normalizeLoadedRecord(memoryWorlds.get(key));
       }
       return null;
     } catch (_err) {
-      return memoryWorlds.has(key) ? safeClone(memoryWorlds.get(key)) : null;
+      return memoryWorlds.has(key) ? normalizeLoadedRecord(memoryWorlds.get(key)) : null;
     }
   }
 
@@ -535,6 +633,7 @@
     const opts = (options && typeof options === 'object') ? options : {};
     const now = Date.now();
     const initial = {
+      version: SCHEMA_VERSION,
       id: generateWorldId(),
       name: normalizeName(opts.name),
       seed: normalizeSeed(opts.seed),
@@ -544,6 +643,8 @@
       player: null,
       inventory: null,
       modifications: null,
+      enderChest: new Array(27).fill(null),
+      advancements: { unlocked: {} },
       createdAt: now,
       updatedAt: now
     };
@@ -601,12 +702,13 @@
       throw new Error('Invalid world data: root value must be an object');
     }
 
-    if (parsed.format !== undefined && parsed.format !== EXPORT_FORMAT) {
+    if (parsed.format !== undefined && parsed.format !== EXPORT_FORMAT && parsed.format !== ALT_EXPORT_FORMAT) {
       throw new Error('Invalid world data: unsupported format "' + String(parsed.format) + '"');
     }
 
     const hasRecognizableWorldField = (
       parsed.format === EXPORT_FORMAT ||
+      parsed.format === ALT_EXPORT_FORMAT ||
       parsed.seed !== undefined ||
       (typeof parsed.name === 'string' && parsed.name.trim().length > 0)
     );
@@ -642,10 +744,21 @@
       throw new Error('Invalid world data: modifications must be an object, array, or null');
     }
 
+    if (parsed.enderChest !== undefined && parsed.enderChest !== null && !Array.isArray(parsed.enderChest)) {
+      throw new Error('Invalid world data: enderChest must be an array or null');
+    }
+
+    if (parsed.advancements !== undefined && parsed.advancements !== null && (typeof parsed.advancements !== 'object' || Array.isArray(parsed.advancements))) {
+      throw new Error('Invalid world data: advancements must be an object or null');
+    }
+
     const candidate = safeClone(parsed) || {};
     delete candidate.format;
     delete candidate.schemaVersion;
     delete candidate.exportedAt;
+    if (candidate.advancements === undefined) {
+      candidate.advancements = { unlocked: {} };
+    }
 
     if (typeof candidate.id !== 'string' || candidate.id.trim().length === 0) {
       candidate.id = generateWorldId();
@@ -706,6 +819,7 @@
   }
 
   MC.Storage = {
+    SCHEMA_VERSION: SCHEMA_VERSION,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     listWorlds: listWorlds,
     createWorld: createWorld,

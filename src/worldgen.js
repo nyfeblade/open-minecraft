@@ -15,6 +15,93 @@
   const CHUNK_Z = CONST.CHUNK_Z;
   const SEA_LEVEL = CONST.SEA_LEVEL;
 
+  function getBiomes() {
+    const B = MC.BIOMES || {};
+    return {
+      OCEAN: B.OCEAN !== undefined ? B.OCEAN : 0,
+      BEACH: B.BEACH !== undefined ? B.BEACH : 1,
+      PLAINS: B.PLAINS !== undefined ? B.PLAINS : 2,
+      FOREST: B.FOREST !== undefined ? B.FOREST : 3,
+      BIRCH_FOREST: B.BIRCH_FOREST !== undefined ? B.BIRCH_FOREST : 4,
+      TAIGA: B.TAIGA !== undefined ? B.TAIGA : 5,
+      DESERT: B.DESERT !== undefined ? B.DESERT : 6,
+      MOUNTAINS: B.MOUNTAINS !== undefined ? B.MOUNTAINS : 7,
+      RIVER: B.RIVER !== undefined ? B.RIVER : 8,
+      NETHER: B.NETHER !== undefined ? B.NETHER : 9,
+      THE_END: B.THE_END !== undefined ? B.THE_END : 10,
+      JUNGLE: B.JUNGLE !== undefined ? B.JUNGLE : 11,
+      SWAMP: B.SWAMP !== undefined ? B.SWAMP : 12,
+      SAVANNA: B.SAVANNA !== undefined ? B.SAVANNA : 13,
+      BADLANDS: B.BADLANDS !== undefined ? B.BADLANDS : 14,
+      CHERRY_GROVE: B.CHERRY_GROVE !== undefined ? B.CHERRY_GROVE : 15,
+      CRIMSON_FOREST: B.CRIMSON_FOREST !== undefined ? B.CRIMSON_FOREST : 16,
+      WARPED_FOREST: B.WARPED_FOREST !== undefined ? B.WARPED_FOREST : 17,
+      SOUL_SAND_VALLEY: B.SOUL_SAND_VALLEY !== undefined ? B.SOUL_SAND_VALLEY : 18,
+    };
+  }
+
+  function getW2Blocks() {
+    const BLK = MC.BLOCKS || {};
+    return {
+      BREWING_STAND: BLK.BREWING_STAND || 75,
+      NETHER_BRICK: BLK.NETHER_BRICK || 76,
+      NETHER_WART: BLK.NETHER_WART || 77,
+      SOUL_SAND: BLK.SOUL_SAND || 78,
+      STONE_BRICKS: BLK.STONE_BRICKS || 79,
+      IRON_BARS: BLK.IRON_BARS || 80,
+      LANTERN: BLK.LANTERN || 91,
+      LILY_PAD: BLK.LILY_PAD || 97,
+      BAMBOO: BLK.BAMBOO || 98,
+      SOUL_FIRE: BLK.SOUL_FIRE || 99,
+      JUNGLE_LOG: BLK.JUNGLE_LOG || 190,
+      JUNGLE_PLANKS: BLK.JUNGLE_PLANKS || 191,
+      JUNGLE_LEAVES: BLK.JUNGLE_LEAVES || 192,
+      MELON: BLK.MELON || 193,
+      ACACIA_LOG: BLK.ACACIA_LOG || 194,
+      ACACIA_PLANKS: BLK.ACACIA_PLANKS || 195,
+      ACACIA_LEAVES: BLK.ACACIA_LEAVES || 196,
+      TERRACOTTA: BLK.TERRACOTTA || 197,
+      RED_SAND: BLK.RED_SAND || 198,
+      CHERRY_LOG: BLK.CHERRY_LOG || 199,
+      CHERRY_PLANKS: BLK.CHERRY_PLANKS || 200,
+      CHERRY_LEAVES: BLK.CHERRY_LEAVES || 201,
+      CRIMSON_NYLIUM: BLK.CRIMSON_NYLIUM || 202,
+      CRIMSON_STEM: BLK.CRIMSON_STEM || 203,
+      CRIMSON_PLANKS: BLK.CRIMSON_PLANKS || 204,
+      CRIMSON_WART_BLOCK: BLK.CRIMSON_WART_BLOCK || 205,
+      SHROOMLIGHT: BLK.SHROOMLIGHT || 206,
+      WARPED_NYLIUM: BLK.WARPED_NYLIUM || 207,
+      WARPED_STEM: BLK.WARPED_STEM || 208,
+      WARPED_PLANKS: BLK.WARPED_PLANKS || 209,
+      WARPED_WART_BLOCK: BLK.WARPED_WART_BLOCK || 210,
+      BASALT: BLK.BASALT || 211,
+      NETHER_BRICK_FENCE: BLK.NETHER_BRICK_FENCE || 230,
+      END_PORTAL_FRAME: BLK.END_PORTAL_FRAME || 61,
+      BOOKSHELF: BLK.BOOKSHELF || 57,
+      OAK_STAIRS: BLK.OAK_STAIRS || 55,
+      COBBLE_STAIRS: BLK.COBBLE_STAIRS || 56,
+    };
+  }
+
+  // Badlands canyon/plateau terracotta strata (meta 0..7 repeating Y-band palette)
+  const BADLANDS_STRATA = [1, 1, 0, 2, 0, 3, 1, 5, 6, 4, 0, 7, 2, 1, 0, 4];
+
+  function detHash2(ix, iz, seed, salt) {
+    let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iz | 0, 668265263) ^ Math.imul(((seed | 0) + (salt | 0)) | 0, 2147483647);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function detRng(seed) {
+    let a = (seed | 0) >>> 0;
+    return function () {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
   function smoothstep(e0, e1, x) {
     const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
     return t * t * (3 - 2 * t);
@@ -271,12 +358,13 @@
 
   WorldGen.prototype.sampleColumn = function (wx, wz) {
     const n = this.noise;
-    const B = MC.BIOMES;
+    const B = getBiomes();
 
     // Slight positive bias on continentalness (~68% land, ~32% oceans) so spawn & exploration feel rich
     const cont = n.contFbm2(wx * 0.0019 + 17.3, wz * 0.0019 - 41.7, 4) + 0.14;
     const temp = n.tempFbm2(wx * 0.0017 - 120.4, wz * 0.0017 + 88.1, 3);
     const humid = n.humidFbm2(wx * 0.0019 + 210.9, wz * 0.0019 + 153.2, 3);
+    const biomeVar = n.noise2(wx * 0.0022 + 731.4, wz * 0.0022 - 519.8);
 
     // Domain-warped winding rivers
     const warpX = n.noise2(wx * 0.0034 + 31.1, wz * 0.0034 - 19.7) * 44.0;
@@ -296,6 +384,19 @@
     const landMask = smoothstep(-0.22, -0.02, cont);
     const desertFactor = smoothstep(0.14, 0.32, temp) * (1.0 - smoothstep(-0.04, 0.16, humid));
 
+    // Smooth Badlands & Swamp terrain shapers
+    const badlandsCore = smoothstep(0.18, 0.30, temp) * (1.0 - smoothstep(-0.14, 0.02, humid));
+    const badlandsAlt = smoothstep(0.14, 0.24, temp) * (1.0 - smoothstep(-0.06, 0.06, humid)) * smoothstep(0.08, 0.26, biomeVar);
+    const badlandsFactor = Math.max(badlandsCore, badlandsAlt) * (1.0 - smoothstep(0.45, 0.72, mtnRegion));
+
+    const swampFactor =
+      smoothstep(0.10, 0.22, humid) *
+      smoothstep(-0.18, -0.04, temp) *
+      (1.0 - smoothstep(0.16, 0.28, temp)) *
+      (1.0 - smoothstep(0.14, 0.32, mtnRegion)) *
+      (1.0 - smoothstep(0.18, 0.42, cont)) *
+      smoothstep(0.18, 0.42, landMask);
+
     // Ocean floor elevation
     const oceanY = SEA_LEVEL - 16.0 + (cont + 0.45) * 20.0 + hills * 4.5 + detail * 1.2;
 
@@ -305,6 +406,20 @@
     const duneDetail = desertFactor * Math.abs(detail) * 1.6;
     const mtnLift = mtnRegion * (16.0 + mtnRidge * mtnRidge * 54.0);
     let landY = SEA_LEVEL + 2.0 + inlandLift + hills * hillAmp + detail * 1.8 + duneDetail + mtnLift;
+
+    // Badlands stratified canyon floors + sheer flat-topped mesa plateaus
+    if (badlandsFactor > 0.01) {
+      const mesaNoise = n.detailFbm2(wx * 0.011 + 412.0, wz * 0.011 - 287.0, 3);
+      const mesaLow = SEA_LEVEL + 2.5 + detail * 1.3;
+      const mesaLift = smoothstep(0.02, 0.16, mesaNoise) * 16.0 + smoothstep(0.26, 0.40, mesaNoise) * 10.0;
+      landY = lerp(landY, mesaLow + mesaLift, badlandsFactor);
+    }
+
+    // Swamp flat lowlands with shallow water pools around SEA_LEVEL
+    if (swampFactor > 0.01) {
+      const swampY = SEA_LEVEL + 0.6 + hills * 2.6 + detail * 1.1;
+      landY = lerp(landY, swampY, swampFactor * 0.88);
+    }
 
     let rawH = lerp(oceanY, landY, landMask);
 
@@ -317,20 +432,35 @@
 
     const height = Math.max(10, Math.min(CHUNK_Y - 12, Math.round(rawH)));
 
-    // Biome classification
+    // Biome classification (Wave 1 0..8 + Wave 2 Overworld 11..15)
     let biome;
     if (landMask < 0.30 && height <= SEA_LEVEL) {
       biome = B.OCEAN;
     } else if (riverStrength > 0.36 && height <= SEA_LEVEL + 2) {
       biome = B.RIVER;
-    } else if (height <= SEA_LEVEL + 2 && mtnRegion < 0.34 && desertFactor < 0.45) {
+    } else if (swampFactor > 0.42 && height <= SEA_LEVEL + 5 && mtnRegion < 0.26) {
+      biome = B.SWAMP;
+    } else if (height <= SEA_LEVEL + 2 && mtnRegion < 0.34 && desertFactor < 0.45 && badlandsFactor < 0.35) {
       biome = B.BEACH;
-    } else if (mtnRegion > 0.40 || height >= 75) {
+    } else if (badlandsFactor > 0.44) {
+      biome = B.BADLANDS;
+    } else if (
+      mtnRegion > 0.18 && mtnRegion <= 0.56 &&
+      height >= 54 && height <= 78 &&
+      temp >= -0.22 && temp <= 0.20 &&
+      humid >= -0.08 && biomeVar > 0.02
+    ) {
+      biome = B.CHERRY_GROVE;
+    } else if (mtnRegion > 0.42 || height >= 76) {
       biome = B.MOUNTAINS;
     } else if (temp < -0.20) {
       biome = B.TAIGA;
-    } else if (temp > 0.20 && humid < 0.08) {
+    } else if (temp > 0.18 && humid < 0.04) {
       biome = B.DESERT;
+    } else if (temp > 0.12 && humid >= 0.04 && humid <= 0.18) {
+      biome = B.SAVANNA;
+    } else if ((temp > 0.10 && humid > 0.18) || (temp > 0.04 && humid > 0.25)) {
+      biome = B.JUNGLE;
     } else if (humid > 0.14) {
       const forestType = n.noise2(wx * 0.0026 + 610.0, wz * 0.0026 - 410.0);
       biome = forestType > 0.06 ? B.BIRCH_FOREST : B.FOREST;
@@ -349,13 +479,430 @@
     };
   };
 
-  WorldGen.prototype.getBiome = function (wx, wz) {
+  function sampleNetherBiomeWithNoise(n, wx, wz) {
+    const B = getBiomes();
+    const nTemp = n.tempFbm2(wx * 0.0042 + 137.5, wz * 0.0042 - 241.3, 3);
+    const nHumid = n.humidFbm2(wx * 0.0042 - 318.2, wz * 0.0042 + 174.9, 3);
+    if (nTemp < -0.10 && nHumid < 0.08) return B.SOUL_SAND_VALLEY;
+    if (nHumid > 0.10 && nTemp >= 0.0) return B.CRIMSON_FOREST;
+    if (nHumid > 0.10 && nTemp < 0.0) return B.WARPED_FOREST;
+    return B.NETHER;
+  }
+
+  WorldGen.prototype.sampleNetherBiome = function (wx, wz) {
+    return sampleNetherBiomeWithNoise(this.noise, Math.floor(wx), Math.floor(wz));
+  };
+
+  WorldGen.prototype.getNetherBiome = WorldGen.prototype.sampleNetherBiome;
+
+  WorldGen.prototype.getBiome = function (wx, wz, dimension) {
+    if (dimension === 'nether') {
+      return this.sampleNetherBiome(wx, wz);
+    }
+    if (dimension === 'end') {
+      return getBiomes().THE_END;
+    }
     return this.sampleColumn(Math.floor(wx), Math.floor(wz)).biome;
   };
 
   WorldGen.prototype.getSurfaceHeight = function (wx, wz) {
     return this.sampleColumn(Math.floor(wx), Math.floor(wz)).height;
   };
+
+  // --- Deterministic Stronghold & Nether Fortress Locators ---
+
+  const FORTRESS_CELL_CHUNKS = 12;
+
+  function getFortressInCell(seed, cellX, cellZ) {
+    const s = normalizeSeed(seed);
+    const fcx = cellX * FORTRESS_CELL_CHUNKS + 2 + Math.floor(detHash2(cellX, cellZ, s, 8401) * 8);
+    const fcz = cellZ * FORTRESS_CELL_CHUNKS + 2 + Math.floor(detHash2(cellX, cellZ, s, 8402) * 8);
+    const baseY = 52 + Math.floor(detHash2(cellX, cellZ, s, 8403) * 11); // 52..62
+    const wx = fcx * CHUNK_X + 8;
+    const wz = fcz * CHUNK_Z + 8;
+    return {
+      x: wx,
+      y: baseY,
+      z: wz,
+      wx,
+      wy: baseY,
+      wz,
+      cx: fcx,
+      cz: fcz,
+      cellX,
+      cellZ,
+      type: 'fortress',
+    };
+  }
+
+  WorldGen.getFortressCoords = function (seed, wx, wz) {
+    const s = normalizeSeed(seed);
+    const qx = (typeof wx === 'number' && isFinite(wx)) ? wx : 0;
+    const qz = (typeof wz === 'number' && isFinite(wz)) ? wz : 0;
+    const cx = Math.floor(qx) >> 4;
+    const cz = Math.floor(qz) >> 4;
+    const baseCellX = Math.floor(cx / FORTRESS_CELL_CHUNKS);
+    const baseCellZ = Math.floor(cz / FORTRESS_CELL_CHUNKS);
+
+    let best = null;
+    let bestDistSq = Infinity;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const f = getFortressInCell(s, baseCellX + dx, baseCellZ + dz);
+        const ddx = f.wx - qx;
+        const ddz = f.wz - qz;
+        const d2 = ddx * ddx + ddz * ddz;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          best = f;
+        }
+      }
+    }
+    if (best) best.distance = Math.round(Math.sqrt(bestDistSq));
+    return best;
+  };
+
+  WorldGen.prototype.getFortressCoords = function (wx, wz) {
+    return WorldGen.getFortressCoords(this.seed, wx, wz);
+  };
+
+  WorldGen.getStrongholdCoords = function (seed) {
+    const s = normalizeSeed(seed);
+    const baseAngle = detHash2(17, 31, s, 8801) * Math.PI * 2;
+    const list = [];
+    for (let i = 0; i < 3; i++) {
+      const angle = baseAngle + (i * Math.PI * 2) / 3;
+      const dist = 180 + Math.floor(detHash2(i, 97, s, 8802) * 81); // 180..260 blocks
+      const wx = Math.round(Math.cos(angle) * dist);
+      const wz = Math.round(Math.sin(angle) * dist);
+      const wy = 22;
+      list.push({
+        index: i,
+        x: wx,
+        y: wy,
+        z: wz,
+        wx,
+        wy,
+        wz,
+        cx: wx >> 4,
+        cz: wz >> 4,
+        type: 'stronghold',
+      });
+    }
+    return list;
+  };
+
+  WorldGen.prototype.getStrongholdCoords = function () {
+    return WorldGen.getStrongholdCoords(this.seed);
+  };
+
+  WorldGen.prototype.findNearestStronghold = function (wx, wz) {
+    const qx = (typeof wx === 'number' && isFinite(wx)) ? wx : 0;
+    const qz = (typeof wz === 'number' && isFinite(wz)) ? wz : 0;
+    const coords = WorldGen.getStrongholdCoords(this.seed);
+    let best = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < coords.length; i++) {
+      const sh = coords[i];
+      const ddx = sh.wx - qx;
+      const ddz = sh.wz - qz;
+      const d2 = ddx * ddx + ddz * ddz;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        best = Object.assign({}, sh, { distance: Math.round(Math.sqrt(d2)) });
+      }
+    }
+    return best;
+  };
+
+  // --- Wave 2 Enriched Structure Loot Generator ---
+
+  const ENCHANT_BOOK_POOL = [
+    { id: 'sharpness', max: 4 },
+    { id: 'knockback', max: 2 },
+    { id: 'efficiency', max: 4 },
+    { id: 'unbreaking', max: 3 },
+    { id: 'protection', max: 4 },
+    { id: 'power', max: 4 },
+  ];
+
+  function makeRandomEnchantedBook(rng, itemId) {
+    const pick = ENCHANT_BOOK_POOL[Math.floor(rng() * ENCHANT_BOOK_POOL.length)];
+    const lvl = 1 + Math.floor(rng() * pick.max);
+    const ench = {};
+    ench[pick.id] = lvl;
+    return { id: itemId || 326, count: 1, enchants: ench };
+  }
+
+  function generateLootItems(lootTable, seed) {
+    const BLK = MC.BLOCKS || {};
+    const I = MC.ITEMS || {};
+    const rng = detRng(seed || 1337);
+    const randInt = (lo, hi) => lo + Math.floor(rng() * (hi - lo + 1));
+
+    const ALL_DISCS = [
+      I.DISC_CAT || 342,
+      I.DISC_BLOCKS || 343,
+      I.DISC_CHIRP || 344,
+      I.DISC_MALL || 345,
+      I.DISC_PIGSTEP || 346,
+      I.DISC_MELLOHI || 347,
+    ];
+    const ENCHANTED_BOOK_ID = I.ENCHANTED_BOOK || 326;
+    const SADDLE_ID = I.SADDLE || 332;
+    const NAME_TAG_ID = I.NAME_TAG || 333;
+
+    let guaranteed = [];
+    let pool = [];
+    let treasureRollChance = 0;
+    let treasurePool = null;
+
+    if (lootTable === 'village') {
+      guaranteed = [
+        { id: I.BREAD || 135, min: 2, max: 5 },
+        { id: I.APPLE || 134, min: 2, max: 4 },
+        { id: BLK.OAK_LOG || 14, min: 4, max: 10 },
+        { id: BLK.TORCH || 32, min: 4, max: 10 },
+      ];
+      pool = [
+        { id: I.IRON_INGOT || 102, min: 1, max: 4 },
+        { id: I.COAL || 101, min: 3, max: 8 },
+        { id: I.ARROW || 137, min: 4, max: 12 },
+        { id: I.STICK || 100, min: 4, max: 8 },
+        { id: I.LEATHER_CHESTPLATE || 143, min: 1, max: 1 },
+        { id: I.STONE_PICKAXE || 111, min: 1, max: 1 },
+        { id: I.BUCKET || 139, min: 1, max: 1 },
+        { id: SADDLE_ID, min: 1, max: 1 },
+      ];
+    } else if (lootTable === 'desert_temple') {
+      guaranteed = [
+        { id: I.GOLD_INGOT || 103, min: 2, max: 6 },
+        { id: I.IRON_INGOT || 102, min: 2, max: 5 },
+        { id: I.DIAMOND || 104, min: 1, max: 3 },
+        { id: I.BONE || 155, min: 3, max: 8 },
+      ];
+      pool = [
+        { id: I.ARROW || 137, min: 6, max: 16 },
+        { id: I.FLINT_AND_STEEL || 138, min: 1, max: 1 },
+        { id: I.BOW || 136, min: 1, max: 1 },
+        { id: I.BREAD || 135, min: 2, max: 5 },
+        { id: I.IRON_HELMET || 146, min: 1, max: 1 },
+        { id: I.LEATHER || 154, min: 2, max: 5 },
+        { id: BLK.OBSIDIAN || 43, min: 2, max: 4 },
+        { id: SADDLE_ID, min: 1, max: 1 },
+        { id: NAME_TAG_ID, min: 1, max: 1 },
+        { kind: 'enchanted_book' },
+        { kind: 'disc', discs: ALL_DISCS },
+      ];
+      treasureRollChance = 0.55;
+      treasurePool = [
+        { kind: 'disc', discs: ALL_DISCS },
+        { kind: 'enchanted_book' },
+        { id: NAME_TAG_ID, min: 1, max: 1 },
+        { id: SADDLE_ID, min: 1, max: 1 },
+      ];
+    } else if (lootTable === 'witch_hut') {
+      guaranteed = [
+        { id: I.GLASS_BOTTLE || 308, min: 2, max: 4 },
+        { id: I.SUGAR || 304, min: 2, max: 5 },
+        { id: I.REDSTONE || 105, min: 2, max: 6 },
+        { id: I.SPIDER_EYE || 306, min: 1, max: 3 },
+      ];
+      pool = [
+        { id: I.POTION_HEALING || 312, min: 1, max: 1 },
+        { id: I.POTION_SWIFTNESS || 311, min: 1, max: 1 },
+        { id: I.POTION_NIGHT_VISION || 315, min: 1, max: 1 },
+        { id: I.POTION_REGEN || 318, min: 1, max: 1 },
+        { id: BLK.GLOWSTONE || 45, min: 1, max: 3 },
+        { id: I.STICK || 100, min: 4, max: 8 },
+        { id: NAME_TAG_ID, min: 1, max: 1 },
+        { kind: 'enchanted_book' },
+        { kind: 'disc', discs: [I.DISC_MALL || 345, I.DISC_MELLOHI || 347, I.DISC_CAT || 342] },
+      ];
+    } else if (lootTable === 'fortress') {
+      guaranteed = [
+        { id: I.GOLD_INGOT || 103, min: 2, max: 6 },
+        { id: I.BLAZE_ROD || 169, min: 1, max: 3 },
+        { id: I.NETHER_WART_ITEM || 300, min: 2, max: 5 },
+      ];
+      pool = [
+        { id: I.DIAMOND || 104, min: 1, max: 3 },
+        { id: SADDLE_ID, min: 1, max: 1 },
+        { id: I.IRON_INGOT || 102, min: 2, max: 6 },
+        { id: I.IRON_SWORD || 124, min: 1, max: 1 },
+        { id: I.IRON_CHESTPLATE || 147, min: 1, max: 1 },
+        { id: I.FLINT_AND_STEEL || 138, min: 1, max: 1 },
+        { id: BLK.OBSIDIAN || 43, min: 2, max: 4 },
+        { id: I.GOLDEN_APPLE || 181, min: 1, max: 1 },
+        { id: I.DISC_PIGSTEP || 346, min: 1, max: 1 },
+        { id: I.DISC_CHIRP || 344, min: 1, max: 1 },
+        { kind: 'enchanted_book' },
+      ];
+      treasureRollChance = 0.65;
+      treasurePool = [
+        { id: I.DISC_PIGSTEP || 346, min: 1, max: 1 },
+        { id: I.DISC_CHIRP || 344, min: 1, max: 1 },
+        { kind: 'enchanted_book' },
+        { id: SADDLE_ID, min: 1, max: 1 },
+        { id: I.DIAMOND || 104, min: 1, max: 3 },
+      ];
+    } else if (lootTable === 'stronghold_library') {
+      guaranteed = [
+        { kind: 'enchanted_book' },
+        { id: I.PAPER || 324, min: 4, max: 10 },
+        { id: I.BOOK || 325, min: 2, max: 5 },
+      ];
+      pool = [
+        { kind: 'enchanted_book' },
+        { id: I.DIAMOND || 104, min: 1, max: 3 },
+        { id: I.EYE_OF_ENDER || 171, min: 1, max: 2 },
+        { id: I.ENDER_PEARL || 167, min: 1, max: 3 },
+        { id: I.PAPER || 324, min: 3, max: 8 },
+        { id: I.GOLDEN_APPLE || 181, min: 1, max: 1 },
+        { id: NAME_TAG_ID, min: 1, max: 1 },
+        { id: SADDLE_ID, min: 1, max: 1 },
+        { kind: 'disc', discs: ALL_DISCS },
+      ];
+      treasureRollChance = 0.65;
+      treasurePool = [
+        { kind: 'disc', discs: ALL_DISCS },
+        { id: I.EYE_OF_ENDER || 171, min: 1, max: 2 },
+        { kind: 'enchanted_book' },
+        { id: I.DIAMOND || 104, min: 1, max: 2 },
+      ];
+    } else if (lootTable === 'stronghold') {
+      guaranteed = [
+        { id: I.IRON_INGOT || 102, min: 2, max: 5 },
+        { id: I.BREAD || 135, min: 2, max: 4 },
+        { id: I.PAPER || 324, min: 2, max: 6 },
+      ];
+      pool = [
+        { id: I.DIAMOND || 104, min: 1, max: 3 },
+        { id: I.EYE_OF_ENDER || 171, min: 1, max: 2 },
+        { id: I.ENDER_PEARL || 167, min: 1, max: 2 },
+        { id: I.GOLD_INGOT || 103, min: 2, max: 5 },
+        { id: I.REDSTONE || 105, min: 4, max: 8 },
+        { id: I.APPLE || 134, min: 2, max: 4 },
+        { id: SADDLE_ID, min: 1, max: 1 },
+        { id: NAME_TAG_ID, min: 1, max: 1 },
+        { kind: 'enchanted_book' },
+        { kind: 'disc', discs: ALL_DISCS },
+      ];
+      treasureRollChance = 0.55;
+      treasurePool = [
+        { kind: 'disc', discs: ALL_DISCS },
+        { kind: 'enchanted_book' },
+        { id: I.EYE_OF_ENDER || 171, min: 1, max: 1 },
+        { id: SADDLE_ID, min: 1, max: 1 },
+      ];
+    } else {
+      // 'dungeon'
+      guaranteed = [
+        { id: I.IRON_INGOT || 102, min: 2, max: 6 },
+        { id: I.COAL || 101, min: 4, max: 10 },
+        { id: I.BONE || 155, min: 2, max: 6 },
+        { id: I.BREAD || 135, min: 2, max: 4 },
+      ];
+      pool = [
+        { id: I.GOLD_INGOT || 103, min: 1, max: 4 },
+        { id: I.DIAMOND || 104, min: 1, max: 2 },
+        { id: I.REDSTONE || 105, min: 4, max: 10 },
+        { id: I.ARROW || 137, min: 4, max: 12 },
+        { id: I.BUCKET || 139, min: 1, max: 1 },
+        { id: BLK.MOSSY_COBBLE || 53, min: 4, max: 8 },
+        { id: I.IRON_SWORD || 124, min: 1, max: 1 },
+        { id: SADDLE_ID, min: 1, max: 1 },
+        { id: NAME_TAG_ID, min: 1, max: 1 },
+        { kind: 'enchanted_book' },
+        { kind: 'disc', discs: ALL_DISCS },
+      ];
+      treasureRollChance = 0.50;
+      treasurePool = [
+        { kind: 'disc', discs: ALL_DISCS },
+        { kind: 'enchanted_book' },
+        { id: NAME_TAG_ID, min: 1, max: 1 },
+        { id: SADDLE_ID, min: 1, max: 1 },
+      ];
+    }
+
+    function resolveEntry(entry) {
+      if (!entry) return null;
+      if (entry.kind === 'enchanted_book') {
+        return makeRandomEnchantedBook(rng, ENCHANTED_BOOK_ID);
+      }
+      if (entry.kind === 'disc') {
+        const list = entry.discs || ALL_DISCS;
+        const discId = list[Math.floor(rng() * list.length)];
+        return { id: discId, count: 1 };
+      }
+      if (entry.id) {
+        return { id: entry.id, count: randInt(entry.min || 1, entry.max || 1) };
+      }
+      return null;
+    }
+
+    const items = [];
+    for (let i = 0; i < guaranteed.length; i++) {
+      const it = resolveEntry(guaranteed[i]);
+      if (it) items.push(it);
+    }
+    const extraCount = randInt(2, 4);
+    for (let i = 0; i < extraCount && pool.length > 0; i++) {
+      const pick = pool[Math.floor(rng() * pool.length)];
+      const it = resolveEntry(pick);
+      if (it) items.push(it);
+    }
+    if (treasurePool && treasurePool.length > 0 && rng() < treasureRollChance) {
+      const tPick = treasurePool[Math.floor(rng() * treasurePool.length)];
+      const it = resolveEntry(tPick);
+      if (it) items.push(it);
+    }
+
+    return items;
+  }
+
+  function buildLootChest(lootTable, seed) {
+    const slots = new Array(27).fill(null);
+    const items = generateLootItems(lootTable, seed);
+    const rng = detRng(((seed || 1337) ^ 0x51f15e) >>> 0);
+    const usedSlots = new Set();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const info = MC.Registry && MC.Registry.getItemInfo ? MC.Registry.getItemInfo(it.id) : null;
+      const slotObj = { id: it.id, count: it.count };
+      if (it.enchants) slotObj.enchants = Object.assign({}, it.enchants);
+      if (info && info.durability > 0) slotObj.durability = info.durability;
+
+      let slotIdx = Math.floor(rng() * 27);
+      for (let tries = 0; tries < 27 && usedSlots.has(slotIdx); tries++) {
+        slotIdx = (slotIdx + 1) % 27;
+      }
+      usedSlots.add(slotIdx);
+      slots[slotIdx] = slotObj;
+    }
+    return { type: 'chest', slots };
+  }
+
+  function makePendingChest(seed, wx, wy, wz, lootTable, salt) {
+    const lootSeed = makeLootSeed(seed, wx, wy, wz, salt);
+    const chest = buildLootChest(lootTable, lootSeed);
+    const items = [];
+    for (let i = 0; i < chest.slots.length; i++) {
+      if (chest.slots[i]) items.push(chest.slots[i]);
+    }
+    return {
+      wx,
+      wy,
+      wz,
+      lootTable,
+      seed: lootSeed,
+      items,
+      slots: chest.slots,
+    };
+  }
+
+  WorldGen.generateLootItems = generateLootItems;
+  WorldGen.buildLootChest = buildLootChest;
 
   // Point-sampled 3D cave test used for validating tree bases against surface cave mouths
   WorldGen.prototype._isSurfaceCaveAt = function (wx, wy, wz, surfH, biome) {
@@ -369,11 +916,14 @@
     return spag < 0.0115;
   };
 
-  WorldGen.prototype._stampOreVeins = function (blocks, cx, cz) {
+  WorldGen.prototype._stampOreVeins = function (blocks, biomes, cx, cz) {
     const BLK = MC.BLOCKS;
+    const B = getBiomes();
+    const W2 = getW2Blocks();
     const hash3 = this.noise.hash3;
 
-    function stampVein(blockId, attempts, minY, maxY, minSize, maxSize, salt) {
+    function stampVein(blockId, attempts, minY, maxY, minSize, maxSize, salt, replaceTerracotta, onlyBiome) {
+      if (!blockId) return;
       const spanY = Math.max(1, maxY - minY + 1);
       for (let i = 0; i < attempts; i++) {
         let vx = 1 + Math.floor(hash3(cx, i, cz, salt) * 14);
@@ -382,9 +932,13 @@
         const count = minSize + Math.floor(hash3(cx, i, cz, salt + 3) * (maxSize - minSize + 1));
         for (let k = 0; k < count; k++) {
           if (vx >= 0 && vx < CHUNK_X && vy >= minY && vy <= maxY && vz >= 0 && vz < CHUNK_Z) {
-            const idx = (vy << 8) | (vz << 4) | vx;
-            if (blocks[idx] === BLK.STONE) {
-              blocks[idx] = blockId;
+            const col = (vz << 4) | vx;
+            if (onlyBiome === undefined || (biomes && biomes[col] === onlyBiome)) {
+              const idx = (vy << 8) | col;
+              const cur = blocks[idx];
+              if (cur === BLK.STONE || (replaceTerracotta && cur === W2.TERRACOTTA)) {
+                blocks[idx] = blockId;
+              }
             }
           }
           const dir = Math.floor(hash3(cx * 31 + k, vy + i, cz * 31 + salt, salt + 7 + k) * 6);
@@ -408,14 +962,38 @@
     stampVein(BLK.GOLD_ORE, 4, 4, 28, 3, 6, 2401);
     stampVein(BLK.REDSTONE_ORE, 6, 4, 18, 4, 7, 2501);
     stampVein(BLK.DIAMOND_ORE, 3, 4, 15, 2, 5, 2601);
+    stampVein(BLK.LAPIS_ORE || 58, 4, 4, 30, 3, 6, 2701);
+
+    // Biome-specific ores: Emerald Ore in Mountains, elevated/exposed Gold Ore in Badlands
+    let hasMountains = false;
+    let hasBadlands = false;
+    if (biomes) {
+      for (let i = 0; i < biomes.length; i++) {
+        if (biomes[i] === B.MOUNTAINS) hasMountains = true;
+        else if (biomes[i] === B.BADLANDS) hasBadlands = true;
+      }
+    }
+    if (hasMountains) {
+      stampVein(BLK.EMERALD_ORE || 59, 6, 6, 36, 1, 2, 2801);
+    }
+    if (hasBadlands) {
+      stampVein(BLK.GOLD_ORE, 16, 32, 78, 4, 8, 2901, true, B.BADLANDS);
+    }
   };
 
   WorldGen.prototype._stampTrees = function (blocks, cx, cz) {
     const BLK = MC.BLOCKS;
-    const B = MC.BIOMES;
+    const B = getBiomes();
+    const W2 = getW2Blocks();
     const hash2 = this.noise.hash2;
     const x0 = cx * CHUNK_X;
     const z0 = cz * CHUNK_Z;
+
+    function isReplaceableLeafOrFlora(cur) {
+      return cur === BLK.AIR || cur === BLK.OAK_LEAVES || cur === BLK.BIRCH_LEAVES ||
+             cur === BLK.SPRUCE_LEAVES || cur === W2.JUNGLE_LEAVES || cur === W2.ACACIA_LEAVES ||
+             cur === W2.CHERRY_LEAVES || cur === BLK.TALL_GRASS || cur === BLK.POPPY || cur === BLK.DANDELION;
+    }
 
     function setTreeBlock(wx, wy, wz, id, overwriteLogsOnly) {
       if (wy < 1 || wy >= CHUNK_Y - 1) return;
@@ -425,8 +1003,7 @@
       const idx = (wy << 8) | (lz << 4) | lx;
       const cur = blocks[idx];
       if (overwriteLogsOnly) {
-        if (cur === BLK.AIR || cur === BLK.OAK_LEAVES || cur === BLK.BIRCH_LEAVES || cur === BLK.SPRUCE_LEAVES ||
-            cur === BLK.TALL_GRASS || cur === BLK.POPPY || cur === BLK.DANDELION) {
+        if (isReplaceableLeafOrFlora(cur)) {
           blocks[idx] = id;
         }
       } else if (cur === BLK.AIR || cur === BLK.TALL_GRASS || cur === BLK.POPPY || cur === BLK.DANDELION) {
@@ -444,7 +1021,7 @@
       }
     }
 
-    // Evaluate deterministic 5x5 world cells across a full 1-chunk-safe margin so canopies never clip
+    // Evaluate deterministic 5x5 world cells across a full margin so wide Jungle/Acacia/Cherry canopies never clip
     const CELL = 5;
     const minGx = Math.floor((x0 - 8) / CELL);
     const maxGx = Math.floor((x0 + CHUNK_X + 7) / CELL);
@@ -456,18 +1033,19 @@
         const tx = gx * CELL + 1 + Math.floor(hash2(gx, gz, 101) * 3);
         const tz = gz * CELL + 1 + Math.floor(hash2(gx, gz, 102) * 3);
 
-        // Quick bounding check before sampling climate
-        if (tx < x0 - 4 || tx > x0 + CHUNK_X + 3 || tz < z0 - 4 || tz > z0 + CHUNK_Z + 3) continue;
+        // Quick bounding check before sampling climate (margin 6 covers 2x2 Jungle & curved Acacia/Cherry canopies)
+        if (tx < x0 - 6 || tx > x0 + CHUNK_X + 5 || tz < z0 - 6 || tz > z0 + CHUNK_Z + 5) continue;
 
         const col = this.sampleColumn(tx, tz);
         const biome = col.biome;
         const h = col.height;
 
-        if (h < SEA_LEVEL + 1 || h > CHUNK_Y - 14) continue;
-        if (biome === B.OCEAN || biome === B.BEACH || biome === B.DESERT || biome === B.RIVER) continue;
+        if (h < SEA_LEVEL + 1 || h > CHUNK_Y - 26) continue;
+        if (biome === B.OCEAN || biome === B.BEACH || biome === B.DESERT || biome === B.RIVER || biome === B.BADLANDS) continue;
 
         const chance = hash2(gx, gz, 103);
-        let treeType = -1; // 0 oak, 1 birch, 2 spruce
+        // 0=oak, 1=birch, 2=spruce, 3=jungle_1x1, 4=jungle_2x2, 5=jungle_bush, 6=swamp_oak, 7=acacia, 8=cherry
+        let treeType = -1;
         if (biome === B.FOREST) {
           if (chance < 0.46) treeType = hash2(gx, gz, 104) < 0.22 ? 1 : 0;
         } else if (biome === B.BIRCH_FOREST) {
@@ -478,6 +1056,16 @@
           if (chance < 0.055) treeType = 0;
         } else if (biome === B.MOUNTAINS) {
           if (h >= 50 && h <= 76 && chance < 0.16) treeType = 2;
+        } else if (biome === B.JUNGLE) {
+          if (chance < 0.14) treeType = 4;      // tall 2x2 Jungle giant
+          else if (chance < 0.46) treeType = 3; // tall 1x1 Jungle tree
+          else if (chance < 0.72) treeType = 5; // dense Jungle ground bush
+        } else if (biome === B.SWAMP) {
+          if (chance < 0.30) treeType = 6;      // drooping Swamp Oak
+        } else if (biome === B.SAVANNA) {
+          if (chance < 0.18) treeType = 7;      // angled flat-top Acacia
+        } else if (biome === B.CHERRY_GROVE) {
+          if (chance < 0.32) treeType = 8;      // curved pink Cherry Blossom
         }
         if (treeType < 0) continue;
 
@@ -535,7 +1123,7 @@
           setTreeBlock(tx - 1, topY + 1, tz, leafId, false);
           setTreeBlock(tx, topY + 1, tz + 1, leafId, false);
           setTreeBlock(tx, topY + 1, tz - 1, leafId, false);
-        } else {
+        } else if (treeType === 2) {
           // Layered conical pine Spruce tree
           const trunkH = 6 + Math.floor(hRand * 4);
           const topY = h + trunkH;
@@ -570,14 +1158,194 @@
               }
             }
           }
+        } else if (treeType === 3) {
+          // 1x1 Tall Jungle Tree
+          const trunkH = 7 + Math.floor(hRand * 6);
+          const topY = h + trunkH;
+          for (let y = h + 1; y <= topY; y++) {
+            setTreeBlock(tx, y, tz, W2.JUNGLE_LOG, true);
+          }
+          for (let dy = -2; dy <= 1; dy++) {
+            const rad = dy <= 0 ? (dy === 0 ? 2 : 3) : 1;
+            for (let dx = -rad; dx <= rad; dx++) {
+              for (let dz = -rad; dz <= rad; dz++) {
+                if (dx === 0 && dz === 0 && dy <= 0) continue;
+                if (Math.abs(dx) === rad && Math.abs(dz) === rad && hash2(tx + dx, tz + dz, 310 + dy) < 0.65) continue;
+                setTreeBlock(tx + dx, topY + dy, tz + dz, W2.JUNGLE_LEAVES, false);
+              }
+            }
+          }
+        } else if (treeType === 4) {
+          // Giant 2x2 Jungle Tree (14..22 blocks tall + sprawling canopy)
+          const trunkH = 14 + Math.floor(hRand * 9);
+          const topY = Math.min(CHUNK_Y - 5, h + trunkH);
+          setSoilDirt(tx + 1, h, tz);
+          setSoilDirt(tx, h, tz + 1);
+          setSoilDirt(tx + 1, h, tz + 1);
+          for (let y = h + 1; y <= topY; y++) {
+            setTreeBlock(tx, y, tz, W2.JUNGLE_LOG, true);
+            setTreeBlock(tx + 1, y, tz, W2.JUNGLE_LOG, true);
+            setTreeBlock(tx, y, tz + 1, W2.JUNGLE_LOG, true);
+            setTreeBlock(tx + 1, y, tz + 1, W2.JUNGLE_LOG, true);
+          }
+          // Wide rounded multi-layer crown centered on (tx+0.5, tz+0.5)
+          for (let dy = -2; dy <= 2; dy++) {
+            const maxR2 = dy === 2 ? 4.5 : (dy === 1 ? 11.0 : (dy === -2 ? 12.5 : 18.5));
+            for (let dx = -4; dx <= 5; dx++) {
+              for (let dz = -4; dz <= 5; dz++) {
+                const r2 = (dx - 0.5) * (dx - 0.5) + (dz - 0.5) * (dz - 0.5);
+                if (r2 > maxR2) continue;
+                setTreeBlock(tx + dx, topY + dy, tz + dz, W2.JUNGLE_LEAVES, false);
+              }
+            }
+          }
+        } else if (treeType === 5) {
+          // Dense Jungle Ground Bush
+          setTreeBlock(tx, h + 1, tz, W2.JUNGLE_LOG, true);
+          for (let dy = 1; dy <= 2; dy++) {
+            const rad = dy === 1 ? 2 : 1;
+            for (let dx = -rad; dx <= rad; dx++) {
+              for (let dz = -rad; dz <= rad; dz++) {
+                if (dy === 1 && Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+                setTreeBlock(tx + dx, h + dy, tz + dz, W2.JUNGLE_LEAVES, false);
+              }
+            }
+          }
+        } else if (treeType === 6) {
+          // Drooping Swamp Oak Tree
+          const trunkH = 5 + Math.floor(hRand * 3);
+          const topY = h + trunkH;
+          for (let y = h + 1; y <= topY; y++) {
+            setTreeBlock(tx, y, tz, BLK.OAK_LOG, true);
+          }
+          // Wide 5x5 lower & middle canopy + drooping perimeter drapes
+          for (let dy = -2; dy <= 0; dy++) {
+            const rad = dy === 0 ? 1 : 2;
+            for (let dx = -rad; dx <= rad; dx++) {
+              for (let dz = -rad; dz <= rad; dz++) {
+                if (dx === 0 && dz === 0 && dy < 0) continue;
+                setTreeBlock(tx + dx, topY + dy, tz + dz, BLK.OAK_LEAVES, false);
+                // Drooping vines/leaves on outer rim of lowest canopy layer
+                if (dy === -2 && (Math.abs(dx) === 2 || Math.abs(dz) === 2)) {
+                  const drapeLen = 1 + Math.floor(hash2(tx + dx, tz + dz, 325) * 3);
+                  if (hash2(tx + dx, tz + dz, 326) < 0.65) {
+                    for (let k = 1; k <= drapeLen; k++) {
+                      if (topY + dy - k > h + 1) {
+                        setTreeBlock(tx + dx, topY + dy - k, tz + dz, BLK.OAK_LEAVES, false);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          setTreeBlock(tx, topY + 1, tz, BLK.OAK_LEAVES, false);
+        } else if (treeType === 7) {
+          // Angled Savanna Acacia Tree with wide flat canopy
+          const straightH = 2 + Math.floor(hRand * 2);
+          const bendDir = Math.floor(hash2(gx, gz, 106) * 4);
+          const bdx = bendDir === 0 ? 1 : (bendDir === 1 ? -1 : 0);
+          const bdz = bendDir === 2 ? 1 : (bendDir === 3 ? -1 : 0);
+          let curX = tx;
+          let curZ = tz;
+          let curY = h;
+          for (let s = 1; s <= straightH; s++) {
+            curY++;
+            setTreeBlock(curX, curY, curZ, W2.ACACIA_LOG, true);
+          }
+          const bendSteps = 2 + (hash2(gx, gz, 107) < 0.5 ? 1 : 0);
+          for (let s = 0; s < bendSteps; s++) {
+            curX += bdx;
+            curZ += bdz;
+            curY++;
+            setTreeBlock(curX, curY, curZ, W2.ACACIA_LOG, true);
+          }
+          // Wide flat primary canopy (5x5 lower, 3x3 upper)
+          for (let dx = -3; dx <= 3; dx++) {
+            for (let dz = -3; dz <= 3; dz++) {
+              if (Math.abs(dx) + Math.abs(dz) > 4) continue;
+              setTreeBlock(curX + dx, curY, curZ + dz, W2.ACACIA_LEAVES, false);
+            }
+          }
+          for (let dx = -2; dx <= 2; dx++) {
+            for (let dz = -2; dz <= 2; dz++) {
+              if (Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+              setTreeBlock(curX + dx, curY + 1, curZ + dz, W2.ACACIA_LEAVES, false);
+            }
+          }
+          // Optional opposite fork branch
+          if (hash2(gx, gz, 108) < 0.55) {
+            let fx = tx - bdx;
+            let fz = tz - bdz;
+            let fy = h + straightH + 1;
+            setTreeBlock(fx, fy, fz, W2.ACACIA_LOG, true);
+            fx -= bdx;
+            fz -= bdz;
+            fy++;
+            setTreeBlock(fx, fy, fz, W2.ACACIA_LOG, true);
+            for (let dx = -2; dx <= 2; dx++) {
+              for (let dz = -2; dz <= 2; dz++) {
+                if (Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+                setTreeBlock(fx + dx, fy, fz + dz, W2.ACACIA_LEAVES, false);
+              }
+            }
+            for (let dx = -1; dx <= 1; dx++) {
+              for (let dz = -1; dz <= 1; dz++) {
+                setTreeBlock(fx + dx, fy + 1, fz + dz, W2.ACACIA_LEAVES, false);
+              }
+            }
+          }
+        } else if (treeType === 8) {
+          // Curved Cherry Grove Blossom Tree (CHERRY_LOG + pink CHERRY_LEAVES cloud canopies)
+          const trunkH = 4 + Math.floor(hRand * 3);
+          const dir = Math.floor(hash2(gx, gz, 109) * 4);
+          const bdx = dir === 0 ? 1 : (dir === 1 ? -1 : 0);
+          const bdz = dir === 2 ? 1 : (dir === 3 ? -1 : 0);
+          for (let y = h + 1; y <= h + trunkH; y++) {
+            setTreeBlock(tx, y, tz, W2.CHERRY_LOG, true);
+          }
+          // Arching primary bough
+          const bx1 = tx + bdx * 2;
+          const bz1 = tz + bdz * 2;
+          const by1 = h + trunkH + 1;
+          setTreeBlock(tx + bdx, h + trunkH, tz + bdz, W2.CHERRY_LOG, true);
+          setTreeBlock(bx1, by1, bz1, W2.CHERRY_LOG, true);
+          // Secondary counter-bough
+          const bx2 = tx - bdx * 2;
+          const bz2 = tz - bdz * 2;
+          const by2 = h + trunkH;
+          setTreeBlock(tx - bdx, h + trunkH - 1, tz - bdz, W2.CHERRY_LOG, true);
+          setTreeBlock(bx2, by2, bz2, W2.CHERRY_LOG, true);
+
+          const clouds = [
+            { cx: bx1, cy: by1 + 1, cz: bz1, rad: 3 },
+            { cx: bx2, cy: by2 + 1, cz: bz2, rad: 2 },
+            { cx: tx, cy: h + trunkH + 2, cz: tz, rad: 2 },
+          ];
+          for (let c = 0; c < clouds.length; c++) {
+            const cl = clouds[c];
+            for (let dy = -1; dy <= 1; dy++) {
+              const r = dy === 1 ? cl.rad - 1 : cl.rad;
+              for (let dx = -r; dx <= r; dx++) {
+                for (let dz = -r; dz <= r; dz++) {
+                  if (dx * dx + dz * dz > r * r + 1) continue;
+                  setTreeBlock(cl.cx + dx, cl.cy + dy, cl.cz + dz, W2.CHERRY_LEAVES, false);
+                  if (dy === -1 && hash2(cl.cx + dx, cl.cz + dz, 340 + c) < 0.28) {
+                    setTreeBlock(cl.cx + dx, cl.cy - 2, cl.cz + dz, W2.CHERRY_LEAVES, false);
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
   };
 
-  WorldGen.prototype._stampFlora = function (blocks, heights, biomes, cx, cz) {
+  WorldGen.prototype._stampFlora = function (blocks, heights, biomes, cx, cz, meta) {
     const BLK = MC.BLOCKS;
-    const B = MC.BIOMES;
+    const B = getBiomes();
+    const W2 = getW2Blocks();
     const hash2 = this.noise.hash2;
     const noise2 = this.noise.noise2;
     const x0 = cx * CHUNK_X;
@@ -587,11 +1355,24 @@
       for (let lx = 0; lx < CHUNK_X; lx++) {
         const colIdx = (lz << 4) | lx;
         const h = heights[colIdx];
-        if (h < SEA_LEVEL || h >= CHUNK_Y - 5) continue;
-
         const wx = x0 + lx;
         const wz = z0 + lz;
         const biome = biomes[colIdx];
+
+        // Swamp Lily Pads floating on shallow pools at SEA_LEVEL + 1
+        if (biome === B.SWAMP && h < SEA_LEVEL) {
+          const waterIdx = (SEA_LEVEL << 8) | colIdx;
+          const aboveWaterIdx = ((SEA_LEVEL + 1) << 8) | colIdx;
+          if (blocks[waterIdx] === BLK.WATER && blocks[aboveWaterIdx] === BLK.AIR) {
+            if (hash2(wx, wz, 530) < 0.085) {
+              blocks[aboveWaterIdx] = W2.LILY_PAD;
+            }
+          }
+          continue;
+        }
+
+        if (h < SEA_LEVEL || h >= CHUNK_Y - 5) continue;
+
         const groundId = blocks[(h << 8) | colIdx];
         const aboveIdx = ((h + 1) << 8) | colIdx;
         if (blocks[aboveIdx] !== BLK.AIR) continue;
@@ -615,9 +1396,10 @@
           }
         }
 
-        // Desert Cacti (only on sand, spaced from solid neighbors)
-        if (biome === B.DESERT && groundId === BLK.SAND && lx > 0 && lx < 15 && lz > 0 && lz < 15) {
-          if (hash2(wx, wz, 510) < 0.0085) {
+        // Desert & Badlands Red Sand Cacti (spaced from solid neighbors)
+        if (((biome === B.DESERT && groundId === BLK.SAND) || (biome === B.BADLANDS && groundId === W2.RED_SAND)) &&
+            lx > 0 && lx < 15 && lz > 0 && lz < 15) {
+          if (hash2(wx, wz, 510) < (biome === B.DESERT ? 0.0085 : 0.006)) {
             const y1 = h + 1;
             const clear =
               blocks[(y1 << 8) | (lz << 4) | (lx - 1)] === BLK.AIR &&
@@ -636,6 +1418,32 @@
           continue;
         }
 
+        // Jungle Bamboo stalks & Melon patches
+        if (biome === B.JUNGLE && groundId === BLK.GRASS) {
+          const bambooPatch = noise2(wx * 0.06 + 19.3, wz * 0.06 - 47.1);
+          if (bambooPatch > 0.14 && hash2(wx, wz, 540) < 0.22 && h < CHUNK_Y - 14) {
+            const bamH = 4 + Math.floor(hash2(wx, wz, 541) * 8);
+            let placedTop = 0;
+            for (let k = 1; k <= bamH; k++) {
+              const ci = ((h + k) << 8) | colIdx;
+              if (blocks[ci] === BLK.AIR) {
+                blocks[ci] = W2.BAMBOO;
+                if (meta) meta[ci] = (k >= bamH - 1) ? 1 : 0; // leafy top
+                placedTop = k;
+              } else {
+                if (placedTop > 0 && meta) meta[((h + placedTop) << 8) | colIdx] = 1;
+                break;
+              }
+            }
+            continue;
+          }
+          const melonPatch = noise2(wx * 0.09 - 72.4, wz * 0.09 + 31.8);
+          if (melonPatch > 0.36 && hash2(wx, wz, 545) < 0.14) {
+            blocks[aboveIdx] = W2.MELON;
+            continue;
+          }
+        }
+
         // Grass, Poppies, and Dandelions on grass blocks
         if (groundId === BLK.GRASS) {
           const r = hash2(wx, wz, 520);
@@ -644,6 +1452,24 @@
             if (flowerPatch > 0.35 && r < 0.09) {
               blocks[aboveIdx] = hash2(wx, wz, 521) < 0.48 ? BLK.POPPY : BLK.DANDELION;
             } else if (r < 0.24) {
+              blocks[aboveIdx] = BLK.TALL_GRASS;
+            }
+          } else if (biome === B.SAVANNA) {
+            if (r < 0.32) {
+              blocks[aboveIdx] = BLK.TALL_GRASS;
+            }
+          } else if (biome === B.JUNGLE) {
+            if (r < 0.28) {
+              blocks[aboveIdx] = BLK.TALL_GRASS;
+            }
+          } else if (biome === B.CHERRY_GROVE) {
+            if (r < 0.12) {
+              blocks[aboveIdx] = hash2(wx, wz, 521) < 0.65 ? BLK.POPPY : BLK.DANDELION;
+            } else if (r < 0.28) {
+              blocks[aboveIdx] = BLK.TALL_GRASS;
+            }
+          } else if (biome === B.SWAMP) {
+            if (r < 0.14) {
               blocks[aboveIdx] = BLK.TALL_GRASS;
             }
           } else if (biome === B.FOREST || biome === B.BIRCH_FOREST) {
@@ -663,10 +1489,12 @@
   };
 
   function isNaturalTerrainBlock(id, BLK) {
+    const W2 = getW2Blocks();
     return id === BLK.STONE || id === BLK.DIRT || id === BLK.GRASS ||
            id === BLK.SAND || id === BLK.SANDSTONE || id === BLK.GRAVEL ||
            id === BLK.CLAY || id === BLK.SNOW || id === BLK.COBBLESTONE ||
-           id === BLK.MOSSY_COBBLE || id === BLK.BEDROCK;
+           id === BLK.MOSSY_COBBLE || id === BLK.BEDROCK ||
+           id === W2.TERRACOTTA || id === W2.RED_SAND;
   }
 
   function fillStilt(blocks, lx, lz, startY, blockId, BLK) {
@@ -679,9 +1507,13 @@
     }
   }
 
-  function setLocalBlock(blocks, lx, y, lz, id) {
+  function setLocalBlock(blocks, lx, y, lz, id, meta, metaVal) {
     if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z || y < 1 || y >= CHUNK_Y - 1) return;
-    blocks[(y << 8) | (lz << 4) | lx] = id;
+    const idx = (y << 8) | (lz << 4) | lx;
+    blocks[idx] = id;
+    if (meta) {
+      meta[idx] = metaVal !== undefined ? (metaVal & 255) : 0;
+    }
   }
 
   function makeLootSeed(seed, wx, wy, wz, salt) {
@@ -774,8 +1606,14 @@
   WorldGen.prototype._stampVillageCottage = function (chunk, heights, cx, cz) {
     const BLK = MC.BLOCKS;
     const blocks = chunk.blocks;
+    if (!chunk.meta) chunk.meta = new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z);
+    const meta = chunk.meta;
     const x0 = cx * CHUNK_X;
     const z0 = cz * CHUNK_Z;
+    const STAIRS_ID = BLK.OAK_STAIRS || 55;
+    const BOOKSHELF_ID = BLK.BOOKSHELF || 57;
+    const FARMLAND_ID = BLK.FARMLAND || 64;
+    const WHEAT_ID = BLK.WHEAT || 65;
 
     // Sample average height across the 7x7 cottage footprint (lx=4..10, lz=4..10)
     let sumH = 0;
@@ -789,18 +1627,18 @@
     const fy = Math.max(SEA_LEVEL + 2, Math.min(CHUNK_Y - 12, Math.round(sumH / cnt)));
 
     // 1. Clear interior & roof headroom so trees/flora never clip through
-    for (let y = fy + 1; y <= fy + 8; y++) {
+    for (let y = fy + 1; y <= fy + 9; y++) {
       for (let lz = 3; lz <= 11; lz++) {
         for (let lx = 3; lx <= 11; lx++) {
-          setLocalBlock(blocks, lx, y, lz, BLK.AIR);
+          setLocalBlock(blocks, lx, y, lz, BLK.AIR, meta, 0);
         }
       }
     }
     // Clear entrance porch air
     for (let y = fy + 1; y <= fy + 4; y++) {
       for (let lx = 5; lx <= 9; lx++) {
-        setLocalBlock(blocks, lx, y, 11, BLK.AIR);
-        setLocalBlock(blocks, lx, y, 12, BLK.AIR);
+        setLocalBlock(blocks, lx, y, 11, BLK.AIR, meta, 0);
+        setLocalBlock(blocks, lx, y, 12, BLK.AIR, meta, 0);
       }
     }
 
@@ -808,20 +1646,20 @@
     for (let lz = 4; lz <= 10; lz++) {
       for (let lx = 4; lx <= 10; lx++) {
         const isEdge = lx === 4 || lx === 10 || lz === 4 || lz === 10;
-        setLocalBlock(blocks, lx, fy, lz, isEdge ? BLK.COBBLESTONE : BLK.OAK_PLANKS);
+        setLocalBlock(blocks, lx, fy, lz, isEdge ? BLK.COBBLESTONE : BLK.OAK_PLANKS, meta, 0);
         fillStilt(blocks, lx, lz, fy - 1, BLK.COBBLESTONE, BLK);
       }
     }
 
     // Front cobble doorstep and lantern post
-    setLocalBlock(blocks, 7, fy, 11, BLK.COBBLESTONE);
+    setLocalBlock(blocks, 7, fy, 11, BLK.COBBLESTONE, meta, 0);
     fillStilt(blocks, 7, 11, fy - 1, BLK.COBBLESTONE, BLK);
-    setLocalBlock(blocks, 5, fy, 11, BLK.COBBLESTONE);
+    setLocalBlock(blocks, 5, fy, 11, BLK.COBBLESTONE, meta, 0);
     fillStilt(blocks, 5, 11, fy - 1, BLK.COBBLESTONE, BLK);
-    setLocalBlock(blocks, 5, fy + 1, 11, BLK.OAK_FENCE);
-    setLocalBlock(blocks, 5, fy + 2, 11, BLK.TORCH);
+    setLocalBlock(blocks, 5, fy + 1, 11, BLK.OAK_FENCE, meta, 0);
+    setLocalBlock(blocks, 5, fy + 2, 11, BLK.TORCH, meta, 0);
 
-    // 3. Walls (y = fy+1..fy+3): Oak Log corners, Oak Planks walls, Glass windows, Oak Door
+    // 3. Walls (y = fy+1..fy+3): Oak Log corners, Oak Planks walls, Glass windows, 2-block Oak Door
     for (let dy = 1; dy <= 3; dy++) {
       const wy = fy + dy;
       for (let lz = 4; lz <= 10; lz++) {
@@ -830,74 +1668,110 @@
           const onZ = lz === 4 || lz === 10;
           if (!onX && !onZ) continue;
           const isCorner = onX && onZ;
-          setLocalBlock(blocks, lx, wy, lz, isCorner ? BLK.OAK_LOG : BLK.OAK_PLANKS);
+          setLocalBlock(blocks, lx, wy, lz, isCorner ? BLK.OAK_LOG : BLK.OAK_PLANKS, meta, 0);
         }
       }
     }
 
     // Glass windows at y = fy+2
     for (let t = 6; t <= 8; t++) {
-      setLocalBlock(blocks, 4, fy + 2, t, BLK.GLASS);
-      setLocalBlock(blocks, 10, fy + 2, t, BLK.GLASS);
-      setLocalBlock(blocks, t, fy + 2, 4, BLK.GLASS);
+      setLocalBlock(blocks, 4, fy + 2, t, BLK.GLASS, meta, 0);
+      setLocalBlock(blocks, 10, fy + 2, t, BLK.GLASS, meta, 0);
+      setLocalBlock(blocks, t, fy + 2, 4, BLK.GLASS, meta, 0);
     }
-    setLocalBlock(blocks, 5, fy + 2, 10, BLK.GLASS);
-    setLocalBlock(blocks, 9, fy + 2, 10, BLK.GLASS);
+    setLocalBlock(blocks, 5, fy + 2, 10, BLK.GLASS, meta, 0);
+    setLocalBlock(blocks, 9, fy + 2, 10, BLK.GLASS, meta, 0);
 
-    // Front entrance at (7, fy+1, 10) with open transom at fy+2 so opening door lets player walk straight in
-    setLocalBlock(blocks, 7, fy + 1, 10, BLK.OAK_DOOR_CLOSED);
-    setLocalBlock(blocks, 7, fy + 2, 10, BLK.AIR);
+    // 2-block Oak Door at (7, fy+1..fy+2, 10) facing South (+Z -> meta 0 lower, meta 4 upper)
+    setLocalBlock(blocks, 7, fy + 1, 10, BLK.OAK_DOOR_CLOSED, meta, 0);
+    setLocalBlock(blocks, 7, fy + 2, 10, BLK.OAK_DOOR_CLOSED, meta, 4);
 
-    // 4. Pitched roof (Oak Planks + Oak Slabs) strictly inside [3..11]
-    // Eaves tier (fy + 4)
+    // Exterior Wall Torches flanking the front door (mounted on -Z wall -> meta = 1)
+    setLocalBlock(blocks, 6, fy + 2, 11, BLK.TORCH, meta, 1);
+    setLocalBlock(blocks, 8, fy + 2, 11, BLK.TORCH, meta, 1);
+
+    // 4. Pitched Stair Roof (Oak Stairs facing inward toward ridge) strictly inside [3..11]
+    // West slope uses meta = 3 (+X), East slope uses meta = 2 (-X)
+    // Eaves tier (fy + 4): lx = 3 (west stair), lx = 11 (east stair), gable walls at lz = 4, 10
     for (let lz = 3; lz <= 11; lz++) {
-      for (let lx = 3; lx <= 11; lx++) {
-        const outer = lx === 3 || lx === 11 || lz === 3 || lz === 11;
-        const wall = lx === 4 || lx === 10 || lz === 4 || lz === 10;
-        if (outer) {
-          setLocalBlock(blocks, lx, fy + 4, lz, BLK.OAK_SLAB);
-        } else if (wall) {
-          setLocalBlock(blocks, lx, fy + 4, lz, BLK.OAK_PLANKS);
+      setLocalBlock(blocks, 3, fy + 4, lz, STAIRS_ID, meta, 3);
+      setLocalBlock(blocks, 11, fy + 4, lz, STAIRS_ID, meta, 2);
+      if (lz === 4 || lz === 10) {
+        for (let lx = 4; lx <= 10; lx++) {
+          setLocalBlock(blocks, lx, fy + 4, lz, BLK.OAK_PLANKS, meta, 0);
+        }
+      } else if (lz > 4 && lz < 10) {
+        setLocalBlock(blocks, 4, fy + 4, lz, BLK.OAK_PLANKS, meta, 0);
+        setLocalBlock(blocks, 10, fy + 4, lz, BLK.OAK_PLANKS, meta, 0);
+      }
+    }
+    // Second pitch tier (fy + 5): lx = 4 (west stair), lx = 10 (east stair)
+    for (let lz = 3; lz <= 11; lz++) {
+      setLocalBlock(blocks, 4, fy + 5, lz, STAIRS_ID, meta, 3);
+      setLocalBlock(blocks, 10, fy + 5, lz, STAIRS_ID, meta, 2);
+      if (lz === 4 || lz === 10) {
+        for (let lx = 5; lx <= 9; lx++) {
+          setLocalBlock(blocks, lx, fy + 5, lz, BLK.OAK_PLANKS, meta, 0);
         }
       }
     }
-    // Second pitch tier (fy + 5)
-    for (let lz = 4; lz <= 10; lz++) {
-      setLocalBlock(blocks, 4, fy + 5, lz, BLK.OAK_SLAB);
-      setLocalBlock(blocks, 10, fy + 5, lz, BLK.OAK_SLAB);
-      setLocalBlock(blocks, 5, fy + 5, lz, BLK.OAK_PLANKS);
-      setLocalBlock(blocks, 9, fy + 5, lz, BLK.OAK_PLANKS);
+    // Third pitch tier (fy + 6): lx = 5 (west stair), lx = 9 (east stair)
+    for (let lz = 3; lz <= 11; lz++) {
+      setLocalBlock(blocks, 5, fy + 6, lz, STAIRS_ID, meta, 3);
+      setLocalBlock(blocks, 9, fy + 6, lz, STAIRS_ID, meta, 2);
       if (lz === 4 || lz === 10) {
         for (let lx = 6; lx <= 8; lx++) {
-          setLocalBlock(blocks, lx, fy + 5, lz, BLK.OAK_PLANKS);
+          setLocalBlock(blocks, lx, fy + 6, lz, BLK.OAK_PLANKS, meta, 0);
         }
       }
     }
-    // Upper pitch tier (fy + 6)
-    for (let lz = 4; lz <= 10; lz++) {
-      setLocalBlock(blocks, 6, fy + 6, lz, BLK.OAK_SLAB);
-      setLocalBlock(blocks, 7, fy + 6, lz, BLK.OAK_PLANKS);
-      setLocalBlock(blocks, 8, fy + 6, lz, BLK.OAK_SLAB);
+    // Upper pitch tier (fy + 7): lx = 6 (west stair), lx = 7 (planks), lx = 8 (east stair)
+    for (let lz = 3; lz <= 11; lz++) {
+      setLocalBlock(blocks, 6, fy + 7, lz, STAIRS_ID, meta, 3);
+      setLocalBlock(blocks, 7, fy + 7, lz, BLK.OAK_PLANKS, meta, 0);
+      setLocalBlock(blocks, 8, fy + 7, lz, STAIRS_ID, meta, 2);
     }
-    // Ridge crest (fy + 7)
-    for (let lz = 4; lz <= 10; lz++) {
-      setLocalBlock(blocks, 7, fy + 7, lz, BLK.OAK_SLAB);
+    // Ridge crest (fy + 8): Oak Slabs
+    for (let lz = 3; lz <= 11; lz++) {
+      setLocalBlock(blocks, 7, fy + 8, lz, BLK.OAK_SLAB, meta, 0);
     }
 
-    // 5. Interior furnishings: Crafting Table, Bed, Torches, and Starter Loot Chest
-    setLocalBlock(blocks, 5, fy + 1, 5, BLK.CRAFTING_TABLE);
-    setLocalBlock(blocks, 9, fy + 1, 5, BLK.BED);
-    setLocalBlock(blocks, 9, fy + 1, 9, BLK.TORCH);
-    setLocalBlock(blocks, 5, fy + 1, 8, BLK.CHEST);
+    // 5. Interior furnishings: Crafting Table, Furnace, Bookshelf, Bed, Wall Torch, and Loot Chest
+    setLocalBlock(blocks, 5, fy + 1, 5, BLK.CRAFTING_TABLE, meta, 0);
+    setLocalBlock(blocks, 6, fy + 1, 5, BLK.FURNACE, meta, 0); // faces South (+Z)
+    setLocalBlock(blocks, 8, fy + 1, 5, BOOKSHELF_ID, meta, 0);
+    setLocalBlock(blocks, 9, fy + 1, 5, BLK.BED, meta, 0);
+    setLocalBlock(blocks, 9, fy + 2, 8, BLK.TORCH, meta, 4); // mounted on +X wall
+    setLocalBlock(blocks, 5, fy + 1, 8, BLK.CHEST, meta, 3); // faces East (+X)
+
+    // 6. Small hydrated Village Wheat Farm plot on West side (lx = 1..3, lz = 5..9)
+    for (let lz = 5; lz <= 9; lz++) {
+      for (let lx = 1; lx <= 3; lx++) {
+        setLocalBlock(blocks, lx, fy + 1, lz, BLK.AIR, meta, 0);
+        setLocalBlock(blocks, lx, fy + 2, lz, BLK.AIR, meta, 0);
+        const isBorder = lz === 5 || lz === 9;
+        if (isBorder) {
+          setLocalBlock(blocks, lx, fy, lz, BLK.OAK_LOG, meta, 0);
+        } else if (lx === 2) {
+          setLocalBlock(blocks, lx, fy, lz, BLK.WATER, meta, 0);
+        } else {
+          setLocalBlock(blocks, lx, fy, lz, FARMLAND_ID, meta, 1);
+          const stage = (lx + lz) % 2 === 0 ? 3 : 2;
+          setLocalBlock(blocks, lx, fy + 1, lz, WHEAT_ID, meta, stage);
+        }
+        fillStilt(blocks, lx, lz, fy - 1, BLK.DIRT, BLK);
+      }
+    }
 
     if (!Array.isArray(chunk.pendingChests)) chunk.pendingChests = [];
-    chunk.pendingChests.push({
-      wx: x0 + 5,
-      wy: fy + 1,
-      wz: z0 + 8,
-      lootTable: 'village',
-      seed: makeLootSeed(this.seed, x0 + 5, fy + 1, z0 + 8, 7101),
-    });
+    chunk.pendingChests.push(makePendingChest(this.seed, x0 + 5, fy + 1, z0 + 8, 'village', 7101));
+
+    if (!Array.isArray(chunk.pendingMobs)) chunk.pendingMobs = [];
+    chunk.pendingMobs.push(
+      { type: 'villager', wx: x0 + 7.5, wy: fy + 1.05, wz: z0 + 12.5 },
+      { type: 'villager', wx: x0 + 7.5, wy: fy + 1.05, wz: z0 + 7.5 },
+      { type: 'iron_golem', wx: x0 + 11.5, wy: fy + 1.05, wz: z0 + 11.5 }
+    );
   };
 
   WorldGen.prototype._stampDesertPyramid = function (chunk, heights, cx, cz) {
@@ -967,13 +1841,7 @@
     setLocalBlock(blocks, 7, by + 1, 7, BLK.CHEST);
 
     if (!Array.isArray(chunk.pendingChests)) chunk.pendingChests = [];
-    chunk.pendingChests.push({
-      wx: x0 + 7,
-      wy: by + 1,
-      wz: z0 + 7,
-      lootTable: 'desert_temple',
-      seed: makeLootSeed(this.seed, x0 + 7, by + 1, z0 + 7, 7201),
-    });
+    chunk.pendingChests.push(makePendingChest(this.seed, x0 + 7, by + 1, z0 + 7, 'desert_temple', 7201));
   };
 
   WorldGen.prototype._stampDungeon = function (chunk, dy, cx, cz) {
@@ -1008,24 +1876,433 @@
     setLocalBlock(blocks, 5, dy + 1, 5, BLK.CHEST);
 
     if (!Array.isArray(chunk.pendingChests)) chunk.pendingChests = [];
-    chunk.pendingChests.push({
-      wx: x0 + 5,
-      wy: dy + 1,
-      wz: z0 + 5,
-      lootTable: 'dungeon',
-      seed: makeLootSeed(this.seed, x0 + 5, dy + 1, z0 + 5, 7301),
+    chunk.pendingChests.push(makePendingChest(this.seed, x0 + 5, dy + 1, z0 + 5, 'dungeon', 7301));
+  };
+
+  WorldGen.prototype._stampWitchHut = function (chunk, heights, cx, cz) {
+    const BLK = MC.BLOCKS;
+    const W2 = getW2Blocks();
+    const blocks = chunk.blocks;
+    if (!chunk.meta) chunk.meta = new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z);
+    const meta = chunk.meta;
+    const x0 = cx * CHUNK_X;
+    const z0 = cz * CHUNK_Z;
+
+    let sumH = 0;
+    let cnt = 0;
+    for (let lz = 4; lz <= 10; lz++) {
+      for (let lx = 5; lx <= 9; lx++) {
+        sumH += Math.max(SEA_LEVEL, heights[(lz << 4) | lx]);
+        cnt++;
+      }
+    }
+    const floorY = Math.max(SEA_LEVEL + 2, Math.min(CHUNK_Y - 10, Math.round(sumH / cnt) + 2));
+
+    // Clear headroom above stilts so drooping swamp trees never clip into the hut
+    for (let y = floorY; y <= floorY + 7; y++) {
+      for (let lz = 3; lz <= 11; lz++) {
+        for (let lx = 4; lx <= 10; lx++) {
+          setLocalBlock(blocks, lx, y, lz, BLK.AIR, meta, 0);
+        }
+      }
+    }
+
+    // 4 Oak Log stilts descending down through swamp water to solid ground
+    const stilts = [[5, 4], [9, 4], [5, 10], [9, 10]];
+    for (let i = 0; i < stilts.length; i++) {
+      const sx = stilts[i][0];
+      const sz = stilts[i][1];
+      setLocalBlock(blocks, sx, floorY, sz, BLK.OAK_LOG, meta, 0);
+      fillStilt(blocks, sx, sz, floorY - 1, BLK.OAK_LOG, BLK);
+    }
+
+    // Spruce Planks platform floor (lx=5..9, lz=4..10)
+    for (let lz = 4; lz <= 10; lz++) {
+      for (let lx = 5; lx <= 9; lx++) {
+        setLocalBlock(blocks, lx, floorY, lz, BLK.SPRUCE_PLANKS, meta, 0);
+      }
+    }
+
+    // Front porch fence railing at lz=10 (opening at lx=7)
+    setLocalBlock(blocks, 5, floorY + 1, 10, BLK.OAK_FENCE, meta, 0);
+    setLocalBlock(blocks, 6, floorY + 1, 10, BLK.OAK_FENCE, meta, 0);
+    setLocalBlock(blocks, 8, floorY + 1, 10, BLK.OAK_FENCE, meta, 0);
+    setLocalBlock(blocks, 9, floorY + 1, 10, BLK.OAK_FENCE, meta, 0);
+    setLocalBlock(blocks, 5, floorY + 2, 10, BLK.OAK_FENCE, meta, 0);
+    setLocalBlock(blocks, 9, floorY + 2, 10, BLK.OAK_FENCE, meta, 0);
+
+    // Cabin walls (lx=5..9, lz=4..8, y=floorY+1..floorY+3)
+    for (let dy = 1; dy <= 3; dy++) {
+      const wy = floorY + dy;
+      for (let lz = 4; lz <= 8; lz++) {
+        for (let lx = 5; lx <= 9; lx++) {
+          const onX = lx === 5 || lx === 9;
+          const onZ = lz === 4 || lz === 8;
+          if (!onX && !onZ) continue;
+          const isCorner = onX && onZ;
+          setLocalBlock(blocks, lx, wy, lz, isCorner ? BLK.OAK_LOG : BLK.SPRUCE_PLANKS, meta, 0);
+        }
+      }
+    }
+
+    // Front doorway at (7, floorY+1..2, 8) and swamp-facing windows
+    setLocalBlock(blocks, 7, floorY + 1, 8, BLK.AIR, meta, 0);
+    setLocalBlock(blocks, 7, floorY + 2, 8, BLK.AIR, meta, 0);
+    setLocalBlock(blocks, 5, floorY + 2, 6, BLK.OAK_FENCE, meta, 0);
+    setLocalBlock(blocks, 9, floorY + 2, 6, BLK.OAK_FENCE, meta, 0);
+    setLocalBlock(blocks, 7, floorY + 2, 4, BLK.GLASS, meta, 0);
+
+    // Overhanging pitched roof (Spruce Planks + Oak Stairs)
+    for (let lz = 3; lz <= 10; lz++) {
+      setLocalBlock(blocks, 4, floorY + 4, lz, W2.OAK_STAIRS, meta, 3);
+      setLocalBlock(blocks, 10, floorY + 4, lz, W2.OAK_STAIRS, meta, 2);
+      for (let lx = 5; lx <= 9; lx++) {
+        setLocalBlock(blocks, lx, floorY + 4, lz, BLK.SPRUCE_PLANKS, meta, 0);
+      }
+    }
+    for (let lz = 4; lz <= 9; lz++) {
+      for (let lx = 6; lx <= 8; lx++) {
+        setLocalBlock(blocks, lx, floorY + 5, lz, BLK.SPRUCE_PLANKS, meta, 0);
+      }
+    }
+
+    // Interior furnishings: Crafting Table, Brewing Stand (cauldron station), Loot Chest, Lantern/Torch
+    setLocalBlock(blocks, 6, floorY + 1, 5, BLK.CRAFTING_TABLE, meta, 0);
+    setLocalBlock(blocks, 8, floorY + 1, 5, W2.BREWING_STAND, meta, 0);
+    setLocalBlock(blocks, 6, floorY + 1, 7, BLK.CHEST, meta, 3);
+    setLocalBlock(blocks, 8, floorY + 3, 6, W2.LANTERN, meta, 1);
+
+    if (!Array.isArray(chunk.pendingChests)) chunk.pendingChests = [];
+    chunk.pendingChests.push(makePendingChest(this.seed, x0 + 6, floorY + 1, z0 + 7, 'witch_hut', 7401));
+
+    if (!Array.isArray(chunk.pendingMobs)) chunk.pendingMobs = [];
+    chunk.pendingMobs.push({
+      type: 'witch',
+      wx: x0 + 7.5,
+      wy: floorY + 1.05,
+      wz: z0 + 6.5,
+    });
+
+    if (!Array.isArray(chunk.structures)) chunk.structures = [];
+    chunk.structures.push({
+      type: 'witch_hut',
+      wx: x0 + 7,
+      wy: floorY + 1,
+      wz: z0 + 6,
+    });
+  };
+
+  WorldGen.prototype._stampStronghold = function (chunk, sh, cx, cz) {
+    const x0 = cx * CHUNK_X;
+    const z0 = cz * CHUNK_Z;
+    // Stronghold footprint spans ox in [-16..20], oz in [-7..13] relative to (sh.wx, sh.wy=22, sh.wz)
+    if (x0 + CHUNK_X - 1 < sh.wx - 16 || x0 > sh.wx + 20 ||
+        z0 + CHUNK_Z - 1 < sh.wz - 7 || z0 > sh.wz + 13) {
+      return;
+    }
+
+    const BLK = MC.BLOCKS;
+    const W2 = getW2Blocks();
+    const blocks = chunk.blocks;
+    if (!chunk.meta) chunk.meta = new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z);
+    const meta = chunk.meta;
+    const sx = sh.wx;
+    const sy = sh.wy; // 22
+    const sz = sh.wz;
+    const seed = this.seed;
+
+    function brickMeta(ox, oy, oz) {
+      const r = detHash2(sx + ox, (sz + oz) * 31 + oy, seed, 8810);
+      return r < 0.58 ? 0 : (r < 0.80 ? 1 : 2); // 0=regular, 1=mossy, 2=cracked
+    }
+
+    function setW(ox, oy, oz, id, mv) {
+      const lx = (sx + ox) - x0;
+      const lz = (sz + oz) - z0;
+      const wy = sy + oy;
+      if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z || wy < 2 || wy >= CHUNK_Y - 2) return;
+      setLocalBlock(blocks, lx, wy, lz, id, meta, mv !== undefined ? mv : 0);
+    }
+
+    function setBrick(ox, oy, oz) {
+      setW(ox, oy, oz, W2.STONE_BRICKS, brickMeta(ox, oy, oz));
+    }
+
+    function addChest(ox, oy, oz, lootTable, salt, facingMeta) {
+      const wx = sx + ox;
+      const wy = sy + oy;
+      const wz = sz + oz;
+      const lx = wx - x0;
+      const lz = wz - z0;
+      if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z || wy < 2 || wy >= CHUNK_Y - 2) return;
+      setLocalBlock(blocks, lx, wy, lz, BLK.CHEST, meta, facingMeta || 0);
+      if (!Array.isArray(chunk.pendingChests)) chunk.pendingChests = [];
+      chunk.pendingChests.push(makePendingChest(seed, wx, wy, wz, lootTable, salt));
+    }
+
+    // --- 1. End Portal Room (ox = -5..5, oz = -5..5, oy = -3..6) ---
+    for (let oy = -3; oy <= 6; oy++) {
+      for (let oz = -5; oz <= 5; oz++) {
+        for (let ox = -5; ox <= 5; ox++) {
+          const isShell = ox === -5 || ox === 5 || oz === -5 || oz === 5 || oy === -3 || oy === 6;
+          if (isShell) {
+            setBrick(ox, oy, oz);
+          } else if (oy <= -1) {
+            // Solid floor foundation except central lava basin and side lava channels
+            setBrick(ox, oy, oz);
+          } else {
+            setW(ox, oy, oz, BLK.AIR, 0);
+          }
+        }
+      }
+    }
+
+    // Central Lava Pit directly under the 3x3 End Portal interior (oy = -2..-1)
+    for (let oz = -1; oz <= 1; oz++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        setW(ox, -2, oz, BLK.LAVA, 0);
+        setW(ox, -1, oz, BLK.LAVA, 0);
+      }
+    }
+
+    // Side lava channels behind Iron Bars grates
+    for (let oz = -1; oz <= 1; oz++) {
+      setW(-4, -1, oz, BLK.LAVA, 0);
+      setW(4, -1, oz, BLK.LAVA, 0);
+      for (let oy = 0; oy <= 2; oy++) {
+        setW(-3, oy, oz, W2.IRON_BARS, 0);
+        setW(3, oy, oz, W2.IRON_BARS, 0);
+      }
+    }
+
+    // 5x5 Ring of 12 END_PORTAL_FRAME at oy = 0 (y = 22), with 1..3 deterministically pre-filled with Eyes
+    const frames = [
+      { ox: -1, oz: -2, facing: 0 }, { ox: 0, oz: -2, facing: 0 }, { ox: 1, oz: -2, facing: 0 },
+      { ox: 2, oz: -1, facing: 2 },  { ox: 2, oz: 0, facing: 2 },  { ox: 2, oz: 1, facing: 2 },
+      { ox: -1, oz: 2, facing: 1 },  { ox: 0, oz: 2, facing: 1 },  { ox: 1, oz: 2, facing: 1 },
+      { ox: -2, oz: -1, facing: 3 }, { ox: -2, oz: 0, facing: 3 }, { ox: -2, oz: 1, facing: 3 },
+    ];
+    const preFillRng = detRng((seed ^ Math.imul((sh.index | 0) + 1, 9973)) >>> 0);
+    const preFillCount = 1 + Math.floor(preFillRng() * 3); // 1..3 Eyes pre-filled
+    const filledSet = new Set();
+    while (filledSet.size < preFillCount) {
+      filledSet.add(Math.floor(preFillRng() * 12));
+    }
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      const fMeta = f.facing | (filledSet.has(i) ? 4 : 0);
+      setW(f.ox, 0, f.oz, W2.END_PORTAL_FRAME, fMeta);
+    }
+
+    // Approach steps & portal-room corner pillars + hanging lanterns
+    for (let ox = -1; ox <= 1; ox++) {
+      setW(ox, 0, 3, W2.COBBLE_STAIRS, 1); // ascending toward -Z
+    }
+    const corners = [[-4, -4], [4, -4], [-4, 4], [4, 4]];
+    for (let i = 0; i < corners.length; i++) {
+      const cxp = corners[i][0];
+      const czp = corners[i][1];
+      for (let oy = 0; oy <= 5; oy++) setBrick(cxp, oy, czp);
+      setW(cxp > 0 ? cxp - 1 : cxp + 1, 5, czp > 0 ? czp - 1 : czp + 1, W2.LANTERN, 1);
+    }
+
+    // Arched Doorways connecting Portal Room to South, East, and West corridors
+    for (let oy = 0; oy <= 3; oy++) {
+      for (let t = -1; t <= 1; t++) {
+        if (oy === 3 && Math.abs(t) === 1) continue; // arch top
+        setW(t, oy, 5, BLK.AIR, 0);   // South doorway
+        setW(5, oy, t, BLK.AIR, 0);   // East doorway -> Library
+        setW(-5, oy, t, BLK.AIR, 0);  // West doorway -> Stair/Cell wing
+      }
+    }
+
+    // --- 2. South Arched Corridor (ox = -2..2, oz = 6..13, oy = -1..4) ---
+    for (let oz = 6; oz <= 13; oz++) {
+      for (let oy = -1; oy <= 4; oy++) {
+        for (let ox = -2; ox <= 2; ox++) {
+          const isWall = ox === -2 || ox === 2 || oy === -1 || oy === 4 || oz === 13;
+          const isArchCorner = oy === 3 && Math.abs(ox) === 1 && (oz === 7 || oz === 10 || oz === 12);
+          if (isWall || isArchCorner) {
+            setBrick(ox, oy, oz);
+          } else {
+            setW(ox, oy, oz, BLK.AIR, 0);
+          }
+        }
+      }
+      if (oz === 8 || oz === 11) {
+        setW(-2, 1, oz, W2.IRON_BARS, 0);
+        setW(2, 1, oz, W2.IRON_BARS, 0);
+        setW(-1, 2, oz, BLK.TORCH, 3);
+      }
+    }
+    addChest(1, 0, 12, 'stronghold', 8831, 1);
+
+    // --- 3. East Arched Corridor (ox = 6..9, oz = -2..2, oy = -1..4) ---
+    for (let ox = 6; ox <= 9; ox++) {
+      for (let oy = -1; oy <= 4; oy++) {
+        for (let oz = -2; oz <= 2; oz++) {
+          const isWall = oz === -2 || oz === 2 || oy === -1 || oy === 4;
+          const isArchCorner = oy === 3 && Math.abs(oz) === 1 && (ox === 7 || ox === 9);
+          if (isWall || isArchCorner) {
+            setBrick(ox, oy, oz);
+          } else {
+            setW(ox, oy, oz, BLK.AIR, 0);
+          }
+        }
+      }
+    }
+    setW(7, 2, -1, BLK.TORCH, 1);
+    setW(8, 2, 1, BLK.TORCH, 2);
+
+    // --- 4. West Arched Corridor & Barred Cell Chamber (ox = -16..-6, oz = -3..3, oy = -1..5) ---
+    for (let ox = -11; ox <= -6; ox++) {
+      for (let oy = -1; oy <= 4; oy++) {
+        for (let oz = -2; oz <= 2; oz++) {
+          const isWall = oz === -2 || oz === 2 || oy === -1 || oy === 4;
+          const isArchCorner = oy === 3 && Math.abs(oz) === 1 && (ox === -7 || ox === -10);
+          if (isWall || isArchCorner) {
+            setBrick(ox, oy, oz);
+          } else {
+            setW(ox, oy, oz, BLK.AIR, 0);
+          }
+        }
+      }
+    }
+    setW(-8, 2, -1, BLK.TORCH, 1);
+    // West Chamber (ox = -16..-12, oz = -3..3, oy = -1..5) with Iron Bars jail cells & chest
+    for (let oy = -1; oy <= 5; oy++) {
+      for (let oz = -3; oz <= 3; oz++) {
+        for (let ox = -16; ox <= -12; ox++) {
+          const isShell = ox === -16 || ox === -12 || oz === -3 || oz === 3 || oy === -1 || oy === 5;
+          if (isShell) {
+            setBrick(ox, oy, oz);
+          } else {
+            setW(ox, oy, oz, BLK.AIR, 0);
+          }
+        }
+      }
+    }
+    for (let oy = 0; oy <= 2; oy++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        setW(-12, oy, oz, BLK.AIR, 0);
+      }
+      setW(-14, oy, -2, W2.IRON_BARS, 0);
+      setW(-13, oy, -2, W2.IRON_BARS, 0);
+    }
+    setW(-15, 2, 0, BLK.TORCH, 3);
+    addChest(-15, 0, 2, 'stronghold', 8832, 3);
+
+    // --- 5. Grand 2-Story Bookshelf & Iron Bars Library (ox = 10..20, oz = -6..6, oy = -1..8) ---
+    for (let oy = -1; oy <= 8; oy++) {
+      for (let oz = -6; oz <= 6; oz++) {
+        for (let ox = 10; ox <= 20; ox++) {
+          const isShell = ox === 10 || ox === 20 || oz === -6 || oz === 6 || oy === -1 || oy === 8;
+          if (isShell) {
+            setBrick(ox, oy, oz);
+          } else {
+            setW(ox, oy, oz, BLK.AIR, 0);
+          }
+        }
+      }
+    }
+    // Library arched entrance doorway from East corridor (ox = 10, oz = -1..1, oy = 0..3)
+    for (let oy = 0; oy <= 3; oy++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        if (oy === 3 && Math.abs(oz) === 1) continue;
+        setW(10, oy, oz, BLK.AIR, 0);
+      }
+    }
+
+    // Ground Floor Bookshelf stacks (oy = 0..2)
+    for (let ox = 12; ox <= 19; ox++) {
+      if (ox === 15) continue; // aisle gap
+      for (let oy = 0; oy <= 2; oy++) {
+        setW(ox, oy, -5, W2.BOOKSHELF, 0);
+        setW(ox, oy, 5, W2.BOOKSHELF, 0);
+      }
+    }
+    const aisleXs = [13, 17];
+    for (let i = 0; i < aisleXs.length; i++) {
+      const ax = aisleXs[i];
+      for (let oy = 0; oy <= 2; oy++) {
+        setW(ax, oy, -3, W2.BOOKSHELF, 0);
+        setW(ax, oy, -2, W2.BOOKSHELF, 0);
+        setW(ax, oy, 2, W2.BOOKSHELF, 0);
+        setW(ax, oy, 3, W2.BOOKSHELF, 0);
+      }
+    }
+
+    // 2nd-Story Oak Planks Mezzanine Balcony (oy = 3) with Iron Bars railings (oy = 4)
+    for (let oz = -5; oz <= 5; oz++) {
+      for (let ox = 11; ox <= 19; ox++) {
+        const inAtrium = ox >= 13 && ox <= 17 && oz >= -2 && oz <= 2;
+        if (inAtrium) continue;
+        setW(ox, 3, oz, BLK.OAK_PLANKS, 0);
+        const onBalconyEdge =
+          ((ox === 12 || ox === 18) && oz >= -3 && oz <= 3) ||
+          ((oz === -3 || oz === 3) && ox >= 12 && ox <= 18);
+        if (onBalconyEdge) {
+          setW(ox, 4, oz, W2.IRON_BARS, 0);
+        }
+      }
+    }
+    // Upper-Story Bookshelves along perimeter walls (oy = 4..6)
+    for (let ox = 12; ox <= 19; ox++) {
+      if (ox === 15) continue;
+      for (let oy = 4; oy <= 6; oy++) {
+        setW(ox, oy, -5, W2.BOOKSHELF, 0);
+        setW(ox, oy, 5, W2.BOOKSHELF, 0);
+      }
+    }
+    for (let oz = -4; oz <= 4; oz++) {
+      if (Math.abs(oz) <= 1) continue;
+      for (let oy = 4; oy <= 6; oy++) {
+        setW(19, oy, oz, W2.BOOKSHELF, 0);
+      }
+    }
+
+    // Ladder access up to 2nd-story balcony at (ox = 11, oz = -4)
+    setW(11, 3, -4, BLK.AIR, 0);
+    for (let oy = 0; oy <= 4; oy++) {
+      setW(11, oy, -4, BLK.LADDER, 3);
+    }
+
+    // Hanging Iron Bars & Lantern Chandelier over the Library Atrium
+    setW(15, 7, 0, W2.IRON_BARS, 0);
+    setW(15, 6, 0, W2.IRON_BARS, 0);
+    setW(15, 5, 0, BLK.OAK_FENCE, 0);
+    setW(14, 5, 0, W2.LANTERN, 1);
+    setW(16, 5, 0, W2.LANTERN, 1);
+    setW(15, 5, -1, W2.LANTERN, 1);
+    setW(15, 5, 1, W2.LANTERN, 1);
+    setW(12, 2, -4, BLK.TORCH, 0);
+    setW(12, 2, 4, BLK.TORCH, 0);
+    setW(18, 6, -4, BLK.TORCH, 0);
+    setW(18, 6, 4, BLK.TORCH, 0);
+
+    // 2 Library Loot Chests (Ground Floor & 2nd-Story Balcony)
+    addChest(19, 0, -4, 'stronghold_library', 8841, 2);
+    addChest(18, 4, 4, 'stronghold_library', 8842, 2);
+
+    chunk.isStronghold = true;
+    if (!Array.isArray(chunk.structures)) chunk.structures = [];
+    chunk.structures.push({
+      type: 'stronghold',
+      wx: sx,
+      wy: sy,
+      wz: sz,
     });
   };
 
   WorldGen.prototype._stampStructures = function (chunk, heights, biomes, cx, cz) {
-    const B = MC.BIOMES;
+    const B = getBiomes();
     const hash2 = this.noise.hash2;
 
     // Inspect interior flatness and dominant biome across [3..11, 3..11]
     let minH = 255;
     let maxH = 0;
     let hasWet = false;
-    const biomeCounts = new Uint16Array(16);
+    const biomeCounts = new Uint16Array(32);
     for (let lz = 3; lz <= 11; lz++) {
       for (let lx = 3; lx <= 11; lx++) {
         const ci = (lz << 4) | lx;
@@ -1034,12 +2311,12 @@
         if (h < minH) minH = h;
         if (h > maxH) maxH = h;
         if (b === B.OCEAN || b === B.RIVER || b === B.BEACH || h <= SEA_LEVEL) hasWet = true;
-        if (b < 16) biomeCounts[b]++;
+        if (b < 32) biomeCounts[b]++;
       }
     }
     let domBiome = biomes[(7 << 4) | 7];
     let bestCnt = 0;
-    for (let b = 0; b < 16; b++) {
+    for (let b = 0; b < 32; b++) {
       if (biomeCounts[b] > bestCnt) {
         bestCnt = biomeCounts[b];
         domBiome = b;
@@ -1047,10 +2324,16 @@
     }
     const spread = maxH - minH;
 
-    // 1. Guaranteed Village Cottage near spawn OR natural Plains/Forest Village Cottage
+    // 1. Guaranteed Village Cottage near spawn OR natural Plains/Forest Village Cottage / Desert Pyramid / Swamp Witch Hut
     const guaranteed = this.getGuaranteedVillageChunk();
     if (cx === guaranteed.cx && cz === guaranteed.cz) {
       this._stampVillageCottage(chunk, heights, cx, cz);
+    } else if (domBiome === B.SWAMP && maxH <= SEA_LEVEL + 6) {
+      if (hash2(cx, cz, 7401) < 0.085 &&
+          hash2(cx - 1, cz, 7401) >= 0.085 &&
+          hash2(cx, cz - 1, 7401) >= 0.085) {
+        this._stampWitchHut(chunk, heights, cx, cz);
+      }
     } else if (!hasWet && minH >= SEA_LEVEL + 2 && maxH <= 76 && spread <= 4) {
       if (domBiome === B.PLAINS || domBiome === B.FOREST || domBiome === B.BIRCH_FOREST) {
         const threshold = domBiome === B.PLAINS ? 0.065 : 0.028;
@@ -1081,14 +2364,30 @@
         this._stampDungeon(chunk, dy, cx, cz);
       }
     }
+
+    // 3. Deterministic Ring-1 Strongholds (stamped last so Stronghold corridors/End Portal Room stay pristine)
+    const strongholds = WorldGen.getStrongholdCoords(this.seed);
+    for (let i = 0; i < strongholds.length; i++) {
+      this._stampStronghold(chunk, strongholds[i], cx, cz);
+    }
   };
 
   WorldGen.prototype.findNearestStructure = function (type, wx, wz, maxChunkRadius) {
-    const B = MC.BIOMES;
+    const B = getBiomes();
     const hash2 = this.noise.hash2;
     const target = String(type || 'village').toLowerCase();
-    const scx = (typeof wx === 'number' && isFinite(wx)) ? (Math.floor(wx) >> 4) : 0;
-    const scz = (typeof wz === 'number' && isFinite(wz)) ? (Math.floor(wz) >> 4) : 0;
+    const qx = (typeof wx === 'number' && isFinite(wx)) ? wx : 0;
+    const qz = (typeof wz === 'number' && isFinite(wz)) ? wz : 0;
+
+    if (target === 'stronghold') {
+      return this.findNearestStronghold(qx, qz);
+    }
+    if (target === 'fortress' || target === 'nether_fortress') {
+      return WorldGen.getFortressCoords(this.seed, qx, qz);
+    }
+
+    const scx = Math.floor(qx) >> 4;
+    const scz = Math.floor(qz) >> 4;
     const maxR = (typeof maxChunkRadius === 'number' && maxChunkRadius > 0) ? Math.round(maxChunkRadius) : 24;
 
     if (target === 'village') {
@@ -1118,6 +2417,14 @@
             continue;
           }
 
+          if (target === 'witch_hut' || target === 'swamp_hut') {
+            const c0 = this.sampleColumn(x0 + 7, z0 + 7);
+            if (c0.biome === B.SWAMP && hash2(cx, cz, 7401) < 0.085) {
+              return { cx, cz, wx: x0 + 7, wz: z0 + 7, type: 'witch_hut' };
+            }
+            continue;
+          }
+
           if (target === 'village') {
             const g = this.getGuaranteedVillageChunk();
             if (cx === g.cx && cz === g.cz) {
@@ -1142,9 +2449,376 @@
     return null;
   };
 
-  function fillNetherChunkData(chunk, n) {
+  function isSolidNetherGround(id, BLK, W2) {
+    return id === BLK.NETHERRACK || id === BLK.BEDROCK || id === BLK.GRAVEL ||
+           id === W2.SOUL_SAND || id === W2.BASALT ||
+           id === W2.CRIMSON_NYLIUM || id === W2.WARPED_NYLIUM;
+  }
+
+  function fillNetherPillar(blocks, meta, lx, lz, startY, blockId, BLK, W2) {
+    if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z) return;
+    const col = (lz << 4) | lx;
+    for (let y = startY; y >= 3; y--) {
+      const idx = (y << 8) | col;
+      if (isSolidNetherGround(blocks[idx], BLK, W2)) break;
+      blocks[idx] = blockId;
+      if (meta) meta[idx] = 0;
+    }
+  }
+
+  function stampNetherFortress(chunk, seed) {
+    const cx = chunk.cx | 0;
+    const cz = chunk.cz | 0;
+    const cellX = Math.floor(cx / FORTRESS_CELL_CHUNKS);
+    const cellZ = Math.floor(cz / FORTRESS_CELL_CHUNKS);
+    const f = getFortressInCell(seed, cellX, cellZ);
+    const dcx = cx - f.cx;
+    const dcz = cz - f.cz;
+
+    // 5-chunk cross layout: center (0,0) + North (0,-1), South (0,1), East (1,0), West (-1,0)
+    if (Math.abs(dcx) + Math.abs(dcz) > 1) return;
+
     const BLK = MC.BLOCKS;
-    const B = MC.BIOMES;
+    const W2 = getW2Blocks();
+    const blocks = chunk.blocks;
+    if (!chunk.meta) chunk.meta = new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z);
+    const meta = chunk.meta;
+    const x0 = cx * CHUNK_X;
+    const z0 = cz * CHUNK_Z;
+    const baseY = f.wy; // 52..62
+    const BRICK = W2.NETHER_BRICK;
+    const FENCE = W2.NETHER_BRICK_FENCE;
+
+    if (!Array.isArray(chunk.pendingChests)) chunk.pendingChests = [];
+    if (!Array.isArray(chunk.pendingMobs)) chunk.pendingMobs = [];
+    if (!Array.isArray(chunk.structures)) chunk.structures = [];
+    if (!Array.isArray(chunk.spawnerPads)) chunk.spawnerPads = [];
+
+    function put(lx, y, lz, id, mv) {
+      setLocalBlock(blocks, lx, y, lz, id, meta, mv !== undefined ? mv : 0);
+    }
+
+    function clearBox(x1, x2, y1, y2, z1, z2) {
+      for (let y = y1; y <= y2; y++) {
+        for (let lz = z1; lz <= z2; lz++) {
+          for (let lx = x1; lx <= x2; lx++) {
+            put(lx, y, lz, BLK.AIR, 0);
+          }
+        }
+      }
+    }
+
+    function buildPillar2x2(px, pz) {
+      for (let dz = 0; dz <= 1; dz++) {
+        for (let dx = 0; dx <= 1; dx++) {
+          fillNetherPillar(blocks, meta, px + dx, pz + dz, baseY - 1, BRICK, BLK, W2);
+        }
+      }
+    }
+
+    if (dcx === 0 && dcz === 0) {
+      // --- Central Keep & 4-Way Bridge Junction ---
+      clearBox(1, 14, baseY + 1, baseY + 8, 1, 14);
+      clearBox(0, 15, baseY + 1, baseY + 5, 5, 10);
+      clearBox(5, 10, baseY + 1, baseY + 5, 0, 15);
+
+      // Keep floor + 4 bridge stubs reaching all 4 chunk borders
+      for (let lz = 2; lz <= 13; lz++) {
+        for (let lx = 2; lx <= 13; lx++) {
+          put(lx, baseY, lz, BRICK, 0);
+        }
+      }
+      for (let lz = 5; lz <= 10; lz++) {
+        for (let lx = 0; lx <= 15; lx++) put(lx, baseY, lz, BRICK, 0);
+      }
+      for (let lx = 5; lx <= 10; lx++) {
+        for (let lz = 0; lz <= 15; lz++) put(lx, baseY, lz, BRICK, 0);
+      }
+
+      // 4 massive support pillars plunging down to Netherrack/lava floor
+      buildPillar2x2(2, 2);
+      buildPillar2x2(12, 2);
+      buildPillar2x2(2, 12);
+      buildPillar2x2(12, 12);
+
+      // Enclosed indoor keep walls (baseY+1..baseY+5) + vaulted roof (baseY+6)
+      for (let dy = 1; dy <= 5; dy++) {
+        const wy = baseY + dy;
+        for (let lz = 2; lz <= 13; lz++) {
+          for (let lx = 2; lx <= 13; lx++) {
+            const onX = lx === 2 || lx === 13;
+            const onZ = lz === 2 || lz === 13;
+            if (!onX && !onZ) continue;
+            const inGateX = lx >= 6 && lx <= 9 && dy <= 4;
+            const inGateZ = lz >= 6 && lz <= 9 && dy <= 4;
+            if ((onZ && inGateX) || (onX && inGateZ)) continue;
+            const isWindow = dy >= 2 && dy <= 3 && ((onX && (lz === 4 || lz === 11)) || (onZ && (lx === 4 || lx === 11)));
+            put(lx, wy, lz, isWindow ? FENCE : BRICK, 0);
+          }
+        }
+      }
+      for (let lz = 2; lz <= 13; lz++) {
+        for (let lx = 2; lx <= 13; lx++) {
+          put(lx, baseY + 6, lz, BRICK, 0);
+          const onRim = lx === 2 || lx === 13 || lz === 2 || lz === 13;
+          if (onRim && ((lx + lz) % 2 === 0)) {
+            put(lx, baseY + 7, lz, BRICK, 0);
+          }
+        }
+      }
+
+      // Bridge side railings on stubs
+      for (let t = 0; t <= 1; t++) {
+        put(t, baseY + 1, 5, FENCE, 0);
+        put(t, baseY + 1, 10, FENCE, 0);
+        put(15 - t, baseY + 1, 5, FENCE, 0);
+        put(15 - t, baseY + 1, 10, FENCE, 0);
+        put(5, baseY + 1, t, FENCE, 0);
+        put(10, baseY + 1, t, FENCE, 0);
+        put(5, baseY + 1, 15 - t, FENCE, 0);
+        put(10, baseY + 1, 15 - t, FENCE, 0);
+      }
+
+      // Central glowing lava well & corner glowstone sconces
+      for (let lz = 7; lz <= 8; lz++) {
+        for (let lx = 7; lx <= 8; lx++) {
+          put(lx, baseY, lz, BLK.LAVA, 0);
+          put(lx, baseY - 1, lz, BRICK, 0);
+        }
+      }
+      put(3, baseY + 4, 3, BLK.GLOWSTONE, 0);
+      put(12, baseY + 4, 3, BLK.GLOWSTONE, 0);
+      put(3, baseY + 4, 12, BLK.GLOWSTONE, 0);
+      put(12, baseY + 4, 12, BLK.GLOWSTONE, 0);
+
+      // Fortress Loot Chest #1 in NW alcove
+      put(4, baseY + 1, 4, BLK.CHEST, 0);
+      chunk.pendingChests.push(makePendingChest(seed, x0 + 4, baseY + 1, z0 + 4, 'fortress', 8411));
+
+      chunk.spawnerPads.push({
+        type: 'wither_skeleton',
+        wx: x0 + 8,
+        wy: baseY + 1,
+        wz: z0 + 8,
+        radius: 6,
+      });
+      chunk.pendingMobs.push(
+        { type: 'wither_skeleton', wx: x0 + 5.5, wy: baseY + 1.05, wz: z0 + 8.5 },
+        { type: 'blaze', wx: x0 + 10.5, wy: baseY + 1.5, wz: z0 + 7.5 }
+      );
+    } else if (dcx === 0 && dcz === -1) {
+      // --- North Wing: Covered Corridor & Nether Wart Garden Hall ---
+      clearBox(2, 13, baseY + 1, baseY + 6, 2, 15);
+
+      // South connector bridge to Keep (lz = 13..15)
+      for (let lz = 13; lz <= 15; lz++) {
+        for (let lx = 5; lx <= 10; lx++) {
+          put(lx, baseY, lz, BRICK, 0);
+          put(lx, baseY + 5, lz, BRICK, 0);
+        }
+        for (let dy = 1; dy <= 4; dy++) {
+          put(5, baseY + dy, lz, dy === 2 || dy === 3 ? FENCE : BRICK, 0);
+          put(10, baseY + dy, lz, dy === 2 || dy === 3 ? FENCE : BRICK, 0);
+        }
+      }
+
+      // Nether Wart Garden Hall (lx = 2..13, lz = 2..13)
+      for (let lz = 2; lz <= 13; lz++) {
+        for (let lx = 2; lx <= 13; lx++) {
+          put(lx, baseY, lz, BRICK, 0);
+          put(lx, baseY + 5, lz, BRICK, 0);
+          const onX = lx === 2 || lx === 13;
+          const onZ = lz === 2 || lz === 13;
+          if (!onX && !onZ) continue;
+          if (lz === 13 && lx >= 6 && lx <= 9) continue; // entry doorway
+          for (let dy = 1; dy <= 4; dy++) {
+            const isWin = dy >= 2 && dy <= 3 && ((onX && (lz === 5 || lz === 8 || lz === 10)) || (onZ && (lx === 5 || lx === 10)));
+            put(lx, baseY + dy, lz, isWin ? FENCE : BRICK, 0);
+          }
+        }
+      }
+      buildPillar2x2(2, 2);
+      buildPillar2x2(12, 2);
+      buildPillar2x2(2, 12);
+      buildPillar2x2(12, 12);
+
+      // Two Soul Sand + Nether Wart Garden Planter Beds (lx=4..5 and lx=10..11, lz=4..10)
+      for (let lz = 4; lz <= 10; lz++) {
+        const xs = [4, 5, 10, 11];
+        for (let i = 0; i < xs.length; i++) {
+          const px = xs[i];
+          put(px, baseY, lz, W2.SOUL_SAND, 0);
+          const stage = 1 + ((px + lz) % 3); // stages 1..3 (includes mature stage 3)
+          put(px, baseY + 1, lz, W2.NETHER_WART, stage);
+        }
+      }
+      put(7, baseY + 4, 7, BLK.GLOWSTONE, 0);
+      put(8, baseY + 4, 7, BLK.GLOWSTONE, 0);
+
+      // Fortress Loot Chest #2 at north altar
+      put(7, baseY + 1, 3, BLK.CHEST, 0);
+      chunk.pendingChests.push(makePendingChest(seed, x0 + 7, baseY + 1, z0 + 3, 'fortress', 8412));
+      chunk.pendingMobs.push(
+        { type: 'wither_skeleton', wx: x0 + 7.5, wy: baseY + 1.05, wz: z0 + 7.5 }
+      );
+    } else if (dcx === 1 && dcz === 0) {
+      // --- East Wing: Open Nether Brick Bridge + Blaze Spawner Pad Balcony ---
+      clearBox(0, 14, baseY + 1, baseY + 8, 3, 12);
+
+      // Open bridge (lx = 0..6, lz = 5..10)
+      for (let lx = 0; lx <= 6; lx++) {
+        for (let lz = 5; lz <= 10; lz++) {
+          put(lx, baseY, lz, BRICK, 0);
+        }
+        put(lx, baseY + 1, 5, FENCE, 0);
+        put(lx, baseY + 1, 10, FENCE, 0);
+      }
+      buildPillar2x2(2, 5);
+      buildPillar2x2(2, 9);
+
+      // Elevated Blaze Spawner Pad Balcony (lx = 7..14, lz = 4..11, y = baseY+1)
+      for (let lz = 4; lz <= 11; lz++) {
+        for (let lx = 7; lx <= 14; lx++) {
+          put(lx, baseY, lz, BRICK, 0);
+          put(lx, baseY + 1, lz, BRICK, 0);
+          const onRim = lx === 7 || lx === 14 || lz === 4 || lz === 11;
+          if (onRim && !(lx === 7 && lz >= 6 && lz <= 9)) {
+            put(lx, baseY + 2, lz, FENCE, 0);
+            if ((lx === 7 || lx === 14) && (lz === 4 || lz === 11)) {
+              put(lx, baseY + 2, lz, BRICK, 0);
+              put(lx, baseY + 3, lz, FENCE, 0);
+            }
+          }
+        }
+      }
+      buildPillar2x2(7, 4);
+      buildPillar2x2(13, 4);
+      buildPillar2x2(7, 10);
+      buildPillar2x2(13, 10);
+
+      // Central Blaze Spawner Pedestal (glowstone + eternal fire beacon)
+      put(10, baseY + 2, 7, BRICK, 0);
+      put(11, baseY + 2, 7, BRICK, 0);
+      put(10, baseY + 2, 8, BRICK, 0);
+      put(11, baseY + 2, 8, BRICK, 0);
+      put(10, baseY + 3, 7, BLK.GLOWSTONE, 0);
+      put(11, baseY + 3, 8, BLK.GLOWSTONE, 0);
+      put(10, baseY + 3, 8, BLK.NETHERRACK, 0);
+      put(10, baseY + 4, 8, BLK.FIRE, 0);
+
+      chunk.spawnerPads.push({
+        type: 'blaze',
+        wx: x0 + 10.5,
+        wy: baseY + 2.5,
+        wz: z0 + 7.5,
+        radius: 7,
+      });
+      chunk.pendingMobs.push(
+        { type: 'blaze', wx: x0 + 9.5, wy: baseY + 2.5, wz: z0 + 6.5 },
+        { type: 'blaze', wx: x0 + 12.5, wy: baseY + 2.5, wz: z0 + 9.5 },
+        { type: 'wither_skeleton', wx: x0 + 8.5, wy: baseY + 2.05, wz: z0 + 7.5 }
+      );
+    } else if (dcx === -1 && dcz === 0) {
+      // --- West Wing: Indoor Corridor, Lookout Balcony & Wither Skeleton Spawner Pad ---
+      clearBox(1, 15, baseY + 1, baseY + 7, 3, 12);
+
+      // Covered indoor corridor (lx = 6..15, lz = 5..10)
+      for (let lx = 6; lx <= 15; lx++) {
+        for (let lz = 5; lz <= 10; lz++) {
+          put(lx, baseY, lz, BRICK, 0);
+          put(lx, baseY + 5, lz, BRICK, 0);
+        }
+        for (let dy = 1; dy <= 4; dy++) {
+          const isWin = dy >= 2 && dy <= 3 && (lx === 8 || lx === 11 || lx === 14);
+          put(lx, baseY + dy, 5, isWin ? FENCE : BRICK, 0);
+          put(lx, baseY + dy, 10, isWin ? FENCE : BRICK, 0);
+        }
+      }
+      buildPillar2x2(10, 5);
+      buildPillar2x2(10, 9);
+
+      // Cantilevered Lookout Balcony (lx = 1..5, lz = 3..12)
+      for (let lz = 3; lz <= 12; lz++) {
+        for (let lx = 1; lx <= 5; lx++) {
+          put(lx, baseY, lz, BRICK, 0);
+          const onRim = lx === 1 || lz === 3 || lz === 12 || (lx === 5 && (lz < 6 || lz > 9));
+          if (onRim) {
+            put(lx, baseY + 1, lz, FENCE, 0);
+          }
+        }
+      }
+      buildPillar2x2(1, 3);
+      buildPillar2x2(1, 11);
+      put(1, baseY + 2, 3, BLK.GLOWSTONE, 0);
+      put(1, baseY + 2, 12, BLK.GLOWSTONE, 0);
+
+      // Fortress Loot Chest #3 on West Balcony
+      put(2, baseY + 1, 7, BLK.CHEST, 3);
+      chunk.pendingChests.push(makePendingChest(seed, x0 + 2, baseY + 1, z0 + 7, 'fortress', 8413));
+
+      chunk.spawnerPads.push({
+        type: 'wither_skeleton',
+        wx: x0 + 3.5,
+        wy: baseY + 1,
+        wz: z0 + 7.5,
+        radius: 7,
+      });
+      chunk.pendingMobs.push(
+        { type: 'wither_skeleton', wx: x0 + 3.5, wy: baseY + 1.05, wz: z0 + 5.5 },
+        { type: 'wither_skeleton', wx: x0 + 3.5, wy: baseY + 1.05, wz: z0 + 9.5 }
+      );
+    } else if (dcx === 0 && dcz === 1) {
+      // --- South Wing: Grand Open Bridge + Secondary Nether Wart Terrace ---
+      clearBox(4, 14, baseY + 1, baseY + 7, 0, 14);
+
+      for (let lz = 0; lz <= 13; lz++) {
+        for (let lx = 5; lx <= 10; lx++) {
+          put(lx, baseY, lz, BRICK, 0);
+        }
+        put(5, baseY + 1, lz, FENCE, 0);
+        if (lz < 4 || lz > 9) put(10, baseY + 1, lz, FENCE, 0);
+      }
+      for (let lx = 5; lx <= 10; lx++) put(lx, baseY + 1, 13, FENCE, 0);
+      buildPillar2x2(5, 3);
+      buildPillar2x2(9, 3);
+      buildPillar2x2(5, 11);
+      buildPillar2x2(9, 11);
+
+      // Side Nether Wart Terrace (lx = 10..13, lz = 4..9)
+      for (let lz = 4; lz <= 9; lz++) {
+        for (let lx = 10; lx <= 13; lx++) {
+          put(lx, baseY, lz, BRICK, 0);
+          if (lx === 13 || lz === 4 || lz === 9) {
+            put(lx, baseY + 1, lz, FENCE, 0);
+          } else if (lx >= 11 && lx <= 12 && lz >= 5 && lz <= 8) {
+            put(lx, baseY, lz, W2.SOUL_SAND, 0);
+            put(lx, baseY + 1, lz, W2.NETHER_WART, 2 + ((lx + lz) & 1));
+          }
+        }
+      }
+      buildPillar2x2(12, 6);
+      chunk.pendingMobs.push(
+        { type: 'wither_skeleton', wx: x0 + 7.5, wy: baseY + 1.05, wz: z0 + 6.5 },
+        { type: 'blaze', wx: x0 + 7.5, wy: baseY + 2.0, wz: z0 + 11.5 }
+      );
+    }
+
+    chunk.isFortress = true;
+    chunk.structures.push({
+      type: 'nether_fortress',
+      name: 'fortress',
+      wx: f.wx,
+      wy: baseY,
+      wz: f.wz,
+      minY: baseY,
+      maxY: baseY + 7,
+    });
+  }
+
+  function fillNetherChunkData(chunk, n, seed) {
+    const BLK = MC.BLOCKS;
+    const B = getBiomes();
+    const W2 = getW2Blocks();
     const blocks = chunk.blocks;
     const biomes = chunk.biomes;
     const cx = chunk.cx | 0;
@@ -1152,11 +2826,26 @@
     const x0 = cx * CHUNK_X;
     const z0 = cz * CHUNK_Z;
     const LAVA_LEVEL = 32;
+    const effSeed = normalizeSeed(seed !== undefined ? seed : 1337);
 
     blocks.fill(BLK.AIR);
-    biomes.fill(B.NETHER !== undefined ? B.NETHER : 9);
+    if (!chunk.meta) chunk.meta = new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z);
+    chunk.meta.fill(0);
     chunk.pendingChests = [];
+    chunk.pendingMobs = [];
+    chunk.pendingCrystals = [];
+    chunk.structures = [];
+    chunk.spawnerPads = [];
+    chunk.isFortress = false;
     chunk.dimension = 'nether';
+
+    // 0. Partition Nether columns across Nether Wastes (9), Crimson Forest (16), Warped Forest (17), Soul Sand Valley (18)
+    for (let lz = 0; lz < CHUNK_Z; lz++) {
+      const wz = z0 + lz;
+      for (let lx = 0; lx < CHUNK_X; lx++) {
+        biomes[(lz << 4) | lx] = sampleNetherBiomeWithNoise(n, x0 + lx, wz);
+      }
+    }
 
     // 1. Sample 5x5 coarse floor/ceiling elevations + 5x33x5 3D density grid (4x4x4 trilinear)
     const floorGrid = new Float32Array(25);
@@ -1322,21 +3011,335 @@
       }
     }
 
-    // 5. Scattered Fire patches on flat Netherrack ledges
-    for (let lz = 1; lz < CHUNK_Z - 1; lz++) {
-      for (let lx = 1; lx < CHUNK_X - 1; lx++) {
+    // 5. Nether Sub-Biome Surface Dressing (Crimson Nylium, Warped Nylium, Soul Sand) & Fire / Soul Fire
+    for (let lz = 0; lz < CHUNK_Z; lz++) {
+      for (let lx = 0; lx < CHUNK_X; lx++) {
         const ci = (lz << 4) | lx;
         const wx = x0 + lx;
         const wz = z0 + lz;
-        for (let y = LAVA_LEVEL + 2; y <= 94; y++) {
+        const nb = biomes[ci];
+        for (let y = LAVA_LEVEL + 1; y <= 104; y++) {
           const idx = (y << 8) | ci;
-          if (blocks[idx] === BLK.NETHERRACK &&
-              blocks[((y + 1) << 8) | ci] === BLK.AIR &&
-              blocks[((y + 2) << 8) | ci] === BLK.AIR) {
-            if (n.hash3(wx, y, wz, 9501) < 0.011) {
-              blocks[((y + 1) << 8) | ci] = BLK.FIRE;
+          const aboveIdx = ((y + 1) << 8) | ci;
+          if (blocks[idx] !== BLK.NETHERRACK || blocks[aboveIdx] !== BLK.AIR) continue;
+
+          if (nb === B.CRIMSON_FOREST) {
+            blocks[idx] = W2.CRIMSON_NYLIUM;
+          } else if (nb === B.WARPED_FOREST) {
+            blocks[idx] = W2.WARPED_NYLIUM;
+          } else if (nb === B.SOUL_SAND_VALLEY) {
+            blocks[idx] = W2.SOUL_SAND;
+            if (y > 4 && blocks[((y - 1) << 8) | ci] === BLK.NETHERRACK) {
+              blocks[((y - 1) << 8) | ci] = W2.SOUL_SAND;
             }
-            break;
+            if (lx > 0 && lx < 15 && lz > 0 && lz < 15 && y <= 94 &&
+                blocks[((y + 2) << 8) | ci] === BLK.AIR && n.hash3(wx, y, wz, 9502) < 0.022) {
+              blocks[aboveIdx] = W2.SOUL_FIRE;
+            }
+          } else if (lx > 0 && lx < 15 && lz > 0 && lz < 15 && y <= 94 &&
+                     blocks[((y + 2) << 8) | ci] === BLK.AIR) {
+            if (n.hash3(wx, y, wz, 9501) < 0.011) {
+              blocks[aboveIdx] = BLK.FIRE;
+            }
+          }
+        }
+      }
+    }
+
+    // 6. Huge Crimson & Warped Fungi (with glowing Shroomlight!) inside Crimson/Warped Forests
+    const fungiSlots = 6;
+    for (let fi = 0; fi < fungiSlots; fi++) {
+      const fx = 2 + Math.floor(n.hash3(cx, fi, cz, 9601) * 12);
+      const fz = 2 + Math.floor(n.hash3(cx, fi, cz, 9602) * 12);
+      const col = (fz << 4) | fx;
+      const nb = biomes[col];
+      if (nb !== B.CRIMSON_FOREST && nb !== B.WARPED_FOREST) continue;
+
+      const wantNylium = nb === B.CRIMSON_FOREST ? W2.CRIMSON_NYLIUM : W2.WARPED_NYLIUM;
+      const stemId = nb === B.CRIMSON_FOREST ? W2.CRIMSON_STEM : W2.WARPED_STEM;
+      const wartId = nb === B.CRIMSON_FOREST ? W2.CRIMSON_WART_BLOCK : W2.WARPED_WART_BLOCK;
+
+      let floorY = -1;
+      for (let y = LAVA_LEVEL + 1; y <= 92; y++) {
+        if (blocks[(y << 8) | col] === wantNylium && blocks[((y + 1) << 8) | col] === BLK.AIR) {
+          // Verify at least 8 blocks of clear headroom
+          let clear = true;
+          for (let ky = 1; ky <= 8; ky++) {
+            if (blocks[((y + ky) << 8) | col] !== BLK.AIR) { clear = false; break; }
+          }
+          if (clear) { floorY = y; break; }
+        }
+      }
+      if (floorY < 0) continue;
+
+      const stemH = 4 + Math.floor(n.hash3(cx, fi, cz, 9603) * 5);
+      const capY = Math.min(116, floorY + stemH);
+      for (let y = floorY + 1; y <= capY; y++) {
+        setLocalBlock(blocks, fx, y, fz, stemId);
+      }
+
+      // Bell-shaped wart cap (lower 2 layers radius 2, top crown radius 1) + embedded Shroomlights
+      for (let dy = -1; dy <= 1; dy++) {
+        const ly = capY + dy;
+        const rad = dy === 1 ? 1 : 2;
+        for (let dz = -rad; dz <= rad; dz++) {
+          for (let dx = -rad; dx <= rad; dx++) {
+            if (dx === 0 && dz === 0 && dy <= 0) continue;
+            if (rad === 2 && Math.abs(dx) === 2 && Math.abs(dz) === 2 && dy === 0) continue;
+            const tx = fx + dx;
+            const tz = fz + dz;
+            if (tx < 0 || tx >= CHUNK_X || tz < 0 || tz >= CHUNK_Z || ly >= CHUNK_Y - 2) continue;
+            const ti = (ly << 8) | (tz << 4) | tx;
+            if (blocks[ti] === BLK.AIR) {
+              const isShroom = dy === -1 && Math.abs(dx) <= 1 && Math.abs(dz) <= 1 &&
+                               n.hash3(x0 + tx, ly, z0 + tz, 9610) < 0.35;
+              blocks[ti] = isShroom ? W2.SHROOMLIGHT : wartId;
+            }
+          }
+        }
+      }
+      // Guarantee at least one glowing Shroomlight tucked beneath the fungus cap
+      if (fx + 1 < CHUNK_X && blocks[((capY - 1) << 8) | (fz << 4) | (fx + 1)] === wartId) {
+        blocks[((capY - 1) << 8) | (fz << 4) | (fx + 1)] = W2.SHROOMLIGHT;
+      }
+    }
+
+    // 7. Soul Sand Valley Towering Basalt Pillars
+    const basaltAttempts = 5;
+    for (let bi = 0; bi < basaltAttempts; bi++) {
+      const bx = 2 + Math.floor(n.hash3(cx, bi, cz, 9701) * 12);
+      const bz = 2 + Math.floor(n.hash3(cx, bi, cz, 9702) * 12);
+      const col = (bz << 4) | bx;
+      if (biomes[col] !== B.SOUL_SAND_VALLEY) continue;
+
+      let baseY = -1;
+      for (let y = LAVA_LEVEL; y <= 74; y++) {
+        const id = blocks[(y << 8) | col];
+        if ((id === W2.SOUL_SAND || id === BLK.NETHERRACK) && blocks[((y + 1) << 8) | col] === BLK.AIR) {
+          baseY = y;
+          break;
+        }
+      }
+      if (baseY < 0) continue;
+
+      const maxH = Math.min(118, baseY + 14 + Math.floor(n.hash3(cx, bi, cz, 9703) * 18));
+      for (let y = baseY; y <= maxH; y++) {
+        if (y > baseY + 2 && blocks[(y << 8) | col] === BLK.NETHERRACK) break;
+        setLocalBlock(blocks, bx, y, bz, W2.BASALT);
+        // Wider plus-shaped base & mid-column ribs
+        if (y < baseY + 8 || ((y + bi) % 3 === 0)) {
+          setLocalBlock(blocks, bx + 1, y, bz, W2.BASALT);
+          setLocalBlock(blocks, bx - 1, y, bz, W2.BASALT);
+          setLocalBlock(blocks, bx, y, bz + 1, W2.BASALT);
+          setLocalBlock(blocks, bx, y, bz - 1, W2.BASALT);
+        }
+      }
+    }
+
+    // 8. Deterministic Multi-Chunk Nether Fortresses (cell = 12 chunks, y = 52..62)
+    stampNetherFortress(chunk, effSeed);
+
+    chunk.generated = true;
+    chunk.lit = false;
+    chunk.dirty = true;
+    return chunk;
+  }
+
+  WorldGen.prototype.generateNetherChunk = function (chunk) {
+    return fillNetherChunkData(chunk, this.noise, this.seed);
+  };
+
+  WorldGen.generateNetherChunk = function (cx, cz, noiseSet, seed) {
+    if (cx && typeof cx === 'object' && cx.blocks) {
+      const chunkObj = cx;
+      const normSeed = normalizeSeed(noiseSet !== undefined ? noiseSet : seed);
+      const nWrap = wrapNoiseSet(normSeed, cz);
+      return fillNetherChunkData(chunkObj, nWrap, normSeed);
+    }
+    const normSeed = normalizeSeed(seed !== undefined ? seed : 1337);
+    const nWrap = wrapNoiseSet(normSeed, noiseSet);
+    const chunk = {
+      cx: cx | 0,
+      cz: cz | 0,
+      key: (cx | 0) + ',' + (cz | 0),
+      dimension: 'nether',
+      blocks: new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z),
+      meta: new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z),
+      light: new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z),
+      biomes: new Uint8Array(CHUNK_X * CHUNK_Z),
+      pendingChests: [],
+      pendingMobs: [],
+      pendingCrystals: [],
+      structures: [],
+      spawnerPads: [],
+      generated: false,
+      lit: false,
+      dirty: true,
+      urgent: false,
+      modified: false,
+    };
+    return fillNetherChunkData(chunk, nWrap, normSeed);
+  };
+
+  // --- The End Dimension ---
+  const END_PILLAR_RING_RADIUS = 26;
+  const END_PILLAR_COUNT = 8;
+
+  function getEndPillarPositions() {
+    const list = [];
+    for (let i = 0; i < END_PILLAR_COUNT; i++) {
+      const ang = (i / END_PILLAR_COUNT) * Math.PI * 2;
+      const wx = Math.round(Math.cos(ang) * END_PILLAR_RING_RADIUS);
+      const wz = Math.round(Math.sin(ang) * END_PILLAR_RING_RADIUS);
+      const topY = 76 + (i % 4) * 5;
+      list.push({
+        index: i,
+        wx,
+        wz,
+        radius: 2,
+        topY,
+      });
+    }
+    return list;
+  }
+
+  WorldGen.getEndPillarPositions = getEndPillarPositions;
+
+  function fillEndChunkData(chunk, n) {
+    const BLK = MC.BLOCKS;
+    const B = MC.BIOMES;
+    const END_STONE = BLK.END_STONE || 60;
+    const blocks = chunk.blocks;
+    if (!chunk.meta) chunk.meta = new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z);
+    const meta = chunk.meta;
+    const biomes = chunk.biomes;
+    const cx = chunk.cx | 0;
+    const cz = chunk.cz | 0;
+    const x0 = cx * CHUNK_X;
+    const z0 = cz * CHUNK_Z;
+
+    blocks.fill(BLK.AIR);
+    meta.fill(0);
+    biomes.fill(B.THE_END !== undefined ? B.THE_END : 10);
+    chunk.pendingChests = [];
+    chunk.pendingMobs = [];
+    chunk.pendingCrystals = [];
+    chunk.dimension = 'end';
+
+    // 1. Main Floating End Stone Island (radius ~44 around 0,0) + sparse outer islets
+    for (let lz = 0; lz < CHUNK_Z; lz++) {
+      const wz = z0 + lz;
+      for (let lx = 0; lx < CHUNK_X; lx++) {
+        const wx = x0 + lx;
+        const colIdx = (lz << 4) | lx;
+        const dist = Math.hypot(wx, wz);
+        const edgeJitter = n.noise2(wx * 0.045 + 12.1, wz * 0.045 - 8.7) * 4.5;
+        const effRadius = 44.0 + edgeJitter;
+
+        if (dist <= effRadius) {
+          const normR = dist / effRadius;
+          const hill = n.detailFbm2(wx * 0.032 + 5.2, wz * 0.032 - 9.4, 3);
+          const craterFlat = smoothstep(0.0, 0.25, normR);
+          const topY = Math.round(60 + craterFlat * (hill * 4.5 - normR * normR * 3.0));
+          const underNoise = n.noise2(wx * 0.08 - 31.0, wz * 0.08 + 19.0) * 5.0;
+          const depth = Math.max(2, Math.round((1.0 - normR * normR) * 28.0 + underNoise));
+          const botY = Math.max(12, topY - depth);
+
+          for (let y = botY; y <= topY; y++) {
+            blocks[(y << 8) | colIdx] = END_STONE;
+          }
+        } else if (dist > 74) {
+          const isletNoise = n.detailFbm2(wx * 0.024 + 91.0, wz * 0.024 - 63.0, 3);
+          if (isletNoise > 0.36) {
+            const strength = (isletNoise - 0.36) / 0.35;
+            const topY = Math.round(56 + strength * 7.0);
+            const botY = Math.max(24, Math.round(55 - strength * 12.0));
+            for (let y = botY; y <= topY; y++) {
+              blocks[(y << 8) | colIdx] = END_STONE;
+            }
+          }
+        }
+      }
+    }
+
+    // 2. 8 Tall Obsidian Pillars in a ring topped with Bedrock pedestals & End Crystals
+    const pillars = getEndPillarPositions();
+    for (let i = 0; i < pillars.length; i++) {
+      const p = pillars[i];
+      if (p.wx + p.radius < x0 || p.wx - p.radius >= x0 + CHUNK_X) continue;
+      if (p.wz + p.radius < z0 || p.wz - p.radius >= z0 + CHUNK_Z) continue;
+
+      for (let dz = -p.radius; dz <= p.radius; dz++) {
+        for (let dx = -p.radius; dx <= p.radius; dx++) {
+          if (Math.abs(dx) === p.radius && Math.abs(dz) === p.radius) continue; // rounded octagon
+          const lx = (p.wx + dx) - x0;
+          const lz = (p.wz + dz) - z0;
+          if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z) continue;
+          for (let y = 44; y <= p.topY; y++) {
+            setLocalBlock(blocks, lx, y, lz, BLK.OBSIDIAN, meta, 0);
+          }
+        }
+      }
+
+      // Pedestal Bedrock & End Crystal marker at exact pillar center
+      const clx = p.wx - x0;
+      const clz = p.wz - z0;
+      if (clx >= 0 && clx < CHUNK_X && clz >= 0 && clz < CHUNK_Z) {
+        setLocalBlock(blocks, clx, p.topY, clz, BLK.BEDROCK, meta, 0);
+        setLocalBlock(blocks, clx, p.topY + 1, clz, BLK.AIR, meta, 0);
+        chunk.pendingCrystals.push({
+          wx: p.wx + 0.5,
+          wy: p.topY + 1.0,
+          wz: p.wz + 0.5,
+          pillarIndex: p.index,
+        });
+      }
+    }
+
+    // 3. End Exit Portal Fountain at (0, 60, 0) — rim & central bedrock pillar (activates when Dragon dies)
+    if (x0 <= 3 && x0 + CHUNK_X > -3 && z0 <= 3 && z0 + CHUNK_Z > -3) {
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const d2 = dx * dx + dz * dz;
+          if (d2 > 10) continue;
+          const lx = dx - x0;
+          const lz = dz - z0;
+          if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z) continue;
+          const isRim = d2 >= 4;
+          setLocalBlock(blocks, lx, 59, lz, BLK.BEDROCK, meta, 0);
+          setLocalBlock(blocks, lx, 60, lz, isRim ? BLK.BEDROCK : BLK.AIR, meta, 0);
+          for (let y = 61; y <= 66; y++) {
+            setLocalBlock(blocks, lx, y, lz, BLK.AIR, meta, 0);
+          }
+        }
+      }
+      // Central bedrock spire (0, 60..64, 0) + 4 wall torches at y = 63
+      const setWorld = (wx, wy, wz, id, mv) => {
+        const lx = wx - x0;
+        const lz = wz - z0;
+        if (lx >= 0 && lx < CHUNK_X && lz >= 0 && lz < CHUNK_Z) {
+          setLocalBlock(blocks, lx, wy, lz, id, meta, mv);
+        }
+      };
+      for (let y = 60; y <= 64; y++) {
+        setWorld(0, y, 0, BLK.BEDROCK, 0);
+      }
+      setWorld(0, 63, 1, BLK.TORCH, 1);  // mounted on -Z wall
+      setWorld(0, 63, -1, BLK.TORCH, 2); // mounted on +Z wall
+      setWorld(1, 63, 0, BLK.TORCH, 3);  // mounted on -X wall
+      setWorld(-1, 63, 0, BLK.TORCH, 4); // mounted on +X wall
+    }
+
+    // 4. Safe Obsidian Spawn Platform at (0, 59, 36) (5x5 pad with open headroom)
+    if (x0 <= 2 && x0 + CHUNK_X > -2 && z0 <= 38 && z0 + CHUNK_Z > 33) {
+      for (let wz = 34; wz <= 38; wz++) {
+        for (let wx = -2; wx <= 2; wx++) {
+          const lx = wx - x0;
+          const lz = wz - z0;
+          if (lx < 0 || lx >= CHUNK_X || lz < 0 || lz >= CHUNK_Z) continue;
+          setLocalBlock(blocks, lx, 59, lz, BLK.OBSIDIAN, meta, 0);
+          for (let y = 60; y <= 64; y++) {
+            setLocalBlock(blocks, lx, y, lz, BLK.AIR, meta, 0);
           }
         }
       }
@@ -1348,15 +3351,15 @@
     return chunk;
   }
 
-  WorldGen.prototype.generateNetherChunk = function (chunk) {
-    return fillNetherChunkData(chunk, this.noise);
+  WorldGen.prototype.generateEndChunk = function (chunk) {
+    return fillEndChunkData(chunk, this.noise);
   };
 
-  WorldGen.generateNetherChunk = function (cx, cz, noiseSet, seed) {
+  WorldGen.generateEndChunk = function (cx, cz, noiseSet, seed) {
     if (cx && typeof cx === 'object' && cx.blocks) {
       const chunkObj = cx;
       const nWrap = wrapNoiseSet(normalizeSeed(noiseSet !== undefined ? noiseSet : seed), cz);
-      return fillNetherChunkData(chunkObj, nWrap);
+      return fillEndChunkData(chunkObj, nWrap);
     }
     const normSeed = normalizeSeed(seed !== undefined ? seed : 1337);
     const nWrap = wrapNoiseSet(normSeed, noiseSet);
@@ -1364,28 +3367,38 @@
       cx: cx | 0,
       cz: cz | 0,
       key: (cx | 0) + ',' + (cz | 0),
-      dimension: 'nether',
+      dimension: 'end',
       blocks: new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z),
+      meta: new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z),
       light: new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z),
       biomes: new Uint8Array(CHUNK_X * CHUNK_Z),
       pendingChests: [],
+      pendingMobs: [],
+      pendingCrystals: [],
       generated: false,
       lit: false,
       dirty: true,
       urgent: false,
       modified: false,
     };
-    return fillNetherChunkData(chunk, nWrap);
+    return fillEndChunkData(chunk, nWrap);
   };
 
   WorldGen.prototype.generateChunk = function (chunk, dimension) {
-    if (dimension === 'nether' || (chunk && chunk.dimension === 'nether')) {
+    const dim = dimension || (chunk && chunk.dimension) || 'overworld';
+    if (dim === 'nether') {
       return this.generateNetherChunk(chunk);
+    }
+    if (dim === 'end') {
+      return this.generateEndChunk(chunk);
     }
 
     const BLK = MC.BLOCKS;
-    const B = MC.BIOMES;
+    const B = getBiomes();
+    const W2 = getW2Blocks();
     const blocks = chunk.blocks;
+    if (!chunk.meta) chunk.meta = new Uint8Array(CHUNK_X * CHUNK_Y * CHUNK_Z);
+    const meta = chunk.meta;
     const biomes = chunk.biomes;
     const cx = chunk.cx;
     const cz = chunk.cz;
@@ -1394,7 +3407,13 @@
     const n = this.noise;
 
     blocks.fill(BLK.AIR);
+    meta.fill(0);
     chunk.pendingChests = [];
+    chunk.pendingMobs = [];
+    chunk.pendingCrystals = [];
+    chunk.structures = [];
+    chunk.spawnerPads = [];
+    chunk.isStronghold = false;
     chunk.dimension = 'overworld';
 
     // 1. Sample 18x18 heights (with 1-block border) for accurate cliff slope detection
@@ -1485,14 +3504,39 @@
           topBlock = taigaSnow ? BLK.SNOW : BLK.GRASS;
           subBlock = BLK.DIRT;
           subDepth = 3;
+        } else if (biome === B.BADLANDS) {
+          if (h <= SEA_LEVEL + 6) {
+            topBlock = W2.RED_SAND;
+            subBlock = W2.RED_SAND;
+            subDepth = 2;
+          } else {
+            topBlock = W2.TERRACOTTA;
+            subBlock = W2.TERRACOTTA;
+            subDepth = 4;
+          }
+        } else if (biome === B.SWAMP) {
+          if (h < SEA_LEVEL) {
+            const patch = n.noise2(wx * 0.09 + 11.4, wz * 0.09 - 6.2);
+            topBlock = patch > 0.2 ? BLK.CLAY : BLK.DIRT;
+            subBlock = BLK.DIRT;
+            subDepth = 2;
+          } else {
+            topBlock = BLK.GRASS;
+            subBlock = BLK.DIRT;
+            subDepth = 3;
+          }
         }
 
         // Submerged non-ocean shores turn sandy/muddy
-        if (h < SEA_LEVEL && biome !== B.OCEAN && biome !== B.RIVER) {
-          topBlock = BLK.SAND;
+        if (h < SEA_LEVEL && biome !== B.OCEAN && biome !== B.RIVER && biome !== B.SWAMP) {
+          topBlock = biome === B.BADLANDS ? W2.RED_SAND : BLK.SAND;
           subBlock = BLK.DIRT;
           subDepth = 3;
         }
+
+        const badlandsWobble = biome === B.BADLANDS
+          ? Math.round(n.noise2(wx * 0.015 + 42.1, wz * 0.015 - 19.3) * 2)
+          : 0;
 
         // Fill solid column
         for (let y = 0; y <= h; y++) {
@@ -1503,6 +3547,14 @@
             blocks[idx] = BLK.BEDROCK;
           } else if (y === 2 && n.hash3(wx, y, wz, 12) < 0.28) {
             blocks[idx] = BLK.BEDROCK;
+          } else if (biome === B.BADLANDS && y >= 32) {
+            if (h <= SEA_LEVEL + 6 && y >= h - 1) {
+              blocks[idx] = W2.RED_SAND;
+              meta[idx] = 0;
+            } else {
+              blocks[idx] = W2.TERRACOTTA;
+              meta[idx] = BADLANDS_STRATA[(y + badlandsWobble) & 15];
+            }
           } else if (y === h) {
             blocks[idx] = topBlock;
           } else if (y >= h - subDepth) {
@@ -1605,16 +3657,16 @@
       }
     }
 
-    // 4. Depth-stratified ore veins + underground dirt/gravel pockets
-    this._stampOreVeins(blocks, cx, cz);
+    // 4. Depth-stratified ore veins + underground dirt/gravel pockets (incl. Lapis & Mountains Emerald)
+    this._stampOreVeins(blocks, biomes, cx, cz);
 
-    // 5. Cross-chunk-safe deterministic trees (Oak, Birch, Spruce)
+    // 5. Cross-chunk-safe deterministic trees (Oak, Birch, Spruce, Jungle, Swamp Oak, Acacia, Cherry)
     this._stampTrees(blocks, cx, cz);
 
-    // 6. Surface flora (Tall Grass, Poppies, Dandelions, Sugar Cane, Desert Cacti)
-    this._stampFlora(blocks, heights, biomes, cx, cz);
+    // 6. Surface flora (Tall Grass, Flowers, Sugar Cane, Cacti, Bamboo, Melons, Lily Pads)
+    this._stampFlora(blocks, heights, biomes, cx, cz, meta);
 
-    // 7. Natural structures (Plains Village Cottages, Desert Pyramids, Underground Dungeons)
+    // 7. Natural structures (Villages, Desert Pyramids, Witch Huts, Dungeons, Deterministic Strongholds)
     this._stampStructures(chunk, heights, biomes, cx, cz);
 
     chunk.generated = true;

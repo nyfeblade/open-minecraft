@@ -145,6 +145,467 @@
     return true;
   }
 
+  function isBlockId(id) {
+    if (MC.Registry && typeof MC.Registry.isBlock === 'function') {
+      return !!MC.Registry.isBlock(id);
+    }
+    return (id > 0 && id < 100) || (id >= 190 && id <= 254);
+  }
+
+  function hasPlayerEffect(player, effectId) {
+    if (!player) return false;
+    if (typeof player.hasEffect === 'function') return !!player.hasEffect(effectId);
+    return !!(player.effects && player.effects[effectId] && player.effects[effectId].duration > 0);
+  }
+
+  function hslToRgb(h, s, l) {
+    var hue = ((h % 1) + 1) % 1;
+    var c = (1 - Math.abs(2 * l - 1)) * s;
+    var x = c * (1 - Math.abs(((hue * 6) % 2) - 1));
+    var m = l - c * 0.5;
+    var r = 0, g = 0, b = 0;
+    var sector = Math.floor(hue * 6);
+    if (sector === 0) { r = c; g = x; }
+    else if (sector === 1) { r = x; g = c; }
+    else if (sector === 2) { g = c; b = x; }
+    else if (sector === 3) { g = x; b = c; }
+    else if (sector === 4) { r = x; b = c; }
+    else { r = c; b = x; }
+    return [r + m, g + m, b + m];
+  }
+
+  function projectWorldToScreen(vp, wx, wy, wz, width, height) {
+    var cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
+    var cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13];
+    var cz = vp[2] * wx + vp[6] * wy + vp[10] * wz + vp[14];
+    var cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
+    if (cw <= 0.05) return null;
+    var invW = 1.0 / cw;
+    var ndcX = cx * invW;
+    var ndcY = cy * invW;
+    var ndcZ = cz * invW;
+    if (ndcX < -1.18 || ndcX > 1.18 || ndcY < -1.18 || ndcY > 1.18 || ndcZ < -1.0 || ndcZ > 1.0) return null;
+    return {
+      x: (ndcX * 0.5 + 0.5) * width,
+      y: (0.5 - ndcY * 0.5) * height,
+      w: cw
+    };
+  }
+
+  function canPaneConnect(neighborId) {
+    if (!neighborId || neighborId <= 0) return false;
+    var B = MC.BLOCKS || {};
+    var GLASS_PANE = B.GLASS_PANE !== undefined ? B.GLASS_PANE : 95;
+    var IRON_BARS = B.IRON_BARS !== undefined ? B.IRON_BARS : 80;
+    var GLASS = B.GLASS !== undefined ? B.GLASS : 33;
+    if (neighborId === GLASS_PANE || neighborId === IRON_BARS || neighborId === GLASS) return true;
+    var reg = MC.Registry;
+    if (reg && typeof reg.getBlockInfo === 'function') {
+      var ni = reg.getBlockInfo(neighborId);
+      if (!ni) return false;
+      return !!(ni.opaque || ni.customModel === 'pane');
+    }
+    return isSolidCameraBlocker(neighborId);
+  }
+
+  // Accurate local [0..1] bounding box(es) matching mesher.js non-cube block shapes
+  function getBlockSelectionBoxes(blockId, meta, world, bx, by, bz) {
+    var m = meta || 0;
+    var B = MC.BLOCKS || {};
+    var reg = MC.Registry;
+    var info = (reg && typeof reg.getBlockInfo === 'function') ? reg.getBlockInfo(blockId) : null;
+    var cm = info ? info.customModel : null;
+
+    var CHEST = B.CHEST !== undefined ? B.CHEST : 31;
+    var TORCH = B.TORCH !== undefined ? B.TORCH : 32;
+    var CACTUS = B.CACTUS !== undefined ? B.CACTUS : 36;
+    var TALL_GRASS = B.TALL_GRASS !== undefined ? B.TALL_GRASS : 37;
+    var POPPY = B.POPPY !== undefined ? B.POPPY : 38;
+    var DANDELION = B.DANDELION !== undefined ? B.DANDELION : 39;
+    var LADDER = B.LADDER !== undefined ? B.LADDER : 41;
+    var OAK_DOOR_CLOSED = B.OAK_DOOR_CLOSED !== undefined ? B.OAK_DOOR_CLOSED : 47;
+    var OAK_DOOR_OPEN = B.OAK_DOOR_OPEN !== undefined ? B.OAK_DOOR_OPEN : 48;
+    var OAK_FENCE = B.OAK_FENCE !== undefined ? B.OAK_FENCE : 49;
+    var OAK_SLAB = B.OAK_SLAB !== undefined ? B.OAK_SLAB : 50;
+    var COBBLE_SLAB = B.COBBLE_SLAB !== undefined ? B.COBBLE_SLAB : 51;
+    var BED = B.BED !== undefined ? B.BED : 52;
+    var OAK_STAIRS = B.OAK_STAIRS !== undefined ? B.OAK_STAIRS : 55;
+    var COBBLE_STAIRS = B.COBBLE_STAIRS !== undefined ? B.COBBLE_STAIRS : 56;
+    var END_PORTAL_FRAME = B.END_PORTAL_FRAME !== undefined ? B.END_PORTAL_FRAME : 61;
+    var END_PORTAL = B.END_PORTAL !== undefined ? B.END_PORTAL : 62;
+    var ENCHANTING_TABLE = B.ENCHANTING_TABLE !== undefined ? B.ENCHANTING_TABLE : 63;
+    var FARMLAND = B.FARMLAND !== undefined ? B.FARMLAND : 64;
+    var WHEAT = B.WHEAT !== undefined ? B.WHEAT : 65;
+    var REDSTONE_WIRE = B.REDSTONE_WIRE !== undefined ? B.REDSTONE_WIRE : 66;
+    var REDSTONE_TORCH = B.REDSTONE_TORCH !== undefined ? B.REDSTONE_TORCH : 67;
+    var LEVER = B.LEVER !== undefined ? B.LEVER : 68;
+    var STONE_BUTTON = B.STONE_BUTTON !== undefined ? B.STONE_BUTTON : 69;
+    var PRESSURE_PLATE = B.PRESSURE_PLATE !== undefined ? B.PRESSURE_PLATE : 70;
+    var DRAGON_EGG = B.DRAGON_EGG !== undefined ? B.DRAGON_EGG : 73;
+
+    // Wave 2 non-cube blocks
+    var ANVIL = B.ANVIL !== undefined ? B.ANVIL : 74;
+    var BREWING_STAND = B.BREWING_STAND !== undefined ? B.BREWING_STAND : 75;
+    var NETHER_WART = B.NETHER_WART !== undefined ? B.NETHER_WART : 77;
+    var IRON_BARS = B.IRON_BARS !== undefined ? B.IRON_BARS : 80;
+    var WITHER_SKULL_BLOCK = B.WITHER_SKULL_BLOCK !== undefined ? B.WITHER_SKULL_BLOCK : 81;
+    var RAIL = B.RAIL !== undefined ? B.RAIL : 82;
+    var POWERED_RAIL = B.POWERED_RAIL !== undefined ? B.POWERED_RAIL : 83;
+    var PISTON_HEAD = B.PISTON_HEAD !== undefined ? B.PISTON_HEAD : 86;
+    var REPEATER = B.REPEATER !== undefined ? B.REPEATER : 87;
+    var ENDER_CHEST = B.ENDER_CHEST !== undefined ? B.ENDER_CHEST : 88;
+    var LANTERN = B.LANTERN !== undefined ? B.LANTERN : 91;
+    var CAMPFIRE = B.CAMPFIRE !== undefined ? B.CAMPFIRE : 92;
+    var OAK_TRAPDOOR = B.OAK_TRAPDOOR !== undefined ? B.OAK_TRAPDOOR : 93;
+    var OAK_SIGN = B.OAK_SIGN !== undefined ? B.OAK_SIGN : 94;
+    var GLASS_PANE = B.GLASS_PANE !== undefined ? B.GLASS_PANE : 95;
+    var CARPET = B.CARPET !== undefined ? B.CARPET : 96;
+    var LILY_PAD = B.LILY_PAD !== undefined ? B.LILY_PAD : 97;
+    var BAMBOO = B.BAMBOO !== undefined ? B.BAMBOO : 98;
+    var SOUL_FIRE = B.SOUL_FIRE !== undefined ? B.SOUL_FIRE : 99;
+    var NETHER_BRICK_FENCE = B.NETHER_BRICK_FENCE !== undefined ? B.NETHER_BRICK_FENCE : 230;
+    var isColoredCarpet = (blockId >= 231 && blockId <= 237);
+
+    if ((info && info.isSlab) || blockId === OAK_SLAB || blockId === COBBLE_SLAB) {
+      return (m & 4) ? [[0, 0.5, 0, 1, 1, 1]] : [[0, 0, 0, 1, 0.5, 1]];
+    }
+    if (cm === 'stairs' || blockId === OAK_STAIRS || blockId === COBBLE_STAIRS) {
+      var facing = m & 3;
+      var upsideDown = (m & 4) !== 0;
+      var baseY0 = upsideDown ? 0.5 : 0.0;
+      var baseY1 = upsideDown ? 1.0 : 0.5;
+      var stepY0 = upsideDown ? 0.0 : 0.5;
+      var stepY1 = upsideDown ? 0.5 : 1.0;
+      var sx0 = 0, sx1 = 1, sz0 = 0, sz1 = 1;
+      if (facing === 0) { sz0 = 0.5; sz1 = 1.0; }
+      else if (facing === 1) { sz0 = 0.0; sz1 = 0.5; }
+      else if (facing === 2) { sx0 = 0.0; sx1 = 0.5; }
+      else { sx0 = 0.5; sx1 = 1.0; }
+      return [
+        [0, baseY0, 0, 1, baseY1, 1],
+        [sx0, stepY0, sz0, sx1, stepY1, sz1]
+      ];
+    }
+    if (cm === 'chest' || cm === 'ender_chest' || blockId === CHEST || blockId === ENDER_CHEST) {
+      return [[0.0625, 0.0, 0.0625, 0.9375, 0.875, 0.9375]];
+    }
+    if (cm === 'anvil' || blockId === ANVIL) {
+      var af = m & 3;
+      if (af === 2 || af === 3) {
+        return [
+          [0.125, 0.0, 0.125, 0.875, 0.25, 0.875],
+          [0.25, 0.25, 0.1875, 0.75, 0.625, 0.8125],
+          [0.0, 0.625, 0.1875, 1.0, 1.0, 0.8125]
+        ];
+      }
+      return [
+        [0.125, 0.0, 0.125, 0.875, 0.25, 0.875],
+        [0.1875, 0.25, 0.25, 0.8125, 0.625, 0.75],
+        [0.1875, 0.625, 0.0, 0.8125, 1.0, 1.0]
+      ];
+    }
+    if (cm === 'brewing_stand' || blockId === BREWING_STAND) {
+      return [
+        [0.0625, 0.0, 0.0625, 0.9375, 0.125, 0.9375],
+        [0.4375, 0.125, 0.4375, 0.5625, 0.875, 0.5625]
+      ];
+    }
+    if (cm === 'rail' || cm === 'powered_rail' || blockId === RAIL || blockId === POWERED_RAIL) {
+      var rShape = (blockId === POWERED_RAIL || cm === 'powered_rail') ? (m & 7) : (m & 15);
+      if (rShape >= 2 && rShape <= 5) {
+        return [[0.0, 0.0, 0.0, 1.0, 0.5, 1.0]];
+      }
+      return [[0.0, 0.0, 0.0, 1.0, 0.125, 1.0]];
+    }
+    if (cm === 'repeater' || blockId === REPEATER) {
+      return [[0.0, 0.0, 0.0, 1.0, 0.125, 1.0]];
+    }
+    if (cm === 'lantern' || blockId === LANTERN) {
+      if (m & 1) {
+        return [
+          [0.3125, 0.0625, 0.3125, 0.6875, 0.625, 0.6875],
+          [0.375, 0.625, 0.375, 0.625, 1.0, 0.625]
+        ];
+      }
+      return [[0.3125, 0.0, 0.3125, 0.6875, 0.5625, 0.6875]];
+    }
+    if (cm === 'campfire' || blockId === CAMPFIRE) {
+      return [[0.0, 0.0, 0.0, 1.0, 0.4375, 1.0]];
+    }
+    if (cm === 'trapdoor' || blockId === OAK_TRAPDOOR) {
+      var tdOpen = (m & 4) !== 0;
+      if (!tdOpen) {
+        return (m & 8) ? [[0.0, 0.8125, 0.0, 1.0, 1.0, 1.0]] : [[0.0, 0.0, 0.0, 1.0, 0.1875, 1.0]];
+      }
+      var tdf = m & 3;
+      if (tdf === 0) return [[0.0, 0.0, 0.0, 1.0, 1.0, 0.1875]];
+      if (tdf === 1) return [[0.0, 0.0, 0.8125, 1.0, 1.0, 1.0]];
+      if (tdf === 2) return [[0.8125, 0.0, 0.0, 1.0, 1.0, 1.0]];
+      return [[0.0, 0.0, 0.0, 0.1875, 1.0, 1.0]];
+    }
+    if (cm === 'sign' || blockId === OAK_SIGN) {
+      var sgWall = (m & 4) !== 0;
+      var sgf = m & 3;
+      if (sgWall) {
+        if (sgf === 0) return [[0.0, 0.25, 0.0, 1.0, 0.78125, 0.125]];
+        if (sgf === 1) return [[0.0, 0.25, 0.875, 1.0, 0.78125, 1.0]];
+        if (sgf === 2) return [[0.875, 0.25, 0.0, 1.0, 0.78125, 1.0]];
+        return [[0.0, 0.25, 0.0, 0.125, 0.78125, 1.0]];
+      }
+      if (sgf === 2 || sgf === 3) {
+        return [
+          [0.4375, 0.0, 0.4375, 0.5625, 0.5625, 0.5625],
+          [0.4375, 0.5625, 0.0, 0.5625, 1.0, 1.0]
+        ];
+      }
+      return [
+        [0.4375, 0.0, 0.4375, 0.5625, 0.5625, 0.5625],
+        [0.0, 0.5625, 0.4375, 1.0, 1.0, 0.5625]
+      ];
+    }
+    if (cm === 'carpet' || blockId === CARPET || isColoredCarpet) {
+      return [[0.0, 0.0, 0.0, 1.0, 0.0625, 1.0]];
+    }
+    if (cm === 'lily_pad' || blockId === LILY_PAD) {
+      return [[0.0625, 0.0, 0.0625, 0.9375, 0.09375, 0.9375]];
+    }
+    if (cm === 'bamboo' || blockId === BAMBOO) {
+      return [[0.3125, 0.0, 0.3125, 0.6875, 1.0, 0.6875]];
+    }
+    if (cm === 'pane' || blockId === GLASS_PANE || blockId === IRON_BARS) {
+      if (world && typeof world.getBlock === 'function' && typeof bx === 'number') {
+        var px0 = 0.4375, px1 = 0.5625, pz0 = 0.4375, pz1 = 0.5625;
+        var connN = canPaneConnect(world.getBlock(bx, by, bz - 1));
+        var connS = canPaneConnect(world.getBlock(bx, by, bz + 1));
+        var connW = canPaneConnect(world.getBlock(bx - 1, by, bz));
+        var connE = canPaneConnect(world.getBlock(bx + 1, by, bz));
+        if (connN) pz0 = 0.0;
+        if (connS) pz1 = 1.0;
+        if (connW) px0 = 0.0;
+        if (connE) px1 = 1.0;
+        if ((connN || connS) && (connW || connE)) {
+          return [
+            [0.4375, 0.0, pz0, 0.5625, 1.0, pz1],
+            [px0, 0.0, 0.4375, px1, 1.0, 0.5625]
+          ];
+        }
+        return [[px0, 0.0, pz0, px1, 1.0, pz1]];
+      }
+      return [[0.4375, 0.0, 0.4375, 0.5625, 1.0, 0.5625]];
+    }
+    if (cm === 'wither_skull' || blockId === WITHER_SKULL_BLOCK) {
+      return [[0.25, 0.0, 0.25, 0.75, 0.5, 0.75]];
+    }
+    if (cm === 'nether_wart' || blockId === NETHER_WART) {
+      return [[0.06, 0.0, 0.06, 0.94, 0.3125 + (m & 3) * 0.18, 0.94]];
+    }
+    if (cm === 'piston_head' || blockId === PISTON_HEAD) {
+      var pf = m & 7;
+      if (pf === 0) return [[0, 0, 0.75, 1, 1, 1], [0.375, 0.375, 0, 0.625, 0.625, 0.75]];
+      if (pf === 1) return [[0, 0, 0, 1, 1, 0.25], [0.375, 0.375, 0.25, 0.625, 0.625, 1]];
+      if (pf === 2) return [[0, 0, 0, 0.25, 1, 1], [0.25, 0.375, 0.375, 1, 0.625, 0.625]];
+      if (pf === 3) return [[0.75, 0, 0, 1, 1, 1], [0, 0.375, 0.375, 0.75, 0.625, 0.625]];
+      if (pf === 4) return [[0, 0.75, 0, 1, 1, 1], [0.375, 0, 0.375, 0.625, 0.75, 0.625]];
+      return [[0, 0, 0, 1, 0.25, 1], [0.375, 0.25, 0.375, 0.625, 1, 0.625]];
+    }
+    if ((info && info.isBed) || blockId === BED) {
+      return [[0.0, 0.0, 0.0, 1.0, 0.5625, 1.0]];
+    }
+    if (cm === 'enchanting_table' || blockId === ENCHANTING_TABLE) {
+      return [[0.0, 0.0, 0.0, 1.0, 0.75, 1.0]];
+    }
+    if (cm === 'farmland' || blockId === FARMLAND) {
+      return [[0.0, 0.0, 0.0, 1.0, 0.9375, 1.0]];
+    }
+    if (cm === 'end_portal_frame' || blockId === END_PORTAL_FRAME) {
+      if (m & 4) {
+        return [
+          [0.0, 0.0, 0.0, 1.0, 0.8125, 1.0],
+          [0.25, 0.8125, 0.25, 0.75, 1.0, 0.75]
+        ];
+      }
+      return [[0.0, 0.0, 0.0, 1.0, 0.8125, 1.0]];
+    }
+    if (cm === 'end_portal' || blockId === END_PORTAL) {
+      return [[0.0, 0.68, 0.0, 1.0, 0.78, 1.0]];
+    }
+    if (blockId === TORCH || blockId === REDSTONE_TORCH || cm === 'redstone_torch') {
+      var mount = m & 7;
+      if (mount === 1) return [[0.35, 0.18, 0.0, 0.65, 0.82, 0.32]];
+      if (mount === 2) return [[0.35, 0.18, 0.68, 0.65, 0.82, 1.0]];
+      if (mount === 3) return [[0.0, 0.18, 0.35, 0.32, 0.82, 0.65]];
+      if (mount === 4) return [[0.68, 0.18, 0.35, 1.0, 0.82, 0.65]];
+      return [[0.375, 0.0, 0.375, 0.625, 0.625, 0.625]];
+    }
+    if ((info && info.isDoor) || blockId === OAK_DOOR_CLOSED || blockId === OAK_DOOR_OPEN) {
+      var isOpen = (blockId === OAK_DOOR_OPEN);
+      var df = m & 3;
+      if (df === 0) return [isOpen ? [0, 0, 0, 0.1875, 1, 1] : [0, 0, 0, 1, 1, 0.1875]];
+      if (df === 1) return [isOpen ? [0.8125, 0, 0, 1, 1, 1] : [0, 0, 0.8125, 1, 1, 1]];
+      if (df === 2) return [isOpen ? [0, 0, 0, 1, 1, 0.1875] : [0.8125, 0, 0, 1, 1, 1]];
+      return [isOpen ? [0, 0, 0.8125, 1, 1, 1] : [0, 0, 0, 0.1875, 1, 1]];
+    }
+    if (cm === 'pressure_plate' || blockId === PRESSURE_PLATE) {
+      return [[0.0625, 0.0, 0.0625, 0.9375, (m & 1) ? 0.04 : 0.08, 0.9375]];
+    }
+    if (cm === 'redstone_wire' || blockId === REDSTONE_WIRE) {
+      return [[0.06, 0.0, 0.06, 0.94, 0.0625, 0.94]];
+    }
+    if (cm === 'lever' || blockId === LEVER) {
+      var lm = m & 7;
+      if (lm === 1) return [[0.3125, 0.25, 0.0, 0.6875, 0.75, 0.38]];
+      if (lm === 2) return [[0.3125, 0.25, 0.62, 0.6875, 0.75, 1.0]];
+      if (lm === 3) return [[0.0, 0.25, 0.3125, 0.38, 0.75, 0.6875]];
+      if (lm === 4) return [[0.62, 0.25, 0.3125, 1.0, 0.75, 0.6875]];
+      return [[0.25, 0.0, 0.25, 0.75, 0.56, 0.75]];
+    }
+    if (cm === 'button' || blockId === STONE_BUTTON) {
+      var bm = m & 7;
+      var depth = (m & 8) ? 0.08 : 0.15;
+      if (bm === 1) return [[0.3125, 0.375, 0.0, 0.6875, 0.625, depth]];
+      if (bm === 2) return [[0.3125, 0.375, 1.0 - depth, 0.6875, 0.625, 1.0]];
+      if (bm === 3) return [[0.0, 0.375, 0.3125, depth, 0.625, 0.6875]];
+      if (bm === 4) return [[1.0 - depth, 0.375, 0.3125, 1.0, 0.625, 0.6875]];
+      return [[0.3125, 0.0, 0.3125, 0.6875, depth, 0.6875]];
+    }
+    if (blockId === LADDER) {
+      var lf = m & 3;
+      if (lf === 1) return [[0.0, 0.0, 0.0, 1.0, 1.0, 0.14]];
+      if (lf === 2) return [[0.0, 0.0, 0.0, 0.14, 1.0, 1.0]];
+      if (lf === 3) return [[0.86, 0.0, 0.0, 1.0, 1.0, 1.0]];
+      return [[0.0, 0.0, 0.86, 1.0, 1.0, 1.0]];
+    }
+    if ((info && info.isFence) || cm === 'fence' || blockId === OAK_FENCE || blockId === NETHER_BRICK_FENCE) {
+      return [[0.375, 0.0, 0.375, 0.625, 1.0, 0.625]];
+    }
+    if (blockId === CACTUS) {
+      return [[0.0625, 0.0, 0.0625, 0.9375, 1.0, 0.9375]];
+    }
+    if (cm === 'wheat' || blockId === WHEAT) {
+      var st = m & 3;
+      return [[0.06, 0.0, 0.06, 0.94, 0.25 + st * 0.22, 0.94]];
+    }
+    if (cm === 'dragon_egg' || blockId === DRAGON_EGG) {
+      return [[0.125, 0.0, 0.125, 0.875, 1.0, 0.875]];
+    }
+    if (cm === 'fire' || blockId === SOUL_FIRE || blockId === 54) {
+      return [[0.0, 0.0, 0.0, 1.0, 0.0625, 1.0]];
+    }
+    if ((info && info.cross) || blockId === TALL_GRASS || blockId === POPPY || blockId === DANDELION) {
+      return [[0.14, 0.0, 0.14, 0.86, 0.82, 0.86]];
+    }
+    return [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]];
+  }
+
+  function getBlockTopHeight(blockId, meta) {
+    var boxes = getBlockSelectionBoxes(blockId, meta);
+    var maxY = 0.0;
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i][4] > maxY) maxY = boxes[i][4];
+    }
+    return maxY > 0 ? maxY : 1.0;
+  }
+
+  function isSolidCameraBlocker(id) {
+    if (!id || id <= 0) return false;
+    if (MC.Registry && typeof MC.Registry.isSolid === 'function') {
+      return !!MC.Registry.isSolid(id);
+    }
+    if (id >= 231 && id <= 237) return false;
+    return id !== 12 && id !== 13 && id !== 32 && id !== 37 && id !== 38 && id !== 39 &&
+      id !== 46 && id !== 54 && id !== 62 && id !== 77 && id !== 82 && id !== 83 &&
+      id !== 87 && id !== 91 && id !== 94 && id !== 96 && id !== 99;
+  }
+
+  // F5 / V 3-Mode camera solver with multi-ray voxel wall-clip clamping
+  function computeThirdPersonCamera(eyePos, yaw, pitch, cameraMode, world) {
+    var cp = Math.cos(pitch), sp = Math.sin(pitch);
+    var sy = Math.sin(yaw), cy = Math.cos(yaw);
+    var lookForward = [sy * cp, sp, -cy * cp];
+    var lookRight = [cy, 0.0, sy];
+    var lookUp = [
+      lookRight[1] * lookForward[2] - lookRight[2] * lookForward[1],
+      lookRight[2] * lookForward[0] - lookRight[0] * lookForward[2],
+      lookRight[0] * lookForward[1] - lookRight[1] * lookForward[0]
+    ];
+
+    if (cameraMode !== 1 && cameraMode !== 2) {
+      return {
+        camPos: [eyePos[0], eyePos[1], eyePos[2]],
+        forward: lookForward,
+        right: lookRight,
+        up: lookUp,
+        distance: 0.0
+      };
+    }
+
+    var sign = (cameraMode === 1) ? -1.0 : 1.0;
+    var rayDir = [lookForward[0] * sign, lookForward[1] * sign, lookForward[2] * sign];
+    var maxDist = 4.0;
+    var minDist = 0.6;
+    var margin = 0.25;
+    var bestDist = maxDist;
+
+    if (world && typeof world.getBlock === 'function') {
+      var offsets = [
+        [0, 0],
+        [0.14, 0.14],
+        [-0.14, 0.14],
+        [0.14, -0.14],
+        [-0.14, -0.14]
+      ];
+      var step = 0.1;
+      for (var oi = 0; oi < offsets.length; oi++) {
+        var ox = lookRight[0] * offsets[oi][0] + lookUp[0] * offsets[oi][1];
+        var oy = lookRight[1] * offsets[oi][0] + lookUp[1] * offsets[oi][1];
+        var oz = lookRight[2] * offsets[oi][0] + lookUp[2] * offsets[oi][1];
+        for (var d = 0.2; d <= bestDist; d += step) {
+          var sx = eyePos[0] + ox + rayDir[0] * d;
+          var sy2 = eyePos[1] + oy + rayDir[1] * d;
+          var sz = eyePos[2] + oz + rayDir[2] * d;
+          var bid = world.getBlock(Math.floor(sx), Math.floor(sy2), Math.floor(sz));
+          if (isSolidCameraBlocker(bid)) {
+            var clamped = d - margin;
+            if (clamped < bestDist) bestDist = clamped;
+            break;
+          }
+        }
+      }
+    }
+
+    bestDist = clamp(bestDist, minDist, maxDist);
+    var pos = [
+      eyePos[0] + rayDir[0] * bestDist,
+      eyePos[1] + rayDir[1] * bestDist,
+      eyePos[2] + rayDir[2] * bestDist
+    ];
+
+    if (cameraMode === 2) {
+      var frontForward = [-lookForward[0], -lookForward[1], -lookForward[2]];
+      var frontRight = [-lookRight[0], -lookRight[1], -lookRight[2]];
+      var frontUp = [
+        frontRight[1] * frontForward[2] - frontRight[2] * frontForward[1],
+        frontRight[2] * frontForward[0] - frontRight[0] * frontForward[2],
+        frontRight[0] * frontForward[1] - frontRight[1] * frontForward[0]
+      ];
+      return {
+        camPos: pos,
+        forward: frontForward,
+        right: frontRight,
+        up: frontUp,
+        distance: bestDist
+      };
+    }
+
+    return {
+      camPos: pos,
+      forward: lookForward,
+      right: lookRight,
+      up: lookUp,
+      distance: bestDist
+    };
+  }
+
   // =====================================================================
   // WebGL2 #version 300 es Shaders
   // =====================================================================
@@ -184,6 +645,7 @@
     'uniform float uRain;',
     'uniform float uUnderwater;',
     'uniform float uIsNether;',
+    'uniform float uIsEnd;',
     '',
     'float hash31(vec3 p) {',
     '  vec3 q = fract(p * 0.1031);',
@@ -215,6 +677,29 @@
     '  if (uIsNether > 0.5) {',
     '    float emberBand = exp(-abs(up) * 4.4);',
     '    skyCol += vec3(0.12, 0.025, 0.01) * emberBand;',
+    '    fragColor = vec4(skyCol, 1.0);',
+    '    return;',
+    '  }',
+    '',
+    '  if (uIsEnd > 0.5) {',
+    '    // Iconic dark violet-black End void with subtle cosmic static & twinkling purple stars',
+    '    vec3 ad = abs(dir);',
+    '    vec2 fUV;',
+    '    float fId;',
+    '    if (ad.x >= ad.y && ad.x >= ad.z) { fUV = dir.yz / max(ad.x, 0.001); fId = dir.x > 0.0 ? 1.0 : 2.0; }',
+    '    else if (ad.y >= ad.x && ad.y >= ad.z) { fUV = dir.xz / max(ad.y, 0.001); fId = dir.y > 0.0 ? 3.0 : 4.0; }',
+    '    else { fUV = dir.xy / max(ad.z, 0.001); fId = dir.z > 0.0 ? 5.0 : 6.0; }',
+    '    float grain = hash31(vec3(floor(fUV * 26.0), fId + 11.0));',
+    '    float nebula = exp(-abs(up) * 3.2);',
+    '    skyCol += vec3(0.09, 0.035, 0.14) * nebula + vec3(0.05, 0.02, 0.09) * grain * 0.65;',
+    '    vec2 eCell = floor(fUV * 44.0);',
+    '    vec2 eLoc = fract(fUV * 44.0) - 0.5;',
+    '    float ernd = hash31(vec3(eCell, fId + 31.0));',
+    '    if (ernd > 0.968 && max(abs(eLoc.x), abs(eLoc.y)) < 0.24) {',
+    '      float tw = 0.65 + 0.35 * sin(uTime * (1.8 + fract(ernd * 41.0) * 2.5) + ernd * 90.0);',
+    '      vec3 sCol = mix(vec3(0.68, 0.42, 0.98), vec3(0.76, 0.92, 1.0), fract(ernd * 73.0));',
+    '      skyCol += sCol * (0.45 + 0.55 * ((ernd - 0.968) / 0.032)) * tw;',
+    '    }',
     '    fragColor = vec4(skyCol, 1.0);',
     '    return;',
     '  }',
@@ -360,6 +845,7 @@
     'out float vAO;',
     'out float vSky;',
     'out float vBlk;',
+    'out vec3 vTint;',
     'out vec3 vWorldPos;',
     'void main() {',
     '  gl_Position = uViewProj * vec4(aPos, 1.0);',
@@ -367,8 +853,19 @@
     '  vUV = aUV;',
     '  vTexLayer = aTexLayer;',
     '  vAO = mix(1.0, clamp(aAO, 0.4, 1.0), uSmoothLight);',
-    '  vSky = clamp(floor(aLight / 16.0) / 15.0, 0.0, 1.0);',
-    '  vBlk = clamp(mod(aLight, 16.0) / 15.0, 0.0, 1.0);',
+    '  int packed = int(floor(aLight + 0.5));',
+    '  vSky = clamp(float((packed >> 4) & 15) / 15.0, 0.0, 1.0);',
+    '  vBlk = clamp(float(packed & 15) / 15.0, 0.0, 1.0);',
+    '  int tint15 = (packed >> 8) & 32767;',
+    '  if (tint15 > 0) {',
+    '    vTint = vec3(',
+    '      float(tint15 & 31) / 31.0,',
+    '      float((tint15 >> 5) & 31) / 31.0,',
+    '      float((tint15 >> 10) & 31) / 31.0',
+    '    );',
+    '  } else {',
+    '    vTint = vec3(1.0);',
+    '  }',
     '  int nid = int(floor(aNormalId + 0.5));',
     '  float sh = 0.82;',
     '  if (nid == 0) sh = 1.00;',
@@ -392,6 +889,7 @@
     'in float vAO;',
     'in float vSky;',
     'in float vBlk;',
+    'in vec3 vTint;',
     'in vec3 vWorldPos;',
     'out vec4 fragColor;',
     'uniform highp sampler2DArray uTexArray;',
@@ -400,6 +898,7 @@
     'uniform vec3 uSkyLightCol;',
     'uniform vec3 uAmbientCol;',
     'uniform float uBlockFlicker;',
+    'uniform float uNightVision;',
     'uniform vec3 uCamPos;',
     'uniform vec3 uFogCol;',
     'uniform float uFogStart;',
@@ -408,8 +907,9 @@
     '  float maxLayer = float(textureSize(uTexArray, 0).z - 1);',
     '  float layer = clamp(floor(vTexLayer + 0.5), 0.0, maxLayer);',
     '  vec2 sampleUV = vUV;',
-    '  bool isFire = abs(layer - 72.0) < 0.5;',
-    '  if (isFire) {',
+    '  bool isFire = abs(layer - 72.0) < 0.5 || abs(layer - 140.0) < 0.5;',
+    '  bool isSoulFire = abs(layer - 147.0) < 0.5;',
+    '  if (isFire || isSoulFire) {',
     '    float sway = sin(uTime * 11.5 + vWorldPos.x * 3.7 + vWorldPos.z * 2.9 + vUV.y * 5.2) * 0.065 * (1.0 - vUV.y);',
     '    float rise = fract(uTime * 1.45 + vWorldPos.x * 0.37 + vWorldPos.z * 0.53);',
     '    float flick = sin(rise * 6.28318 + vUV.x * 6.0) * 0.045 * (1.0 - vUV.y);',
@@ -422,22 +922,33 @@
     '  vec3 skyL = uSkyLightCol * pow(max(vSky, 0.0), 1.12);',
     '  vec3 blkL = vec3(1.0, 0.78, 0.52) * pow(max(vBlk, 0.0), 1.3) * (1.12 * uBlockFlicker);',
     '  vec3 lightCol = max(skyL, blkL) + min(skyL, blkL) * 0.25 + uAmbientCol;',
+    '  if (uNightVision > 0.001) {',
+    '    vec3 nvFloor = vec3(0.88, 0.92, 1.02);',
+    '    lightCol = mix(lightCol, max(lightCol, nvFloor), clamp(uNightVision, 0.0, 1.0));',
+    '  }',
     '',
-    '  // Self-luminous boost for torch flame, lit furnace hearth, glowstone & crackling fire',
-    '  if (isFire) {',
+    '  // Self-luminous boost for torch flame, lit furnace hearth, glowstone, fire, soul fire, lantern, shroomlight, redstone & End eye',
+    '  if (isSoulFire) {',
+    '    float sfPulse = 1.06 + 0.14 * sin(uTime * 13.0 + vWorldPos.x * 3.9 + vWorldPos.z * 3.5);',
+    '    lightCol = max(lightCol, vec3(0.56, 1.16, 1.32) * sfPulse);',
+    '  } else if (isFire) {',
     '    float fPulse = 1.06 + 0.14 * sin(uTime * 14.0 + vWorldPos.x * 4.1 + vWorldPos.z * 3.7);',
     '    lightCol = max(lightCol, vec3(1.24, 1.04, 0.78) * fPulse);',
-    '  } else if (abs(layer - 66.0) < 0.5) {',
-    '    lightCol = max(lightCol, vec3(1.12, 0.98, 0.74));',
-    '  } else if (abs(layer - 41.0) < 0.5) {',
-    '    lightCol = max(lightCol, vec3(1.08, 0.94, 0.76));',
+    '  } else if (abs(layer - 66.0) < 0.5 || abs(layer - 97.0) < 0.5 || abs(layer - 177.0) < 0.5) {',
+    '    lightCol = max(lightCol, vec3(1.14, 0.98, 0.74));',
+    '  } else if (abs(layer - 41.0) < 0.5 || abs(layer - 137.0) < 0.5) {',
+    '    lightCol = max(lightCol, vec3(1.10, 0.95, 0.74));',
+    '  } else if (abs(layer - 93.0) < 0.5 || abs(layer - 123.0) < 0.5 || abs(layer - 130.0) < 0.5) {',
+    '    lightCol = max(lightCol, vec3(1.14, 0.44, 0.38));',
+    '  } else if (abs(layer - 80.0) < 0.5) {',
+    '    lightCol = max(lightCol, vec3(0.74, 1.08, 0.88));',
     '  } else if (abs(layer - 35.0) < 0.5) {',
     '    float hot = clamp((tex.r - tex.b) * 1.6, 0.0, 1.0);',
     '    lightCol = mix(lightCol, max(lightCol, vec3(1.12, 0.92, 0.72)), hot);',
     '  }',
     '',
-    '  float shadeAO = isFire ? 1.0 : (vShade * vAO);',
-    '  vec3 lit = tex.rgb * lightCol * shadeAO;',
+    '  float shadeAO = (isFire || isSoulFire) ? 1.0 : (vShade * vAO);',
+    '  vec3 lit = (tex.rgb * vTint) * lightCol * shadeAO;',
     '  float dist = length(vWorldPos - uCamPos);',
     '  float fogF = clamp((dist - uFogStart) / max(uFogEnd - uFogStart, 0.001), 0.0, 1.0);',
     '  fogF = fogF * fogF * (3.0 - 2.0 * fogF);',
@@ -503,6 +1014,7 @@
     'uniform vec3 uSunDir;',
     'uniform float uDayFactor;',
     'uniform float uBlockFlicker;',
+    'uniform float uNightVision;',
     'uniform vec3 uCamPos;',
     'uniform vec3 uFogCol;',
     'uniform float uFogStart;',
@@ -514,6 +1026,9 @@
     '  vec3 skyL = uSkyLightCol * pow(max(vSky, 0.0), 1.12);',
     '  vec3 blkL = vec3(1.0, 0.78, 0.52) * pow(max(vBlk, 0.0), 1.3) * (1.12 * uBlockFlicker);',
     '  vec3 lightCol = max(skyL, blkL) + min(skyL, blkL) * 0.25 + uAmbientCol;',
+    '  if (uNightVision > 0.001) {',
+    '    lightCol = mix(lightCol, max(lightCol, vec3(0.88, 0.92, 1.02)), clamp(uNightVision, 0.0, 1.0));',
+    '  }',
     '  vec3 V = normalize(uCamPos - vWorldPos + vec3(0.0, 1e-5, 0.0));',
     '',
     '  vec3 col;',
@@ -556,6 +1071,20 @@
     '    float pulse = 0.94 + 0.08 * sin(uTime * 2.4 + vWorldPos.x * 1.3 + vWorldPos.z * 1.1);',
     '    col = mix(lA.rgb, lB.rgb, 0.42) * vec3(1.16, 1.04, 0.88) * pulse;',
     '    alpha = 0.96;',
+    '  } else if (vTopFlag > 2.5 || abs(layer - 81.0) < 0.5) {',
+    '    // End Portal: deep multi-layer parallax cosmic starfield',
+    '    vec2 pv = vWorldPos.xz - V.xz * (0.45 / max(abs(V.y), 0.18));',
+    '    vec2 p1 = pv * 0.45 + vec2(uTime * 0.03, -uTime * 0.02);',
+    '    vec2 p2 = pv * 0.92 + vec2(-uTime * 0.05, uTime * 0.035);',
+    '    vec4 sA = texture(uTexArray, vec3(p1, layer));',
+    '    vec4 sB = texture(uTexArray, vec3(p2, layer));',
+    '    float st1 = fract(sin(dot(floor(p1 * 18.0), vec2(127.1, 311.7))) * 43758.5453);',
+    '    float st2 = fract(sin(dot(floor(p2 * 26.0), vec2(269.5, 183.3))) * 43758.5453);',
+    '    vec3 cosmos = vec3(0.02, 0.015, 0.05) + sA.rgb * vec3(0.45, 0.55, 0.85) + sB.rgb * vec3(0.55, 0.35, 0.85);',
+    '    if (st1 > 0.965) cosmos += vec3(0.55, 0.95, 0.92) * 0.9;',
+    '    if (st2 > 0.972) cosmos += vec3(0.85, 0.55, 1.0) * 0.9;',
+    '    col = cosmos;',
+    '    alpha = 0.98;',
     '  } else if (abs(layer - 67.0) < 0.5 || vTopFlag > 1.5) {',
     '    // Nether Portal: animated swirling violet energy + luminous pulse',
     '    vec2 puv = vUV;',
@@ -631,6 +1160,7 @@
     'uniform vec3 uAmbientCol;',
     'uniform float uLight;',
     'uniform float uBlockFlicker;',
+    'uniform float uNightVision;',
     'uniform float uFlash;',
     'uniform float uIsCrack;',
     'uniform float uSharpTex;',
@@ -670,6 +1200,9 @@
     '  vec3 skyL = uSkyLightCol * pow(max(sky, 0.0), 1.12);',
     '  vec3 blkL = vec3(1.0, 0.78, 0.52) * pow(max(blk, 0.0), 1.3) * (1.12 * uBlockFlicker);',
     '  vec3 lightCol = max(skyL, blkL) + min(skyL, blkL) * 0.25 + max(uAmbientCol, vec3(0.06, 0.065, 0.075));',
+    '  if (uNightVision > 0.001) {',
+    '    lightCol = mix(lightCol, max(lightCol, vec3(0.88, 0.92, 1.02)), clamp(uNightVision, 0.0, 1.0));',
+    '  }',
     '  if (abs(layer - 66.0) < 0.5 || abs(layer - 67.0) < 0.5) {',
     '    lightCol = max(lightCol, vec3(1.08, 0.96, 0.80));',
     '  }',
@@ -708,9 +1241,11 @@
     'uniform mat4 uModel;',
     'out vec3 vNormal;',
     'out vec3 vColor;',
+    'out vec2 vLocalUV;',
     'void main() {',
     '  vNormal = normalize(mat3(uModel) * aNormal + vec3(0.0, 1e-6, 0.0));',
     '  vColor = aColor;',
+    '  vLocalUV = aPos.xy + 0.5;',
     '  gl_Position = uMVP * vec4(aPos, 1.0);',
     '}'
   ].join('\n');
@@ -721,24 +1256,221 @@
     'precision highp int;',
     'in vec3 vNormal;',
     'in vec3 vColor;',
+    'in vec2 vLocalUV;',
     'out vec4 fragColor;',
     'uniform vec3 uSkyLightCol;',
     'uniform vec3 uAmbientCol;',
     'uniform float uLight;',
     'uniform float uBlockFlicker;',
+    'uniform float uNightVision;',
     'uniform float uEmissive;',
+    'uniform float uGlint;',
+    'uniform float uTime;',
     'void main() {',
     '  float sky = clamp(floor(uLight / 16.0) / 15.0, 0.0, 1.0);',
     '  float blk = clamp(mod(uLight, 16.0) / 15.0, 0.0, 1.0);',
     '  vec3 skyL = uSkyLightCol * pow(max(sky, 0.0), 1.12);',
     '  vec3 blkL = vec3(1.0, 0.78, 0.52) * pow(max(blk, 0.0), 1.3) * (1.12 * uBlockFlicker);',
     '  vec3 lightCol = max(skyL, blkL) + min(skyL, blkL) * 0.25 + max(uAmbientCol, vec3(0.09, 0.095, 0.11));',
+    '  if (uNightVision > 0.001) {',
+    '    lightCol = mix(lightCol, max(lightCol, vec3(0.88, 0.92, 1.02)), clamp(uNightVision, 0.0, 1.0));',
+    '  }',
     '  if (uEmissive > 0.5) {',
     '    lightCol = max(lightCol, vec3(1.05, 0.94, 0.78));',
     '  }',
     '  vec3 n = normalize(vNormal + vec3(0.0, 1e-6, 0.0));',
     '  float shade = 0.78 + 0.22 * max(dot(n, normalize(vec3(0.35, 0.85, 0.45))), 0.0);',
-    '  fragColor = vec4(vColor * lightCol * shade, 1.0);',
+    '  vec3 col = vColor * lightCol * shade;',
+    '  if (uGlint > 0.5) {',
+    '    float g1 = sin((vLocalUV.x * 7.0 + vLocalUV.y * 9.0) - uTime * 3.8);',
+    '    float g2 = sin((vLocalUV.x * -5.0 + vLocalUV.y * 8.0) - uTime * 2.4 + 1.5);',
+    '    float gWave = smoothstep(0.30, 0.96, 0.5 + 0.5 * (g1 * 0.6 + g2 * 0.4));',
+    '    col += vec3(0.64, 0.24, 1.0) * (0.22 + 0.50 * gWave);',
+    '  }',
+    '  fragColor = vec4(col, 1.0);',
+    '}'
+  ].join('\n');
+
+  var MOB_VS = [
+    '#version 300 es',
+    'precision highp float;',
+    'precision highp int;',
+    'layout(location = 0) in vec3 aPos;',
+    'layout(location = 1) in vec2 aUV;',
+    'layout(location = 2) in float aNormalId;',
+    'layout(location = 3) in vec3 aNormal;',
+    'uniform mat4 uMVP;',
+    'uniform mat4 uModel;',
+    'out vec2 vUV;',
+    'out float vNormalId;',
+    'out vec3 vWorldNormal;',
+    'out vec3 vWorldPos;',
+    'void main() {',
+    '  vec4 wp = uModel * vec4(aPos, 1.0);',
+    '  vWorldPos = wp.xyz;',
+    '  vWorldNormal = normalize(mat3(uModel) * aNormal + vec3(0.0, 1e-6, 0.0));',
+    '  vUV = aUV;',
+    '  vNormalId = aNormalId;',
+    '  gl_Position = uMVP * vec4(aPos, 1.0);',
+    '}'
+  ].join('\n');
+
+  var MOB_FS = [
+    '#version 300 es',
+    'precision highp float;',
+    'precision highp int;',
+    'precision highp sampler2DArray;',
+    'in vec2 vUV;',
+    'in float vNormalId;',
+    'in vec3 vWorldNormal;',
+    'in vec3 vWorldPos;',
+    'out vec4 fragColor;',
+    'uniform highp sampler2DArray uSkinAtlas;',
+    'uniform float uSkinLayer;',
+    'uniform vec4 uUvBoxA;',
+    'uniform float uUvBoxD;',
+    'uniform vec4 uTint;',
+    'uniform float uFlash;',
+    'uniform vec3 uFlashColor;',
+    'uniform float uEmissive;',
+    'uniform float uGlint;',
+    'uniform float uTime;',
+    'uniform vec3 uSkyLightCol;',
+    'uniform vec3 uAmbientCol;',
+    'uniform vec2 uLight;',
+    'uniform float uBlockFlicker;',
+    'uniform float uNightVision;',
+    'uniform vec2 uUvScroll;',
+    'uniform float uApplyFog;',
+    'uniform vec3 uCamPos;',
+    'uniform vec3 uFogCol;',
+    'uniform float uFogStart;',
+    'uniform float uFogEnd;',
+    'void main() {',
+    '  vec4 tex = vec4(1.0);',
+    '  if (uSkinLayer >= -0.25) {',
+    '    int nid = int(floor(vNormalId + 0.5));',
+    '    float u0 = uUvBoxA.x;',
+    '    float v0 = uUvBoxA.y;',
+    '    float bw = max(uUvBoxA.z, 0.001);',
+    '    float bh = max(uUvBoxA.w, 0.001);',
+    '    float bd = max(uUvBoxD, 0.001);',
+    '    vec2 pxOrig;',
+    '    vec2 pxSize;',
+    '    if (nid == 0) { pxOrig = vec2(u0 + bd, v0); pxSize = vec2(bw, bd); }',
+    '    else if (nid == 1) { pxOrig = vec2(u0 + bd + bw, v0); pxSize = vec2(bw, bd); }',
+    '    else if (nid == 2) { pxOrig = vec2(u0 + bd + bw, v0 + bd); pxSize = vec2(bd, bh); }',
+    '    else if (nid == 3) { pxOrig = vec2(u0, v0 + bd); pxSize = vec2(bd, bh); }',
+    '    else if (nid == 4) { pxOrig = vec2(u0 + bd, v0 + bd); pxSize = vec2(bw, bh); }',
+    '    else { pxOrig = vec2(u0 + 2.0 * bd + bw, v0 + bd); pxSize = vec2(bw, bh); }',
+    '    ivec3 sdim = textureSize(uSkinAtlas, 0);',
+    '    vec2 localUV = (abs(uUvScroll.x) > 0.0001 || abs(uUvScroll.y) > 0.0001)',
+    '      ? fract(vUV + uUvScroll)',
+    '      : clamp(vUV, 0.0, 0.9999);',
+    '    ivec2 tc = clamp(ivec2(floor(pxOrig + localUV * pxSize)), ivec2(0), sdim.xy - ivec2(1));',
+    '    int layer = clamp(int(floor(uSkinLayer + 0.5)), 0, sdim.z - 1);',
+    '    tex = texelFetch(uSkinAtlas, ivec3(tc, layer), 0);',
+    '  }',
+    '  float alpha = tex.a * uTint.a;',
+    '  if (alpha < 0.05) discard;',
+    '',
+    '  float sky = clamp(uLight.x / 15.0, 0.0, 1.0);',
+    '  float blk = clamp(uLight.y / 15.0, 0.0, 1.0);',
+    '  vec3 skyL = uSkyLightCol * pow(max(sky, 0.0), 1.12);',
+    '  vec3 blkL = vec3(1.0, 0.78, 0.52) * pow(max(blk, 0.0), 1.3) * (1.12 * uBlockFlicker);',
+    '  vec3 lightCol = max(skyL, blkL) + min(skyL, blkL) * 0.25 + max(uAmbientCol, vec3(0.08, 0.085, 0.095));',
+    '  if (uNightVision > 0.001) {',
+    '    lightCol = mix(lightCol, max(lightCol, vec3(0.88, 0.92, 1.02)), clamp(uNightVision, 0.0, 1.0));',
+    '  }',
+    '  vec3 n = normalize(vWorldNormal + vec3(0.0, 1e-6, 0.0));',
+    '  float dirShade = 0.74 + 0.26 * max(n.y, 0.0) - 0.16 * max(-n.y, 0.0) + 0.07 * abs(n.z);',
+    '  vec3 effLight = mix(lightCol * dirShade, vec3(1.16, 1.12, 1.16), clamp(uEmissive, 0.0, 1.0));',
+    '  vec3 col = tex.rgb * uTint.rgb * effLight;',
+    '',
+    '  if (uFlash > 0.001) {',
+    '    float f = clamp(uFlash, 0.0, 1.0);',
+    '    col = mix(col, uFlashColor, f * 0.72) + uFlashColor * (0.18 * f);',
+    '  }',
+    '',
+    '  if (uGlint > 0.5) {',
+    '    vec2 guv = vUV * 1.4 + vWorldPos.xz * 0.25;',
+    '    float b1 = sin((guv.x * 5.0 + guv.y * 7.0) - uTime * 3.6);',
+    '    float b2 = sin((guv.x * -4.0 + guv.y * 6.0) - uTime * 2.3 + 1.7);',
+    '    float gWave = smoothstep(0.32, 0.96, 0.5 + 0.5 * (b1 * 0.6 + b2 * 0.4));',
+    '    col += vec3(0.66, 0.26, 1.0) * (0.24 + 0.50 * gWave);',
+    '  }',
+    '',
+    '  if (uApplyFog > 0.5) {',
+    '    float dist = length(vWorldPos - uCamPos);',
+    '    float fogF = clamp((dist - uFogStart) / max(uFogEnd - uFogStart, 0.001), 0.0, 1.0);',
+    '    fogF = fogF * fogF * (3.0 - 2.0 * fogF);',
+    '    col = mix(col, uFogCol, fogF);',
+    '  }',
+    '  fragColor = vec4(col, alpha);',
+    '}'
+  ].join('\n');
+
+  var SHADOW_VS = [
+    '#version 300 es',
+    'precision highp float;',
+    'precision highp int;',
+    'layout(location = 0) in vec2 aQuad;',
+    'uniform mat4 uViewProj;',
+    'uniform vec3 uCenter;',
+    'uniform float uRadius;',
+    'out vec2 vLocal;',
+    'void main() {',
+    '  vLocal = aQuad;',
+    '  vec3 wp = uCenter + vec3(aQuad.x * uRadius, 0.0, aQuad.y * uRadius);',
+    '  gl_Position = uViewProj * vec4(wp, 1.0);',
+    '}'
+  ].join('\n');
+
+  var SHADOW_FS = [
+    '#version 300 es',
+    'precision highp float;',
+    'precision highp int;',
+    'in vec2 vLocal;',
+    'out vec4 fragColor;',
+    'uniform float uAlpha;',
+    'void main() {',
+    '  float r2 = dot(vLocal, vLocal);',
+    '  if (r2 > 1.0) discard;',
+    '  float fall = 1.0 - r2;',
+    '  float a = fall * fall * uAlpha;',
+    '  fragColor = vec4(0.02, 0.02, 0.04, a);',
+    '}'
+  ].join('\n');
+
+  var BEAM_VS = [
+    '#version 300 es',
+    'precision highp float;',
+    'precision highp int;',
+    'layout(location = 0) in vec3 aPos;',
+    'layout(location = 1) in vec2 aUV;',
+    'uniform mat4 uMVP;',
+    'out vec2 vUV;',
+    'void main() {',
+    '  vUV = aUV;',
+    '  gl_Position = uMVP * vec4(aPos, 1.0);',
+    '}'
+  ].join('\n');
+
+  var BEAM_FS = [
+    '#version 300 es',
+    'precision highp float;',
+    'precision highp int;',
+    'in vec2 vUV;',
+    'out vec4 fragColor;',
+    'uniform float uTime;',
+    'uniform float uLength;',
+    'void main() {',
+    '  float edge = 1.0 - abs(vUV.x * 2.0 - 1.0);',
+    '  float core = smoothstep(0.0, 0.65, edge);',
+    '  float stripe = 0.5 + 0.5 * sin((vUV.y * uLength * 2.6 - uTime * 9.0) + abs(vUV.x - 0.5) * 6.0);',
+    '  vec3 col = mix(vec3(0.72, 0.20, 0.98), vec3(1.0, 0.88, 1.0), core * (0.45 + 0.55 * stripe));',
+    '  float alpha = edge * (0.55 + 0.45 * stripe);',
+    '  fragColor = vec4(col, alpha);',
     '}'
   ].join('\n');
 
@@ -1154,6 +1886,58 @@
     return { vao: vao, vbo: vbo, ibo: ibo, count: indices.length };
   }
 
+  function createShadowQuadVAO(gl) {
+    var verts = new Float32Array([
+      -1, -1,  1, -1,  1,  1,
+      -1, -1,  1,  1, -1,  1
+    ]);
+    var vao = gl.createVertexArray();
+    var vbo = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+    gl.bindVertexArray(null);
+    return { vao: vao, vbo: vbo, count: 6 };
+  }
+
+  // Two crossed vertical quads along local +Y [0..1] for glowing End Crystal healing beams
+  function createBeamRibbonVAO(gl) {
+    var h = 0.24;
+    var verts = new Float32Array([
+      // Quad 1 (XY plane)
+      -h, 0, 0, 0, 0,   h, 0, 0, 1, 0,   h, 1, 0, 1, 1,
+      -h, 0, 0, 0, 0,   h, 1, 0, 1, 1,  -h, 1, 0, 0, 1,
+      // Quad 2 (ZY plane)
+       0, 0,-h, 0, 0,   0, 0, h, 1, 0,   0, 1, h, 1, 1,
+       0, 0,-h, 0, 0,   0, 1, h, 1, 1,   0, 1,-h, 0, 1
+    ]);
+    var vao = gl.createVertexArray();
+    var vbo = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+    var stride = 5 * 4;
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, stride, 12);
+    gl.bindVertexArray(null);
+    return { vao: vao, vbo: vbo, count: 12 };
+  }
+
+  function createFallbackSkinAtlas(gl) {
+    var tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 1, 1, 1);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    return tex;
+  }
+
   // =====================================================================
   // MC.Renderer
   // =====================================================================
@@ -1173,8 +1957,14 @@
     }
     this.gl = gl;
 
-    // Upload procedural 16x16 pixel-art texture array (supports dynamic TEX_COUNT, e.g. 80 layers)
+    // Upload procedural 16x16 pixel-art texture array (supports dynamic TEX_COUNT, e.g. 128 layers)
     this.texArray = MC.Textures.buildTextureArray(gl);
+
+    // Upload 64x64 mob/player/armor/boss skin atlas (safe fallback if Textures doesn't expose it yet)
+    this.skinAtlas = (MC.Textures && typeof MC.Textures.buildSkinAtlas === 'function')
+      ? MC.Textures.buildSkinAtlas(gl)
+      : null;
+    this._fallbackSkinAtlas = createFallbackSkinAtlas(gl);
 
     // Dedicated nearest-neighbor sampler (no mipmaps / no anisotropy) for razor-sharp held 3D blocks
     this.sharpSampler = gl.createSampler ? gl.createSampler() : null;
@@ -1189,7 +1979,7 @@
     this.skyProg = createProgram(gl, SKY_VS, SKY_FS, [
       'uCamForward', 'uCamRight', 'uCamUp', 'uTanHalfFov', 'uAspect',
       'uSunDir', 'uZenithCol', 'uHorizonCol', 'uGroundCol', 'uFogCol',
-      'uTime', 'uDayFactor', 'uTwilight', 'uRain', 'uUnderwater', 'uIsNether'
+      'uTime', 'uDayFactor', 'uTwilight', 'uRain', 'uUnderwater', 'uIsNether', 'uIsEnd'
     ]);
 
     this.cloudProg = createProgram(gl, CLOUD_VS, CLOUD_FS, [
@@ -1199,26 +1989,41 @@
 
     this.terrainProg = createProgram(gl, TERRAIN_VS, TERRAIN_FS, [
       'uViewProj', 'uSmoothLight', 'uTexArray', 'uAlphaTest', 'uTime',
-      'uSkyLightCol', 'uAmbientCol', 'uBlockFlicker', 'uCamPos',
+      'uSkyLightCol', 'uAmbientCol', 'uBlockFlicker', 'uNightVision', 'uCamPos',
       'uFogCol', 'uFogStart', 'uFogEnd'
     ]);
 
     this.transProg = createProgram(gl, TRANS_VS, TRANS_FS, [
       'uViewProj', 'uTime', 'uTexArray', 'uSkyLightCol', 'uAmbientCol',
-      'uSkyReflectCol', 'uSunDir', 'uDayFactor', 'uBlockFlicker',
+      'uSkyReflectCol', 'uSunDir', 'uDayFactor', 'uBlockFlicker', 'uNightVision',
       'uCamPos', 'uFogCol', 'uFogStart', 'uFogEnd', 'uUnderwater'
     ]);
 
     this.boxProg = createProgram(gl, BOX_VS, BOX_FS, [
       'uMVP', 'uModel', 'uTexArray', 'uFaceLayersA', 'uFaceLayersB', 'uColor',
-      'uSkyLightCol', 'uAmbientCol', 'uLight', 'uBlockFlicker', 'uFlash',
+      'uSkyLightCol', 'uAmbientCol', 'uLight', 'uBlockFlicker', 'uNightVision', 'uFlash',
       'uIsCrack', 'uSharpTex', 'uApplyFog', 'uCamPos', 'uFogCol',
       'uFogStart', 'uFogEnd'
     ]);
 
+    this.mobProg = createProgram(gl, MOB_VS, MOB_FS, [
+      'uMVP', 'uModel', 'uSkinAtlas', 'uSkinLayer', 'uUvBoxA', 'uUvBoxD',
+      'uTint', 'uFlash', 'uFlashColor', 'uEmissive', 'uGlint', 'uTime',
+      'uSkyLightCol', 'uAmbientCol', 'uLight', 'uBlockFlicker', 'uNightVision', 'uUvScroll',
+      'uApplyFog', 'uCamPos', 'uFogCol', 'uFogStart', 'uFogEnd'
+    ]);
+
     this.itemProg = createProgram(gl, ITEM_VS, ITEM_FS, [
       'uMVP', 'uModel', 'uSkyLightCol', 'uAmbientCol', 'uLight',
-      'uBlockFlicker', 'uEmissive'
+      'uBlockFlicker', 'uNightVision', 'uEmissive', 'uGlint', 'uTime'
+    ]);
+
+    this.shadowProg = createProgram(gl, SHADOW_VS, SHADOW_FS, [
+      'uViewProj', 'uCenter', 'uRadius', 'uAlpha'
+    ]);
+
+    this.beamProg = createProgram(gl, BEAM_VS, BEAM_FS, [
+      'uMVP', 'uTime', 'uLength'
     ]);
 
     this.lineProg = createProgram(gl, LINE_VS, LINE_FS, ['uMVP', 'uColor']);
@@ -1237,13 +2042,38 @@
     this.wireCube = createWireCubeVAO(gl);
     this.cloudsGeo = createCloudsVAO(gl);
     this.weatherGeo = createWeatherVAO(gl);
+    this.shadowQuad = createShadowQuadVAO(gl);
+    this.beamRibbon = createBeamRibbonVAO(gl);
+
+    // Dynamic line-strip VAO for curved 3D fishing lines
+    this._lineStripVAO = gl.createVertexArray();
+    this._lineStripVBO = gl.createBuffer();
+    this._lineStripData = new Float32Array(24 * 3);
+    gl.bindVertexArray(this._lineStripVAO);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._lineStripVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, this._lineStripData.byteLength, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    gl.bindVertexArray(null);
 
     // Dynamic caches
     this.chunks = new Map();
     this.itemMeshes = new Map();
 
-    // Smooth camera feel state (FOV sprint kick / bow zoom)
+    // Wave 2 renderer particle pool & ambient emission timers
+    this.particles = [];
+    this._ambientEmitAcc = 0.0;
+    this._blockEntityEmitAcc = 0.0;
+    this._particleBoxes = [];
+
+    // Lightweight 2D overlay canvas for floating nametags & in-world sign text plates
+    this._overlayCanvas = null;
+    this._overlayCtx = null;
+    this._overlayHadContent = false;
+
+    // Smooth camera feel & status-effect visual state
     this._fovOffset = 0.0;
+    this._nightVision = 0.0;
     this._lastRenderTimeSec = null;
 
     // Scratch matrices (zero per-frame GC churn)
@@ -1253,12 +2083,14 @@
     this._handProj = new Float32Array(16);
     this._model = new Float32Array(16);
     this._mvp = new Float32Array(16);
+    this._beamMat = new Float32Array(16);
     this._frustum = new Float32Array(24);
 
     this._lastLighting = {
       skyLightCol: [1.0, 0.99, 0.96],
       ambientCol: [0.036, 0.040, 0.050],
       blockFlicker: 1.0,
+      nightVision: 0.0,
       camPos: [0, 70, 0],
       fogCol: [0.70, 0.85, 0.99],
       fogStart: 48.0,
@@ -1272,6 +2104,29 @@
     this.resize();
   }
 
+  Renderer.prototype._ensureOverlayCanvas = function () {
+    if (this._overlayCanvas && this._overlayCtx) return this._overlayCtx;
+    if (typeof document === 'undefined' || !this.canvas || !this.canvas.parentNode) return null;
+    var existing = document.getElementById('world-overlay-2d');
+    var ov = existing || document.createElement('canvas');
+    if (!existing) {
+      ov.id = 'world-overlay-2d';
+      ov.style.position = 'fixed';
+      ov.style.left = '0';
+      ov.style.top = '0';
+      ov.style.width = '100%';
+      ov.style.height = '100%';
+      ov.style.pointerEvents = 'none';
+      ov.style.zIndex = '3';
+      this.canvas.parentNode.insertBefore(ov, this.canvas.nextSibling);
+    }
+    ov.width = this.canvas.width || 1280;
+    ov.height = this.canvas.height || 720;
+    this._overlayCanvas = ov;
+    this._overlayCtx = ov.getContext ? ov.getContext('2d') : null;
+    return this._overlayCtx;
+  };
+
   Renderer.prototype.resize = function () {
     var gl = this.gl;
     var canvas = this.canvas;
@@ -1283,6 +2138,10 @@
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
+    }
+    if (this._overlayCanvas && (this._overlayCanvas.width !== w || this._overlayCanvas.height !== h)) {
+      this._overlayCanvas.width = w;
+      this._overlayCanvas.height = h;
     }
     gl.viewport(0, 0, w, h);
   };
@@ -1356,7 +2215,8 @@
       centerZ: cz * 16 + 8,
       solid: solid,
       cutout: cutout,
-      trans: trans
+      trans: trans,
+      enchantTables: (meshData.enchantTables && meshData.enchantTables.length > 0) ? meshData.enchantTables : null
     });
   };
 
@@ -1386,11 +2246,14 @@
   Renderer.prototype._getItemMesh = function (itemId) {
     if (this.itemMeshes.has(itemId)) return this.itemMeshes.get(itemId);
     var pixels = null;
-    if (itemId >= 100) {
-      pixels = MC.Textures.getItemPixels(itemId);
-    } else if (itemId >= 1 && itemId < 100) {
+    if (isBlockId(itemId)) {
       var faces = MC.Textures.getBlockFaceLayers(itemId);
       pixels = MC.Textures.getLayerPixels(faces[4] !== undefined ? faces[4] : faces[0]);
+      if (!pixels && typeof MC.Textures.getItemPixels === 'function') {
+        pixels = MC.Textures.getItemPixels(itemId);
+      }
+    } else if (itemId > 0) {
+      pixels = MC.Textures.getItemPixels(itemId);
     }
     if (!pixels) {
       this.itemMeshes.set(itemId, null);
@@ -1403,14 +2266,53 @@
 
   Renderer.prototype._computeAtmosphere = function (state) {
     var isNether = state.dimension === 'nether';
+    var isEnd = state.dimension === 'end';
     var dayTime = typeof state.dayTime === 'number' ? ((state.dayTime % 1) + 1) % 1 : 0.25;
-    var weather = isNether ? 'clear' : (state.weather || 'clear');
+    var weather = (isNether || isEnd) ? 'clear' : (state.weather || 'clear');
     var rain = (weather === 'rain' || weather === 'snow') ? 1.0 : 0.0;
     var underwater = state.underwater || 0;
     var renderDist = state.renderDist || (MC.CONST ? MC.CONST.DEFAULT_RENDER_DIST : 6);
     var timeSec = state.timeSec || 0;
     var blockFlicker = 0.965 + 0.035 * Math.sin(timeSec * 7.3) * Math.sin(timeSec * 13.1);
     var viewDist = Math.max(48.0, renderDist * 16.0);
+
+    if (isEnd) {
+      var eZenith = [0.035, 0.018, 0.075];
+      var eHorizon = [0.085, 0.042, 0.145];
+      var eGround = [0.02, 0.01, 0.045];
+      var eFogCol = [0.07, 0.035, 0.12];
+      var eFogStart = Math.min(viewDist * 0.34, 38.0);
+      var eFogEnd = Math.min(viewDist * 0.90, 112.0);
+      if (underwater === 2) {
+        eFogCol = [0.78, 0.22, 0.04];
+        eFogStart = 0.4;
+        eFogEnd = 7.5;
+      } else if (underwater === 1) {
+        eFogCol = [0.06, 0.27, 0.49];
+        eFogStart = 1.5;
+        eFogEnd = 22.0;
+      }
+      return {
+        isNether: false,
+        isEnd: true,
+        sunDir: [0.0, 1.0, 0.0],
+        dayFactor: 0.25,
+        twilight: 0.0,
+        rain: 0.0,
+        underwater: underwater,
+        zenith: eZenith,
+        horizon: eHorizon,
+        groundCol: eGround,
+        skyLightCol: [0.76, 0.68, 0.88],
+        ambientCol: [0.16, 0.13, 0.21],
+        skyReflectCol: [0.14, 0.08, 0.22],
+        cloudCol: [0.12, 0.06, 0.18],
+        fogCol: eFogCol,
+        fogStart: eFogStart,
+        fogEnd: eFogEnd,
+        blockFlicker: blockFlicker
+      };
+    }
 
     if (isNether) {
       var nHorizon = [0.24, 0.04, 0.04];
@@ -1430,6 +2332,7 @@
       }
       return {
         isNether: true,
+        isEnd: false,
         sunDir: [0.0, -1.0, 0.0],
         dayFactor: 0.0,
         twilight: 0.0,
@@ -1516,6 +2419,7 @@
 
     return {
       isNether: false,
+      isEnd: false,
       sunDir: sunDir,
       dayFactor: dayFactor,
       twilight: twilight,
@@ -1550,6 +2454,7 @@
     gl.uniform3fv(u.uSkyLightCol, lt.skyLightCol);
     gl.uniform3fv(u.uAmbientCol, lt.ambientCol || [0.036, 0.040, 0.050]);
     gl.uniform1f(u.uBlockFlicker, lt.blockFlicker);
+    gl.uniform1f(u.uNightVision, typeof lt.nightVision === 'number' ? lt.nightVision : 0.0);
     gl.uniform1f(u.uIsCrack, 0.0);
     gl.uniform1f(u.uSharpTex, 1.0);
     gl.uniform1f(u.uApplyFog, 1.0);
@@ -1619,7 +2524,1231 @@
     gl.bindVertexArray(null);
   };
 
-  Renderer.prototype._renderHeldHand = function (heldItem, aspect, atmo, bowCharge, timeSec) {
+  Renderer.prototype._sampleLightPair = function (world, x, y, z, fallbackLight) {
+    if (world && typeof world.getLight === 'function') {
+      var packed = world.getLight(Math.floor(x), Math.floor(y), Math.floor(z));
+      return [(packed >> 4) & 15, packed & 15];
+    }
+    if (Array.isArray(fallbackLight) && fallbackLight.length >= 2) return fallbackLight;
+    if (typeof fallbackLight === 'number') return [(fallbackLight >> 4) & 15, fallbackLight & 15];
+    return [15, 0];
+  };
+
+  Renderer.prototype._findGroundY = function (world, x, y, z, maxDrop) {
+    var limit = maxDrop || 5;
+    if (!world || typeof world.getBlock !== 'function') {
+      return { groundY: Math.floor(y), dist: Math.max(0, y - Math.floor(y)) };
+    }
+    var bx = Math.floor(x);
+    var bz = Math.floor(z);
+    var startY = Math.floor(y + 0.05);
+    for (var dy = 0; dy <= limit; dy++) {
+      var gy = startY - dy;
+      if (gy < 0) break;
+      var id = world.getBlock(bx, gy, bz);
+      if (isSolidCameraBlocker(id)) {
+        var meta = (typeof world.getMeta === 'function') ? world.getMeta(bx, gy, bz) : 0;
+        var topY = gy + getBlockTopHeight(id, meta);
+        if (topY <= y + 0.35) {
+          return { groundY: topY, dist: Math.max(0, y - topY) };
+        }
+      }
+    }
+    return null;
+  };
+
+  Renderer.prototype.renderModelParts = function (parts, viewProj, lighting, applyFog, timeSec, world) {
+    if (!parts || parts.length === 0) return;
+    var gl = this.gl;
+    var mp = this.mobProg;
+    var u = mp.u;
+    var lt = lighting || this._lastLighting;
+    var useFog = (applyFog === undefined) ? 1.0 : (applyFog ? 1.0 : 0.0);
+    var tSec = typeof timeSec === 'number' ? timeSec : 0.0;
+    var hasAtlas = !!this.skinAtlas;
+
+    var opaqueIdx = [];
+    var transIdx = [];
+    var itemIdx = [];
+    var camX = lt.camPos ? lt.camPos[0] : 0;
+    var camY = lt.camPos ? lt.camPos[1] : 0;
+    var camZ = lt.camPos ? lt.camPos[2] : 0;
+    var witherArmorLayer = (MC.SKINS && MC.SKINS.WITHER_ARMOR !== undefined) ? MC.SKINS.WITHER_ARMOR : 38;
+    var nvVal = typeof lt.nightVision === 'number' ? lt.nightVision : 0.0;
+
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (!p || !p.mat) continue;
+      if (p.itemId && p.itemId > 0) {
+        itemIdx.push(i);
+        continue;
+      }
+      var alpha = (p.tint && p.tint.length > 3) ? p.tint[3] : 1.0;
+      var isWitherArmor = (typeof p.skinLayer === 'number' && p.skinLayer === witherArmorLayer);
+      if (p.translucent || isWitherArmor || alpha < 0.99) {
+        var dx = p.mat[12] - camX;
+        var dy = p.mat[13] - camY;
+        var dz = p.mat[14] - camZ;
+        transIdx.push({ idx: i, distSq: dx * dx + dy * dy + dz * dz });
+      } else {
+        opaqueIdx.push(i);
+      }
+    }
+
+    if (opaqueIdx.length > 0 || transIdx.length > 0) {
+      gl.useProgram(mp.program);
+      gl.bindVertexArray(this.unitCube.vao);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, hasAtlas ? this.skinAtlas : this._fallbackSkinAtlas);
+      gl.uniform1i(u.uSkinAtlas, 1);
+      gl.uniform1f(u.uTime, tSec);
+      gl.uniform3fv(u.uSkyLightCol, lt.skyLightCol);
+      gl.uniform3fv(u.uAmbientCol, lt.ambientCol || [0.036, 0.040, 0.050]);
+      gl.uniform1f(u.uBlockFlicker, lt.blockFlicker);
+      gl.uniform1f(u.uNightVision, nvVal);
+      gl.uniform1f(u.uApplyFog, useFog);
+      gl.uniform3fv(u.uCamPos, lt.camPos);
+      gl.uniform3fv(u.uFogCol, lt.fogCol);
+      gl.uniform1f(u.uFogStart, lt.fogStart);
+      gl.uniform1f(u.uFogEnd, lt.fogEnd);
+
+      var drawPart = function (part, isTranslucentPass, self) {
+        var m = part.mat;
+        mat4Multiply(self._mvp, viewProj, m);
+        gl.uniformMatrix4fv(u.uModel, false, m);
+        gl.uniformMatrix4fv(u.uMVP, false, self._mvp);
+
+        var sl = (typeof part.skinLayer === 'number' && part.skinLayer >= 0 && hasAtlas && part.uvBox && part.uvBox.length >= 5)
+          ? part.skinLayer
+          : -1.0;
+        gl.uniform1f(u.uSkinLayer, sl);
+        if (sl >= 0) {
+          var ub = part.uvBox;
+          gl.uniform4f(u.uUvBoxA, ub[0], ub[1], ub[2], ub[3]);
+          gl.uniform1f(u.uUvBoxD, ub[4]);
+        } else {
+          gl.uniform4f(u.uUvBoxA, 0, 0, 1, 1);
+          gl.uniform1f(u.uUvBoxD, 1);
+        }
+
+        if (part.uvScroll && part.uvScroll.length >= 2) {
+          gl.uniform2f(u.uUvScroll, part.uvScroll[0], part.uvScroll[1]);
+        } else if (sl === witherArmorLayer) {
+          gl.uniform2f(u.uUvScroll, tSec * 0.35, tSec * 0.22);
+        } else {
+          gl.uniform2f(u.uUvScroll, 0.0, 0.0);
+        }
+
+        var tn = part.tint;
+        if (tn) {
+          gl.uniform4f(u.uTint, tn[0], tn[1], tn[2], tn.length > 3 ? tn[3] : (sl === witherArmorLayer ? 0.62 : 1.0));
+        } else if (sl === witherArmorLayer) {
+          gl.uniform4f(u.uTint, 0.78, 0.90, 1.0, 0.62);
+        } else {
+          gl.uniform4f(u.uTint, 1.0, 1.0, 1.0, 1.0);
+        }
+
+        var fl = typeof part.flash === 'number' ? part.flash : 0.0;
+        var fc = part.flashColor;
+        if (fl < -0.001) {
+          fl = -fl;
+          fc = [1.0, 1.0, 1.0];
+        }
+        gl.uniform1f(u.uFlash, fl);
+        if (fc && fc.length >= 3) {
+          gl.uniform3f(u.uFlashColor, fc[0], fc[1], fc[2]);
+        } else {
+          gl.uniform3f(u.uFlashColor, 1.0, 0.20, 0.18);
+        }
+
+        var em = typeof part.emissive === 'number' ? part.emissive : (part.emissive ? 1.0 : (sl === witherArmorLayer ? 0.65 : 0.0));
+        gl.uniform1f(u.uEmissive, em);
+        gl.uniform1f(u.uGlint, part.glint ? 1.0 : 0.0);
+
+        var lp;
+        if (Array.isArray(part.light) && part.light.length >= 2) {
+          lp = part.light;
+        } else if (typeof part.light === 'number') {
+          lp = [(part.light >> 4) & 15, part.light & 15];
+        } else {
+          lp = self._sampleLightPair(world, m[12], m[13], m[14]);
+        }
+        gl.uniform2f(u.uLight, lp[0], lp[1]);
+
+        if (!isTranslucentPass) {
+          // Guard against negative-scale mirrored parts flipping backface winding
+          var det = m[0] * (m[5] * m[10] - m[6] * m[9])
+                  - m[4] * (m[1] * m[10] - m[2] * m[9])
+                  + m[8] * (m[1] * m[6]  - m[2] * m[5]);
+          if (det < 0) gl.disable(gl.CULL_FACE);
+          else gl.enable(gl.CULL_FACE);
+        }
+        gl.drawElements(gl.TRIANGLES, self.unitCube.count, gl.UNSIGNED_SHORT, 0);
+      };
+
+      if (opaqueIdx.length > 0) {
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthMask(true);
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(gl.BACK);
+        gl.disable(gl.BLEND);
+        for (var oi = 0; oi < opaqueIdx.length; oi++) {
+          drawPart(parts[opaqueIdx[oi]], false, this);
+        }
+      }
+
+      if (transIdx.length > 0) {
+        transIdx.sort(function (a, b) { return b.distSq - a.distSq; });
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthMask(false);
+        gl.disable(gl.CULL_FACE);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        for (var ti = 0; ti < transIdx.length; ti++) {
+          drawPart(parts[transIdx[ti].idx], true, this);
+        }
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+      }
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindVertexArray(null);
+    }
+
+    // Optional extruded 3D item parts attached to mobs / third-person player hands
+    if (itemIdx.length > 0) {
+      var ip = this.itemProg;
+      var ui = ip.u;
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.BLEND);
+      gl.useProgram(ip.program);
+      gl.uniform3fv(ui.uSkyLightCol, lt.skyLightCol);
+      gl.uniform3fv(ui.uAmbientCol, lt.ambientCol || [0.036, 0.040, 0.050]);
+      gl.uniform1f(ui.uBlockFlicker, lt.blockFlicker);
+      gl.uniform1f(ui.uNightVision, nvVal);
+      gl.uniform1f(ui.uTime, tSec);
+
+      for (var ii = 0; ii < itemIdx.length; ii++) {
+        var ipart = parts[itemIdx[ii]];
+        var iid = ipart.itemId;
+        var isBlockCube = isBlockId(iid) && MC.Textures && !MC.Textures.isSpriteBlock(iid);
+        if (isBlockCube) {
+          var faces = MC.Textures.getBlockFaceLayers(iid);
+          var bp = this.boxProg;
+          var bu = bp.u;
+          gl.useProgram(bp.program);
+          gl.bindVertexArray(this.unitCube.vao);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
+          gl.uniform1i(bu.uTexArray, 0);
+          mat4Multiply(this._mvp, viewProj, ipart.mat);
+          gl.uniformMatrix4fv(bu.uModel, false, ipart.mat);
+          gl.uniformMatrix4fv(bu.uMVP, false, this._mvp);
+          gl.uniform4f(bu.uFaceLayersA, faces[0], faces[1], faces[2], faces[3]);
+          gl.uniform2f(bu.uFaceLayersB, faces[4], faces[5]);
+          gl.uniform4f(bu.uColor, 1, 1, 1, 1);
+          gl.uniform3fv(bu.uSkyLightCol, lt.skyLightCol);
+          gl.uniform3fv(bu.uAmbientCol, lt.ambientCol || [0.036, 0.040, 0.050]);
+          var bLp = Array.isArray(ipart.light) ? ((ipart.light[0] << 4) | ipart.light[1]) : (typeof ipart.light === 'number' ? ipart.light : 240);
+          gl.uniform1f(bu.uLight, bLp);
+          gl.uniform1f(bu.uBlockFlicker, lt.blockFlicker);
+          gl.uniform1f(bu.uNightVision, nvVal);
+          gl.uniform1f(bu.uFlash, 0.0);
+          gl.uniform1f(bu.uIsCrack, 0.0);
+          gl.uniform1f(bu.uSharpTex, 1.0);
+          gl.uniform1f(bu.uApplyFog, useFog);
+          gl.uniform3fv(bu.uCamPos, lt.camPos);
+          gl.uniform3fv(bu.uFogCol, lt.fogCol);
+          gl.uniform1f(bu.uFogStart, lt.fogStart);
+          gl.uniform1f(bu.uFogEnd, lt.fogEnd);
+          gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
+          gl.useProgram(ip.program);
+          continue;
+        }
+        var imesh = this._getItemMesh(iid);
+        if (!imesh || imesh.count === 0) continue;
+        mat4Multiply(this._mvp, viewProj, ipart.mat);
+        gl.bindVertexArray(imesh.vao);
+        gl.uniformMatrix4fv(ui.uModel, false, ipart.mat);
+        gl.uniformMatrix4fv(ui.uMVP, false, this._mvp);
+        var iLp = Array.isArray(ipart.light) ? ((ipart.light[0] << 4) | ipart.light[1]) : (typeof ipart.light === 'number' ? ipart.light : 240);
+        gl.uniform1f(ui.uLight, iLp);
+        gl.uniform1f(ui.uEmissive, (iid === 32 || iid === 46 || iid === 54 || iid === 91 || iid === 99 || iid === 206 || iid === 320 || ipart.emissive) ? 1.0 : 0.0);
+        gl.uniform1f(ui.uGlint, ipart.glint ? 1.0 : 0.0);
+        gl.drawElements(gl.TRIANGLES, imesh.count, gl.UNSIGNED_SHORT, 0);
+      }
+      gl.bindVertexArray(null);
+    }
+  };
+
+  Renderer.prototype._renderGroundShadows = function (state, viewProj, camPos, remotePlayers) {
+    var world = state.world || null;
+    var decals = [];
+    var maxDistSq = 48.0 * 48.0;
+
+    var pushEntityShadow = function (x, y, z, baseRadius, maxDrop, self) {
+      var dx = x - camPos[0];
+      var dz = z - camPos[2];
+      if (dx * dx + dz * dz > maxDistSq) return;
+      var hit = self._findGroundY(world, x, y, z, maxDrop);
+      if (!hit) return;
+      var fade = clamp(1.0 - hit.dist / (maxDrop || 5.0), 0.0, 1.0);
+      if (fade <= 0.04) return;
+      var rad = baseRadius * (0.65 + 0.35 * fade);
+      var alpha = 0.44 * fade * fade;
+      decals.push({ x: x, y: hit.groundY + 0.015, z: z, r: rad, a: alpha });
+    };
+
+    var ent = state.entities || (world && world.entities) || null;
+    var mobs = state.mobs || (ent && ent.mobs) || null;
+    if (mobs && mobs.length > 0) {
+      for (var i = 0; i < mobs.length; i++) {
+        var m = mobs[i];
+        if (!m || m.dead || m.removed) continue;
+        if (m.type === 'squid') continue;
+        var br = m.shadowRadius || (
+          m.type === 'ender_dragon' ? 2.6 :
+          m.type === 'wither' ? 1.4 :
+          m.type === 'ghast' ? 1.9 :
+          m.type === 'iron_golem' ? 0.85 :
+          m.type === 'wither_skeleton' ? 0.54 :
+          m.type === 'spider' || m.type === 'horse' ? 0.82 :
+          m.type === 'slime' || m.type === 'magma_cube' ? (0.35 * (m.size || 2)) :
+          (m.type === 'chicken' || m.type === 'rabbit' || m.type === 'baby_zombie') ? 0.34 :
+          Math.max(0.38, (m.halfW || 0.36) * 1.45)
+        );
+        var md = (m.type === 'ender_dragon' || m.type === 'ghast' || m.type === 'wither') ? 16 : 5;
+        pushEntityShadow(m.x, m.y, m.z, br, md, this);
+      }
+    }
+
+    var boats = state.boats || (ent && ent.boats) || null;
+    if (boats && boats.length > 0) {
+      for (var bi = 0; bi < boats.length; bi++) {
+        var bt = boats[bi];
+        if (!bt || bt.dead || bt.removed) continue;
+        pushEntityShadow(bt.x, bt.y, bt.z, 0.88, 4, this);
+      }
+    }
+
+    var minecarts = state.minecarts || (ent && ent.minecarts) || (world && world.entities && world.entities.minecarts) || null;
+    if (minecarts && minecarts.length > 0) {
+      for (var mci = 0; mci < minecarts.length; mci++) {
+        var mc = minecarts[mci];
+        if (!mc || mc.dead || mc.removed) continue;
+        pushEntityShadow(mc.x, mc.y, mc.z, 0.68, 4, this);
+      }
+    }
+
+    var drops = state.drops || (ent && ent.drops) || null;
+    if (drops && drops.length > 0) {
+      for (var di = 0; di < drops.length; di++) {
+        var dr = drops[di];
+        if (!dr || dr.dead || dr.removed) continue;
+        pushEntityShadow(dr.x, dr.y, dr.z, 0.24, 3, this);
+      }
+    }
+
+    if (state.player && typeof state.player.x === 'number' && !hasPlayerEffect(state.player, 'invisibility')) {
+      pushEntityShadow(state.player.x, state.player.y, state.player.z, 0.50, 5, this);
+    }
+
+    if (remotePlayers && remotePlayers.length > 0) {
+      for (var rpi = 0; rpi < remotePlayers.length; rpi++) {
+        var rp = remotePlayers[rpi];
+        if (!rp || typeof rp.x !== 'number') continue;
+        pushEntityShadow(rp.x, rp.y, rp.z, 0.50, 5, this);
+      }
+    }
+
+    if (state.shadows && state.shadows.length > 0) {
+      for (var si = 0; si < state.shadows.length; si++) {
+        var sh = state.shadows[si];
+        if (!sh) continue;
+        decals.push({
+          x: sh.x,
+          y: sh.y + 0.015,
+          z: sh.z,
+          r: sh.radius || 0.5,
+          a: typeof sh.alpha === 'number' ? sh.alpha : 0.42
+        });
+      }
+    }
+
+    if (decals.length === 0) return;
+
+    var gl = this.gl;
+    var sp = this.shadowProg;
+    var su = sp.u;
+    gl.useProgram(sp.program);
+    gl.bindVertexArray(this.shadowQuad.vao);
+    gl.uniformMatrix4fv(su.uViewProj, false, viewProj);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(-2.0, -2.0);
+
+    for (var k = 0; k < decals.length; k++) {
+      var dc = decals[k];
+      gl.uniform3f(su.uCenter, dc.x, dc.y, dc.z);
+      gl.uniform1f(su.uRadius, dc.r);
+      gl.uniform1f(su.uAlpha, dc.a);
+      gl.drawArrays(gl.TRIANGLES, 0, this.shadowQuad.count);
+    }
+
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  };
+
+  Renderer.prototype._renderCrystalBeams = function (state, viewProj, timeSec) {
+    var beams = [];
+    var explicit = state.dragonBeams || state.crystalBeams;
+    if (explicit && explicit.length > 0) {
+      for (var i = 0; i < explicit.length; i++) {
+        if (explicit[i] && explicit[i].from && explicit[i].to) beams.push(explicit[i]);
+      }
+    }
+
+    if (beams.length === 0) {
+      var mobs = state.mobs || (state.entities && state.entities.mobs) || null;
+      var crystals = state.endCrystals || state.crystals || (state.entities && state.entities.endCrystals) || null;
+      if (mobs && crystals && crystals.length > 0) {
+        for (var mi = 0; mi < mobs.length; mi++) {
+          var dr = mobs[mi];
+          if (!dr || dr.dead || dr.removed || dr.type !== 'ender_dragon') continue;
+          var targetCrystal = dr.healingCrystal || null;
+          if (!targetCrystal || targetCrystal.dead || targetCrystal.removed) {
+            var bestD2 = 38.0 * 38.0;
+            targetCrystal = null;
+            for (var ci = 0; ci < crystals.length; ci++) {
+              var cr = crystals[ci];
+              if (!cr || cr.dead || cr.removed) continue;
+              var dx = cr.x - dr.x, dy = cr.y - dr.y, dz = cr.z - dr.z;
+              var d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                targetCrystal = cr;
+              }
+            }
+          }
+          if (targetCrystal) {
+            beams.push({
+              from: [targetCrystal.x, targetCrystal.y + 0.85, targetCrystal.z],
+              to: [dr.x, dr.y + 1.2, dr.z]
+            });
+          }
+        }
+      }
+    }
+
+    if (beams.length === 0) return;
+
+    var gl = this.gl;
+    var bp = this.beamProg;
+    var bu = bp.u;
+    gl.useProgram(bp.program);
+    gl.bindVertexArray(this.beamRibbon.vao);
+    gl.uniform1f(bu.uTime, timeSec);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+
+    var bm = this._beamMat;
+    for (var b = 0; b < beams.length; b++) {
+      var f = beams[b].from;
+      var t = beams[b].to;
+      var vx = t[0] - f[0], vy = t[1] - f[1], vz = t[2] - f[2];
+      var len = Math.hypot(vx, vy, vz);
+      if (len < 0.05) continue;
+      var ux = vx / len, uy = vy / len, uz = vz / len;
+      // Pick arbitrary perpendicular axis
+      var refX = Math.abs(uy) > 0.9 ? 1.0 : 0.0;
+      var refY = Math.abs(uy) > 0.9 ? 0.0 : 1.0;
+      var refZ = 0.0;
+      // rx = cross(ref, u)
+      var rx = refY * uz - refZ * uy;
+      var ry = refZ * ux - refX * uz;
+      var rz = refX * uy - refY * ux;
+      var rLen = Math.hypot(rx, ry, rz) || 1.0;
+      rx /= rLen; ry /= rLen; rz /= rLen;
+      // zx = cross(u, r)
+      var zx = uy * rz - uz * ry;
+      var zy = uz * rx - ux * rz;
+      var zz = ux * ry - uy * rx;
+
+      bm[0] = rx;   bm[1] = ry;   bm[2] = rz;   bm[3] = 0;
+      bm[4] = vx;   bm[5] = vy;   bm[6] = vz;   bm[7] = 0;
+      bm[8] = zx;   bm[9] = zy;   bm[10] = zz;  bm[11] = 0;
+      bm[12] = f[0]; bm[13] = f[1]; bm[14] = f[2]; bm[15] = 1;
+
+      mat4Multiply(this._mvp, viewProj, bm);
+      gl.uniformMatrix4fv(bu.uMVP, false, this._mvp);
+      gl.uniform1f(bu.uLength, len);
+      gl.drawArrays(gl.TRIANGLES, 0, this.beamRibbon.count);
+    }
+
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  };
+
+  Renderer.prototype._buildFallbackPlayerParts = function (player, timeSec, lightPair) {
+    var px = player.x || 0, py = player.y || 0, pz = player.z || 0;
+    var yaw = player.yaw || 0;
+    var pitch = player.pitch || 0;
+    var walk = player.walkDist || 0;
+    var swing = Math.sin(walk * 2.4) * 0.45 * (player.onGround !== false ? 1.0 : 0.25);
+    var parts = [];
+    var mkPart = function (offX, offY, offZ, sx, sy, sz, rx, ry, tint) {
+      var m = new Float32Array(16);
+      var cy = Math.cos(-yaw), sy2 = Math.sin(-yaw);
+      var wx = px + offX * cy + offZ * sy2;
+      var wz = pz - offX * sy2 + offZ * cy;
+      mat4BoxModel(m, [wx, py + offY, wz], [sx, sy, sz], rx, -yaw + ry, 0, null);
+      return { mat: m, skinLayer: -1, tint: tint, light: lightPair };
+    };
+    parts.push(mkPart(0, 1.56, 0, 0.46, 0.46, 0.46, pitch * 0.7, 0, [0.85, 0.66, 0.52, 1]));
+    parts.push(mkPart(0, 1.02, 0, 0.48, 0.68, 0.24, 0, 0, [0.18, 0.62, 0.72, 1]));
+    parts.push(mkPart(0.36, 1.02, 0, 0.22, 0.66, 0.22, -swing, 0, [0.85, 0.66, 0.52, 1]));
+    parts.push(mkPart(-0.36, 1.02, 0, 0.22, 0.66, 0.22, swing, 0, [0.85, 0.66, 0.52, 1]));
+    parts.push(mkPart(0.13, 0.35, 0, 0.22, 0.68, 0.22, swing, 0, [0.22, 0.26, 0.56, 1]));
+    parts.push(mkPart(-0.13, 0.35, 0, 0.22, 0.68, 0.22, -swing, 0, [0.22, 0.26, 0.56, 1]));
+    return parts;
+  };
+
+  // =====================================================================
+  // Wave 2 Particle Engine (Cherry Petals, Campfire Smoke, Rainbow Notes,
+  // Ender/Portal Sparks, Firework Trails, Wither Smoke, Nether Spores)
+  // =====================================================================
+  var MAX_RENDERER_PARTICLES = 260;
+
+  var FIREWORK_PALETTE = [
+    [1.00, 0.25, 0.25, 0.98],
+    [1.00, 0.85, 0.20, 0.98],
+    [0.24, 0.95, 0.42, 0.98],
+    [0.22, 0.82, 1.00, 0.98],
+    [0.94, 0.34, 1.00, 0.98],
+    [1.00, 0.98, 0.92, 0.98]
+  ];
+
+  Renderer.prototype.clearParticles = function () {
+    this.particles.length = 0;
+  };
+
+  Renderer.prototype.spawnParticle = function (typeOrOpts, x, y, z, opts) {
+    var cfg = (typeof typeOrOpts === 'object' && typeOrOpts !== null) ? typeOrOpts : (opts || {});
+    var style = String((typeof typeOrOpts === 'string' ? typeOrOpts : (cfg.style || cfg.type || 'ender'))).toLowerCase();
+    var px = typeof x === 'number' ? x : (cfg.x || 0);
+    var py = typeof y === 'number' ? y : (cfg.y || 0);
+    var pz = typeof z === 'number' ? z : (cfg.z || 0);
+
+    if (this.particles.length >= MAX_RENDERER_PARTICLES) {
+      this.particles.shift();
+    }
+
+    var p = {
+      style: style,
+      x: px,
+      y: py,
+      z: pz,
+      vx: typeof cfg.vx === 'number' ? cfg.vx : 0,
+      vy: typeof cfg.vy === 'number' ? cfg.vy : 0,
+      vz: typeof cfg.vz === 'number' ? cfg.vz : 0,
+      gravity: 0,
+      drag: 0.98,
+      age: 0,
+      maxAge: typeof cfg.maxAge === 'number' ? cfg.maxAge : 2.0,
+      size: typeof cfg.size === 'number' ? cfg.size : 0.14,
+      sizeYScale: 1.0,
+      sizeZScale: 1.0,
+      growRate: 0.0,
+      rotX: Math.random() * 6.283,
+      rotY: Math.random() * 6.283,
+      rotZ: Math.random() * 6.283,
+      spinX: 0,
+      spinY: 0,
+      spinZ: 0,
+      swayAmp: 0,
+      swayFreq: 1.8,
+      phase: Math.random() * 6.283,
+      color: cfg.color ? cfg.color.slice() : [1, 1, 1, 0.9],
+      fullBright: !!cfg.fullBright,
+      isNote: false
+    };
+
+    if (style === 'cherry_petal' || style === 'cherry_petals' || style === 'petal') {
+      p.style = 'cherry_petal';
+      var pinkMix = Math.random();
+      p.color = [
+        mix(0.99, 1.00, pinkMix),
+        mix(0.68, 0.84, pinkMix),
+        mix(0.80, 0.92, pinkMix),
+        0.95
+      ];
+      p.size = cfg.size || (0.09 + Math.random() * 0.06);
+      p.sizeYScale = 0.22;
+      p.sizeZScale = 0.72;
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.35;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : -(0.38 + Math.random() * 0.32);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.35;
+      p.swayAmp = 0.65 + Math.random() * 0.55;
+      p.swayFreq = 1.6 + Math.random() * 1.2;
+      p.spinX = (Math.random() - 0.5) * 3.8;
+      p.spinY = (Math.random() - 0.5) * 4.2;
+      p.spinZ = (Math.random() - 0.5) * 3.4;
+      p.maxAge = cfg.maxAge || (4.2 + Math.random() * 2.4);
+    } else if (style === 'campfire_smoke' || style === 'smoke_campfire') {
+      p.style = 'campfire_smoke';
+      var gShade = 0.42 + Math.random() * 0.16;
+      p.color = [gShade, gShade, gShade + 0.02, 0.62];
+      p.size = cfg.size || (0.24 + Math.random() * 0.12);
+      p.growRate = 0.22;
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.18;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (0.85 + Math.random() * 0.45);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.18;
+      p.swayAmp = 0.24;
+      p.swayFreq = 1.1;
+      p.spinY = (Math.random() - 0.5) * 0.9;
+      p.maxAge = cfg.maxAge || (3.2 + Math.random() * 1.6);
+    } else if (style === 'note' || style === 'music_note' || style === 'rainbow_note') {
+      p.style = 'music_note';
+      var hue = (typeof cfg.pitch === 'number')
+        ? ((cfg.pitch % 25) / 24.0) * (300.0 / 360.0)
+        : Math.random();
+      var rgb = cfg.color ? cfg.color : hslToRgb(hue, 0.95, 0.58);
+      p.color = [rgb[0], rgb[1], rgb[2], 0.98];
+      p.size = cfg.size || 0.20;
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.22;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (1.15 + Math.random() * 0.35);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.22;
+      p.drag = 0.92;
+      p.swayAmp = 0.18;
+      p.swayFreq = 4.5;
+      p.fullBright = true;
+      p.isNote = true;
+      p.maxAge = cfg.maxAge || 1.35;
+    } else if (style === 'ender' || style === 'portal' || style === 'ender_spark' || style === 'portal_spark') {
+      p.style = 'ender_spark';
+      var eMix = Math.random();
+      p.color = [
+        mix(0.54, 0.86, eMix),
+        mix(0.14, 0.32, eMix),
+        mix(0.92, 1.00, eMix),
+        0.92
+      ];
+      p.size = cfg.size || (0.08 + Math.random() * 0.06);
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.7;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (Math.random() - 0.35) * 0.65;
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.7;
+      p.swayAmp = 0.35;
+      p.swayFreq = 3.2;
+      p.spinY = 3.0;
+      p.fullBright = true;
+      p.maxAge = cfg.maxAge || (1.1 + Math.random() * 0.8);
+    } else if (style === 'firework' || style === 'firework_trail' || style === 'firework_spark') {
+      p.style = 'firework_trail';
+      var fwCol = cfg.color || FIREWORK_PALETTE[(Math.random() * FIREWORK_PALETTE.length) | 0];
+      p.color = [fwCol[0], fwCol[1], fwCol[2], fwCol.length > 3 ? fwCol[3] : 0.98];
+      p.size = cfg.size || (0.10 + Math.random() * 0.06);
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 2.2;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (Math.random() - 0.2) * 1.8;
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 2.2;
+      p.gravity = -3.6;
+      p.drag = 0.94;
+      p.spinX = 4.5;
+      p.spinY = 5.0;
+      p.fullBright = true;
+      p.maxAge = cfg.maxAge || (0.75 + Math.random() * 0.55);
+    } else if (style === 'wither' || style === 'wither_smoke') {
+      p.style = 'wither_smoke';
+      var dk = 0.07 + Math.random() * 0.09;
+      p.color = [dk, dk * 0.85, dk * 1.25, 0.84];
+      p.size = cfg.size || (0.18 + Math.random() * 0.14);
+      p.growRate = 0.18;
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.65;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (0.35 + Math.random() * 0.55);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.65;
+      p.spinX = 1.6;
+      p.spinY = 2.0;
+      p.maxAge = cfg.maxAge || (1.2 + Math.random() * 0.8);
+    } else if (style === 'soul_spore' || style === 'soul_ash' || style === 'soul_sand_valley') {
+      p.style = 'soul_spore';
+      var isCyanSpark = Math.random() < 0.22;
+      p.color = isCyanSpark
+        ? [0.30, 0.90, 0.98, 0.86]
+        : [0.68, 0.72, 0.76, 0.62];
+      p.fullBright = isCyanSpark;
+      p.size = cfg.size || (isCyanSpark ? 0.09 : 0.075);
+      p.sizeYScale = isCyanSpark ? 1.0 : 0.45;
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.45;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (isCyanSpark ? 0.45 : -(0.22 + Math.random() * 0.22));
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.45;
+      p.swayAmp = 0.5;
+      p.swayFreq = 1.3;
+      p.maxAge = cfg.maxAge || (3.2 + Math.random() * 2.0);
+    } else if (style === 'crimson_spore' || style === 'crimson') {
+      p.style = 'crimson_spore';
+      p.color = [0.92, 0.22 + Math.random() * 0.14, 0.26 + Math.random() * 0.12, 0.80];
+      p.size = cfg.size || (0.065 + Math.random() * 0.045);
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.35;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (0.08 + Math.random() * 0.22);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.35;
+      p.swayAmp = 0.42;
+      p.swayFreq = 1.5;
+      p.fullBright = true;
+      p.maxAge = cfg.maxAge || (3.0 + Math.random() * 1.8);
+    } else if (style === 'warped_spore' || style === 'warped') {
+      p.style = 'warped_spore';
+      p.color = [0.16, 0.84 + Math.random() * 0.14, 0.82 + Math.random() * 0.14, 0.84];
+      p.size = cfg.size || (0.065 + Math.random() * 0.045);
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.35;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (0.14 + Math.random() * 0.24);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.35;
+      p.swayAmp = 0.45;
+      p.swayFreq = 1.7;
+      p.fullBright = true;
+      p.maxAge = cfg.maxAge || (3.0 + Math.random() * 1.8);
+    }
+
+    this.particles.push(p);
+    return p;
+  };
+
+  Renderer.prototype.spawnBurst = function (type, x, y, z, count, opts) {
+    var n = Math.max(1, Math.min(count || 8, 48));
+    for (var i = 0; i < n; i++) {
+      this.spawnParticle(type, x, y, z, opts);
+    }
+  };
+
+  Renderer.prototype._updateParticles = function (dt, state, camPos, activeMobs, activeSkulls, activeEyes) {
+    var settings = state.settings || {};
+    if (settings.particles === false) {
+      if (this.particles.length > 0) this.particles.length = 0;
+      return;
+    }
+
+    var safeDt = (dt && dt > 0) ? clamp(dt, 0.001, 0.1) : 0.016;
+    var world = state.world || null;
+
+    // 1. Advance existing renderer particles
+    for (var i = this.particles.length - 1; i >= 0; i--) {
+      var p = this.particles[i];
+      p.age += safeDt;
+      if (p.age >= p.maxAge) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      if (p.gravity !== 0) p.vy += p.gravity * safeDt;
+      if (p.drag < 0.999) {
+        var dMul = Math.pow(p.drag, safeDt * 60.0);
+        p.vx *= dMul;
+        p.vz *= dMul;
+      }
+      var swX = p.swayAmp ? Math.sin(p.age * p.swayFreq + p.phase) * p.swayAmp : 0;
+      var swZ = p.swayAmp ? Math.cos(p.age * p.swayFreq * 0.85 + p.phase) * p.swayAmp : 0;
+      p.x += (p.vx + swX) * safeDt;
+      p.y += p.vy * safeDt;
+      p.z += (p.vz + swZ) * safeDt;
+      p.rotX += p.spinX * safeDt;
+      p.rotY += p.spinY * safeDt;
+      p.rotZ += p.spinZ * safeDt;
+    }
+
+    // 2. Ambient biome & block probes around camera
+    this._ambientEmitAcc += safeDt;
+    if (this._ambientEmitAcc >= 0.09) {
+      this._ambientEmitAcc = 0.0;
+      var B = MC.BLOCKS || {};
+      var CHERRY_LEAVES = B.CHERRY_LEAVES !== undefined ? B.CHERRY_LEAVES : 201;
+      var CAMPFIRE = B.CAMPFIRE !== undefined ? B.CAMPFIRE : 92;
+      var ENDER_CHEST = B.ENDER_CHEST !== undefined ? B.ENDER_CHEST : 88;
+      var SOUL_FIRE = B.SOUL_FIRE !== undefined ? B.SOUL_FIRE : 99;
+
+      var biomeId = (world && typeof world.getBiome === 'function')
+        ? world.getBiome(Math.floor(camPos[0]), Math.floor(camPos[2]))
+        : -1;
+      var BIOMES = MC.BIOMES || {};
+      var bCherry = BIOMES.CHERRY_GROVE !== undefined ? BIOMES.CHERRY_GROVE : 15;
+      var bCrimson = BIOMES.CRIMSON_FOREST !== undefined ? BIOMES.CRIMSON_FOREST : 16;
+      var bWarped = BIOMES.WARPED_FOREST !== undefined ? BIOMES.WARPED_FOREST : 17;
+      var bSoul = BIOMES.SOUL_SAND_VALLEY !== undefined ? BIOMES.SOUL_SAND_VALLEY : 18;
+
+      if (biomeId === bCherry && state.dimension !== 'nether' && state.dimension !== 'end') {
+        this.spawnParticle('cherry_petal',
+          camPos[0] + (Math.random() - 0.5) * 18.0,
+          camPos[1] + 2.5 + Math.random() * 6.5,
+          camPos[2] + (Math.random() - 0.5) * 18.0
+        );
+      } else if (biomeId === bCrimson || (state.dimension === 'nether' && biomeId === 16)) {
+        this.spawnParticle('crimson_spore',
+          camPos[0] + (Math.random() - 0.5) * 16.0,
+          camPos[1] + (Math.random() - 0.4) * 8.0,
+          camPos[2] + (Math.random() - 0.5) * 16.0
+        );
+      } else if (biomeId === bWarped || (state.dimension === 'nether' && biomeId === 17)) {
+        this.spawnParticle('warped_spore',
+          camPos[0] + (Math.random() - 0.5) * 16.0,
+          camPos[1] + (Math.random() - 0.4) * 8.0,
+          camPos[2] + (Math.random() - 0.5) * 16.0
+        );
+      } else if (biomeId === bSoul || (state.dimension === 'nether' && biomeId === 18)) {
+        this.spawnParticle('soul_spore',
+          camPos[0] + (Math.random() - 0.5) * 16.0,
+          camPos[1] + (Math.random() - 0.3) * 8.0,
+          camPos[2] + (Math.random() - 0.5) * 16.0
+        );
+      }
+
+      // Lightweight stochastic neighborhood probe for Cherry Leaves, Campfires, Ender Chests, Soul Fire
+      if (world && typeof world.getBlock === 'function') {
+        for (var pr = 0; pr < 10; pr++) {
+          var rx = Math.floor(camPos[0] + (Math.random() - 0.5) * 18.0);
+          var ry = Math.floor(camPos[1] + (Math.random() - 0.45) * 12.0);
+          var rz = Math.floor(camPos[2] + (Math.random() - 0.5) * 18.0);
+          if (ry < 1 || ry >= 127) continue;
+          var bid = world.getBlock(rx, ry, rz);
+          if (bid === CHERRY_LEAVES && world.getBlock(rx, ry - 1, rz) === 0) {
+            this.spawnParticle('cherry_petal', rx + Math.random(), ry - 0.08, rz + Math.random());
+          } else if (bid === CAMPFIRE) {
+            var cMeta = typeof world.getMeta === 'function' ? world.getMeta(rx, ry, rz) : 4;
+            if (cMeta & 4) {
+              this.spawnParticle('campfire_smoke', rx + 0.35 + Math.random() * 0.3, ry + 0.55, rz + 0.35 + Math.random() * 0.3);
+            }
+          } else if (bid === ENDER_CHEST) {
+            this.spawnParticle('ender_spark', rx + 0.5 + (Math.random() - 0.5) * 0.9, ry + 0.3 + Math.random() * 0.8, rz + 0.5 + (Math.random() - 0.5) * 0.9);
+          } else if (bid === SOUL_FIRE) {
+            this.spawnParticle('soul_spore', rx + 0.3 + Math.random() * 0.4, ry + 0.35, rz + 0.3 + Math.random() * 0.4);
+          }
+        }
+      }
+    }
+
+    // 3. Deterministic block-entity emitters (Campfires & playing Jukeboxes)
+    this._blockEntityEmitAcc += safeDt;
+    if (this._blockEntityEmitAcc >= 0.32 && world && world.blockEntities) {
+      this._blockEntityEmitAcc = 0.0;
+      var B2 = MC.BLOCKS || {};
+      var CAMPFIRE_ID = B2.CAMPFIRE !== undefined ? B2.CAMPFIRE : 92;
+      var JUKEBOX_ID = B2.JUKEBOX !== undefined ? B2.JUKEBOX : 89;
+      var self = this;
+      var emitFromBE = function (be, key) {
+        if (!be) return;
+        var parts = String(key).split(',');
+        var bx = parts.length >= 3 ? parseInt(parts[0], 10) : (be.x | 0);
+        var by = parts.length >= 3 ? parseInt(parts[1], 10) : (be.y | 0);
+        var bz = parts.length >= 3 ? parseInt(parts[2], 10) : (be.z | 0);
+        var dx = bx + 0.5 - camPos[0];
+        var dy = by + 0.5 - camPos[1];
+        var dz = bz + 0.5 - camPos[2];
+        if (dx * dx + dy * dy + dz * dz > 24.0 * 24.0) return;
+        var bid = typeof world.getBlock === 'function' ? world.getBlock(bx, by, bz) : 0;
+        var bmeta = typeof world.getMeta === 'function' ? world.getMeta(bx, by, bz) : 0;
+        if (bid === CAMPFIRE_ID && (bmeta & 4)) {
+          self.spawnParticle('campfire_smoke', bx + 0.4 + Math.random() * 0.2, by + 0.62, bz + 0.4 + Math.random() * 0.2);
+        } else if (bid === JUKEBOX_ID && ((bmeta & 1) || be.discId)) {
+          if (Math.random() < 0.68) {
+            self.spawnParticle('music_note', bx + 0.35 + Math.random() * 0.3, by + 1.15, bz + 0.35 + Math.random() * 0.3);
+          }
+        }
+      };
+      if (typeof world.blockEntities.forEach === 'function') {
+        world.blockEntities.forEach(emitFromBE);
+      } else if (typeof world.blockEntities === 'object') {
+        var bKeys = Object.keys(world.blockEntities);
+        for (var bk = 0; bk < bKeys.length; bk++) {
+          emitFromBE(world.blockEntities[bKeys[bk]], bKeys[bk]);
+        }
+      }
+    }
+
+    // 4. Active Wave 2 entity trails (Wither, Wither Skulls, Thrown Eyes, Elytra Firework Boost)
+    if (activeMobs && activeMobs.length > 0) {
+      for (var mi = 0; mi < activeMobs.length; mi++) {
+        var m = activeMobs[mi];
+        if (!m || m.dead || m.removed || m.type !== 'wither') continue;
+        if (Math.random() < safeDt * 18.0) {
+          this.spawnParticle('wither_smoke',
+            m.x + (Math.random() - 0.5) * 1.4,
+            m.y + 0.6 + Math.random() * 2.2,
+            m.z + (Math.random() - 0.5) * 1.4
+          );
+        }
+      }
+    }
+    if (activeSkulls && activeSkulls.length > 0) {
+      for (var si = 0; si < activeSkulls.length; si++) {
+        var sk = activeSkulls[si];
+        if (!sk || sk.dead || sk.removed || sk.alive === false) continue;
+        if (Math.random() < safeDt * 24.0) {
+          this.spawnParticle('wither_smoke', sk.x, sk.y, sk.z, { size: 0.14, maxAge: 0.7 });
+        }
+      }
+    }
+    if (activeEyes && activeEyes.length > 0) {
+      for (var ei = 0; ei < activeEyes.length; ei++) {
+        var eye = activeEyes[ei];
+        if (!eye || eye.dead || eye.removed || eye.alive === false) continue;
+        if (Math.random() < safeDt * 30.0) {
+          this.spawnParticle('ender_spark', eye.x, eye.y, eye.z, { size: 0.10, maxAge: 0.85 });
+        }
+      }
+    }
+    if (state.player && state.player.gliding && ((state.player.fireworkBoostTimer || 0) > 0 || (state.player.boostTimer || 0) > 0)) {
+      if (Math.random() < safeDt * 38.0) {
+        this.spawnParticle('firework_trail', state.player.x, state.player.y + 0.6, state.player.z);
+      }
+    }
+  };
+
+  Renderer.prototype._collectParticleBoxes = function (world) {
+    var out = this._particleBoxes;
+    out.length = 0;
+    for (var i = 0; i < this.particles.length; i++) {
+      var p = this.particles[i];
+      var t = clamp(p.age / p.maxAge, 0, 1);
+      var life = 1.0 - t;
+      var fade = Math.min(1.0, life * 2.4) * Math.min(1.0, t * 7.0 + 0.25);
+      var sz = p.size * (1.0 + p.growRate * p.age) * (p.growRate > 0 ? 1.0 : (0.55 + 0.45 * life));
+      var lp = p.fullBright
+        ? 255
+        : (world && typeof world.getLight === 'function' ? world.getLight(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) : 240);
+
+      out.push({
+        kind: 'particle',
+        pos: [p.x, p.y, p.z],
+        size: [sz, sz * p.sizeYScale, sz * p.sizeZScale],
+        rotX: p.rotX,
+        rotY: p.rotY,
+        rotZ: p.rotZ,
+        color: [p.color[0], p.color[1], p.color[2], p.color[3] * fade],
+        light: lp,
+        flash: 0
+      });
+
+      // Add classic musical note stem + flag detail for Jukebox/Note Block particles
+      if (p.isNote) {
+        out.push({
+          kind: 'particle',
+          pos: [p.x + sz * 0.32, p.y + sz * 0.72, p.z],
+          size: [sz * 0.28, sz * 1.15, sz * 0.28],
+          rotX: 0,
+          rotY: p.rotY,
+          rotZ: 0.14,
+          color: [p.color[0], p.color[1], p.color[2], p.color[3] * fade],
+          light: 255,
+          flash: 0
+        });
+      }
+    }
+    return out;
+  };
+
+  // Smooth 3D curved catenary fishing line from player hand / rod tip to active Fishing Bobber(s)
+  Renderer.prototype._renderFishingLines = function (state, viewProj, camPos, forward, right, up, cameraMode, timeSec, bobbers) {
+    if (!bobbers || bobbers.length === 0) return;
+    var gl = this.gl;
+    var segs = 16;
+    var pts = segs + 1;
+    var buf = this._lineStripData;
+    var player = state.player || null;
+
+    gl.useProgram(this.lineProg.program);
+    gl.bindVertexArray(this._lineStripVAO);
+    gl.uniformMatrix4fv(this.lineProg.u.uMVP, false, viewProj);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    for (var bi = 0; bi < bobbers.length; bi++) {
+      var b = bobbers[bi];
+      if (!b || b.dead || b.removed || b.alive === false) continue;
+
+      var sx, sy, sz;
+      var isLocal = !b.owner || (player && (b.owner === player || b === player.fishingBobber));
+      if (isLocal && cameraMode === 0) {
+        sx = camPos[0] + forward[0] * 0.68 + right[0] * 0.34 - up[0] * 0.24;
+        sy = camPos[1] + forward[1] * 0.68 + right[1] * 0.34 - up[1] * 0.24;
+        sz = camPos[2] + forward[2] * 0.68 + right[2] * 0.34 - up[2] * 0.24;
+      } else {
+        var owner = (b.owner && typeof b.owner.x === 'number') ? b.owner : player;
+        if (!owner || typeof owner.x !== 'number') continue;
+        var oYaw = owner.bodyYaw !== undefined ? owner.bodyYaw : (owner.yaw || 0);
+        var oPitch = owner.pitch || 0;
+        var rX = Math.cos(oYaw), rZ = Math.sin(oYaw);
+        var fX = Math.sin(oYaw), fZ = -Math.cos(oYaw);
+        var crouchDrop = (owner.sneaking || owner.crouching) ? 0.24 : 0.0;
+        sx = owner.x + rX * 0.42 + fX * 0.68;
+        sy = owner.y + 1.28 - crouchDrop + Math.sin(oPitch) * 0.35;
+        sz = owner.z + rZ * 0.42 + fZ * 0.68;
+      }
+
+      var ex = b.x;
+      var ey = b.y + 0.14;
+      var ez = b.z;
+      var dist = Math.hypot(ex - sx, ey - sy, ez - sz);
+      if (dist < 0.05) continue;
+
+      var biting = !!(b.biting || b.hooked || b.biteTimer > 0);
+      var maxSag = Math.min(1.65, dist * 0.14 + 0.16) * (biting ? 0.32 : 1.0);
+      var vibAmp = biting ? 0.035 : 0.0;
+
+      for (var k = 0; k < pts; k++) {
+        var t = k / segs;
+        var sag = Math.sin(Math.PI * t) * maxSag;
+        var vib = vibAmp ? Math.sin(timeSec * 38.0 + t * 14.0) * vibAmp * Math.sin(Math.PI * t) : 0.0;
+        var off = k * 3;
+        buf[off]     = sx + (ex - sx) * t + vib;
+        buf[off + 1] = sy + (ey - sy) * t - sag;
+        buf[off + 2] = sz + (ez - sz) * t;
+      }
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, this._lineStripVBO);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf.subarray(0, pts * 3));
+      gl.uniform4f(this.lineProg.u.uColor, biting ? 0.92 : 0.12, biting ? 0.94 : 0.12, biting ? 0.98 : 0.14, 0.90);
+      gl.drawArrays(gl.LINE_STRIP, 0, pts);
+    }
+
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  };
+
+  // Projected 2D overlay for Remote Player Nametags, Custom Mob Nametags & In-World Oak Sign Plates
+  Renderer.prototype._renderWorldOverlay2D = function (state, viewProj, camPos, forward, remotePlayers, mobsList) {
+    var drawItems = [];
+    var w = this.canvas.width;
+    var h = this.canvas.height;
+    var dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+
+    // 1. Remote Multiplayer Player Nametags
+    if (remotePlayers && remotePlayers.length > 0) {
+      for (var ri = 0; ri < remotePlayers.length; ri++) {
+        var rp = remotePlayers[ri];
+        if (!rp || typeof rp.x !== 'number') continue;
+        var label = String(rp.name || 'Player').trim();
+        if (!label) continue;
+        var rdx = rp.x - camPos[0];
+        var rdy = (rp.y + 2.0) - camPos[1];
+        var rdz = rp.z - camPos[2];
+        var rDistSq = rdx * rdx + rdy * rdy + rdz * rdz;
+        if (rDistSq > 48.0 * 48.0) continue;
+        var rPosY = rp.y + (rp.sneaking ? 1.88 : 2.18);
+        var rProj = projectWorldToScreen(viewProj, rp.x, rPosY, rp.z, w, h);
+        if (!rProj) continue;
+        var rDist = Math.sqrt(rDistSq);
+        var rAlpha = clamp((48.0 - rDist) / 12.0, 0.0, 1.0) * (rp.sneaking ? 0.65 : 1.0);
+        drawItems.push({
+          kind: 'nametag',
+          x: rProj.x,
+          y: rProj.y,
+          depth: rProj.w,
+          dist: rDist,
+          alpha: rAlpha,
+          text: label
+        });
+      }
+    }
+
+    // 2. Name-Tagged Mobs (mob.customName)
+    if (mobsList && mobsList.length > 0) {
+      for (var mi = 0; mi < mobsList.length; mi++) {
+        var mob = mobsList[mi];
+        if (!mob || mob.dead || mob.removed) continue;
+        if (!mob.customName) continue;
+        var mLabel = String(mob.customName).trim();
+        if (!mLabel) continue;
+        var mdx = mob.x - camPos[0];
+        var mdy = (mob.y + 1.5) - camPos[1];
+        var mdz = mob.z - camPos[2];
+        var mDistSq = mdx * mdx + mdy * mdy + mdz * mdz;
+        if (mDistSq > 28.0 * 28.0) continue;
+        var mH = mob.height || mob.h || (
+          mob.type === 'wither' ? 3.5 :
+          mob.type === 'ender_dragon' ? 4.0 :
+          mob.type === 'enderman' ? 2.9 :
+          mob.type === 'iron_golem' ? 2.7 :
+          mob.type === 'wither_skeleton' ? 2.4 :
+          mob.type === 'pig' || mob.type === 'sheep' || mob.type === 'wolf' ? 1.15 :
+          mob.type === 'chicken' || mob.type === 'rabbit' ? 0.85 : 1.9
+        );
+        var mProj = projectWorldToScreen(viewProj, mob.x, mob.y + mH + 0.35, mob.z, w, h);
+        if (!mProj) continue;
+        var mDist = Math.sqrt(mDistSq);
+        drawItems.push({
+          kind: 'nametag',
+          x: mProj.x,
+          y: mProj.y,
+          depth: mProj.w,
+          dist: mDist,
+          alpha: clamp((28.0 - mDist) / 7.0, 0.0, 1.0),
+          text: mLabel
+        });
+      }
+    }
+
+    // 3. Nearby In-World OAK_SIGN Text Plates (within 18 blocks and in front of camera)
+    var world = state.world || null;
+    if (world && world.blockEntities) {
+      var B = MC.BLOCKS || {};
+      var OAK_SIGN = B.OAK_SIGN !== undefined ? B.OAK_SIGN : 94;
+      var inspectSign = function (be, key) {
+        if (!be) return;
+        if (be.type !== 'sign' && !Array.isArray(be.lines)) return;
+        var lines = Array.isArray(be.lines) ? be.lines : [];
+        var hasText = false;
+        for (var li = 0; li < lines.length && li < 4; li++) {
+          if (lines[li] && String(lines[li]).trim().length > 0) { hasText = true; break; }
+        }
+        if (!hasText) return;
+
+        var parts = String(key).split(',');
+        var bx = parts.length >= 3 ? parseInt(parts[0], 10) : (be.x | 0);
+        var by = parts.length >= 3 ? parseInt(parts[1], 10) : (be.y | 0);
+        var bz = parts.length >= 3 ? parseInt(parts[2], 10) : (be.z | 0);
+        if (typeof world.getBlock === 'function' && world.getBlock(bx, by, bz) !== OAK_SIGN) return;
+
+        var sMeta = typeof world.getMeta === 'function' ? world.getMeta(bx, by, bz) : 0;
+        var wall = (sMeta & 4) !== 0;
+        var facing = sMeta & 3;
+        var sx = bx + 0.5;
+        var sy = by + (wall ? 0.52 : 0.78);
+        var sz = bz + 0.5;
+        if (wall) {
+          if (facing === 0) sz = bz + 0.14;
+          else if (facing === 1) sz = bz + 0.86;
+          else if (facing === 2) sx = bx + 0.86;
+          else sx = bx + 0.14;
+        }
+
+        var dx = sx - camPos[0];
+        var dy = sy - camPos[1];
+        var dz = sz - camPos[2];
+        var dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq > 18.0 * 18.0 || dSq < 0.15) return;
+        // Must be in front of camera
+        if (dx * forward[0] + dy * forward[1] + dz * forward[2] <= 0.1) return;
+
+        var sProj = projectWorldToScreen(viewProj, sx, sy, sz, w, h);
+        if (!sProj) return;
+        var dist = Math.sqrt(dSq);
+        drawItems.push({
+          kind: 'sign',
+          x: sProj.x,
+          y: sProj.y,
+          depth: sProj.w,
+          dist: dist,
+          alpha: clamp((18.0 - dist) / 4.0, 0.0, 1.0),
+          lines: lines.slice(0, 4)
+        });
+      };
+
+      if (typeof world.blockEntities.forEach === 'function') {
+        world.blockEntities.forEach(inspectSign);
+      } else if (typeof world.blockEntities === 'object') {
+        var keys = Object.keys(world.blockEntities);
+        for (var ki = 0; ki < keys.length; ki++) {
+          inspectSign(world.blockEntities[keys[ki]], keys[ki]);
+        }
+      }
+    }
+
+    if (drawItems.length === 0) {
+      if (this._overlayHadContent && this._overlayCtx && this._overlayCanvas) {
+        this._overlayCtx.clearRect(0, 0, this._overlayCanvas.width, this._overlayCanvas.height);
+        this._overlayHadContent = false;
+      }
+      return;
+    }
+
+    var ctx = this._ensureOverlayCanvas();
+    if (!ctx || !this._overlayCanvas) return;
+    if (this._overlayCanvas.width !== w || this._overlayCanvas.height !== h) {
+      this._overlayCanvas.width = w;
+      this._overlayCanvas.height = h;
+    }
+
+    ctx.clearRect(0, 0, w, h);
+    this._overlayHadContent = true;
+
+    // Sort back-to-front so closer plates draw cleanly over farther ones
+    drawItems.sort(function (a, b) { return b.depth - a.depth; });
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (var i = 0; i < drawItems.length; i++) {
+      var it = drawItems[i];
+      if (it.alpha <= 0.02) continue;
+
+      if (it.kind === 'nametag') {
+        var fontPx = Math.round(clamp(15.0 * (8.5 / Math.max(4.5, it.dist)), 11.0, 18.0) * dpr);
+        ctx.font = 'bold ' + fontPx + 'px "Courier New", monospace';
+        var tw = ctx.measureText(it.text).width;
+        var padX = Math.round(7 * dpr);
+        var padY = Math.round(3.5 * dpr);
+        var boxW = tw + padX * 2;
+        var boxH = fontPx + padY * 2;
+
+        ctx.save();
+        ctx.globalAlpha = it.alpha;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+        ctx.fillRect(Math.round(it.x - boxW * 0.5), Math.round(it.y - boxH * 0.5), Math.round(boxW), Math.round(boxH));
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+        ctx.fillText(it.text, it.x + dpr, it.y + dpr);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(it.text, it.x, it.y);
+        ctx.restore();
+      } else if (it.kind === 'sign') {
+        var sScale = clamp(7.5 / Math.max(1.8, it.dist), 0.48, 1.32);
+        var sFontPx = Math.max(9, Math.round(13.0 * sScale * dpr));
+        ctx.font = 'bold ' + sFontPx + 'px "Courier New", monospace';
+        var lineH = Math.round(sFontPx * 1.24);
+        var maxTW = Math.round(64 * sScale * dpr);
+        var cleanLines = [];
+        for (var sl = 0; sl < it.lines.length; sl++) {
+          var txt = String(it.lines[sl] || '').slice(0, 20);
+          cleanLines.push(txt);
+          var lw = ctx.measureText(txt).width;
+          if (lw > maxTW) maxTW = lw;
+        }
+        var sPadX = Math.round(10 * sScale * dpr);
+        var sPadY = Math.round(6 * sScale * dpr);
+        var plateW = Math.round(maxTW + sPadX * 2);
+        var plateH = Math.round(lineH * 4 + sPadY * 2);
+        var left = Math.round(it.x - plateW * 0.5);
+        var top = Math.round(it.y - plateH * 0.5);
+
+        ctx.save();
+        ctx.globalAlpha = it.alpha;
+        ctx.fillStyle = 'rgba(176, 141, 88, 0.90)';
+        ctx.fillRect(left, top, plateW, plateH);
+        ctx.strokeStyle = 'rgba(72, 48, 22, 0.94)';
+        ctx.lineWidth = Math.max(1.5, 2.0 * sScale * dpr);
+        ctx.strokeRect(left, top, plateW, plateH);
+        ctx.fillStyle = '#1d130a';
+        for (var dl = 0; dl < cleanLines.length; dl++) {
+          if (!cleanLines[dl]) continue;
+          ctx.fillText(cleanLines[dl], it.x, top + sPadY + lineH * (dl + 0.5));
+        }
+        ctx.restore();
+      }
+    }
+  };
+
+  Renderer.prototype._renderHeldHand = function (heldItem, aspect, atmo, bowCharge, timeSec, player, skinName) {
     var gl = this.gl;
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
@@ -1630,20 +3759,73 @@
     mat4Perspective(this._handProj, (68 * Math.PI) / 180, aspect, 0.03, 10.0);
 
     var id = heldItem && heldItem.id ? heldItem.id : 0;
+    var isInvisible = hasPlayerEffect(player, 'invisibility');
+    if (id === 0 && isInvisible) {
+      return;
+    }
+    var nvVal = this._nightVision || 0.0;
     var swing = heldItem && typeof heldItem.swingProgress === 'number' ? clamp(heldItem.swingProgress, 0, 1) : 0;
+    if (swing === 0 && player && typeof player.attackAnim === 'number') swing = clamp(player.attackAnim, 0, 1);
     var bobX = heldItem && typeof heldItem.bobX === 'number' ? heldItem.bobX : 0;
     var bobY = heldItem && typeof heldItem.bobY === 'number' ? heldItem.bobY : 0;
+    var equipBob = (heldItem && typeof heldItem.equipBob === 'number')
+      ? heldItem.equipBob
+      : (player && typeof player.equipBob === 'number' ? player.equipBob : 0);
     var light = heldItem && typeof heldItem.light === 'number' ? heldItem.light : 240;
-    var charge = clamp(typeof bowCharge === 'number' ? bowCharge : 0, 0, 1);
+    var charge = clamp(typeof bowCharge === 'number' ? bowCharge : (player && player.bowCharge ? player.bowCharge : 0), 0, 1);
+    var eatingTimer = (heldItem && typeof heldItem.eatingTimer === 'number')
+      ? heldItem.eatingTimer
+      : (player && typeof player.eatingTimer === 'number' ? player.eatingTimer : 0);
+    var isEating = eatingTimer > 0.001;
+    var isBlocking = !!(
+      (heldItem && heldItem.blocking) ||
+      (player && player.isBlocking)
+    );
+    var hasGlint = !!(
+      (heldItem && (heldItem.glint || heldItem.enchanted)) ||
+      (heldItem && heldItem.enchants && Object.keys(heldItem.enchants).length > 0)
+    );
 
     var swingSin = Math.sin(swing * Math.PI);
     var swingSqrt = Math.sin(Math.sqrt(swing) * Math.PI);
+    var equipDrop = equipBob * 0.36;
 
+    // Optional first-person arm rig from MC.Models when bare-handed (or when rig supplies skinned arm)
     if (id === 0) {
-      // Bare blocky right arm
+      if (MC.Models && typeof MC.Models.buildFirstPersonRig === 'function' && this.skinAtlas) {
+        var fpPlayer = player || {
+          swingProgress: swing,
+          attackAnim: swing,
+          equipBob: equipBob,
+          bobPhase: 0,
+          vx: 0,
+          vz: 0
+        };
+        var rig = MC.Models.buildFirstPersonRig(fpPlayer, timeSec || 0, skinName || 'steve');
+        if (rig && rig.armParts && rig.armParts.length > 0) {
+          var armLt = {
+            skyLightCol: atmo.skyLightCol,
+            ambientCol: atmo.ambientCol,
+            blockFlicker: atmo.blockFlicker,
+            nightVision: nvVal,
+            camPos: [0, 0, 0],
+            fogCol: atmo.fogCol,
+            fogStart: 1000.0,
+            fogEnd: 2000.0
+          };
+          var lpArm = [(light >> 4) & 15, light & 15];
+          for (var ai = 0; ai < rig.armParts.length; ai++) {
+            if (!rig.armParts[ai].light) rig.armParts[ai].light = lpArm;
+          }
+          this.renderModelParts(rig.armParts, this._handProj, armLt, false, timeSec || 0, null);
+          return;
+        }
+      }
+
+      // Bare blocky right arm (skinned via skinAtlas when loaded, fallback tan otherwise)
       var armPos = [
         0.58 + bobX * 0.08 - swingSqrt * 0.28,
-        -0.56 + bobY * 0.08 + swingSin * 0.14 - swingSqrt * 0.08,
+        -0.56 - equipDrop + bobY * 0.08 + swingSin * 0.14 - swingSqrt * 0.08,
         -0.88 - swingSin * 0.24
       ];
       mat4BoxModel(
@@ -1655,8 +3837,31 @@
         0.22 - swingSqrt * 0.35,
         null
       );
-      mat4Multiply(this._mvp, this._handProj, this._model);
 
+      if (this.skinAtlas && MC.SKINS) {
+        var skKey = String(skinName || 'steve').toUpperCase();
+        var skinIdx = (MC.SKINS[skKey] !== undefined) ? MC.SKINS[skKey] : MC.SKINS.STEVE;
+        var armModel = new Float32Array(this._model);
+        this.renderModelParts([{
+          mat: armModel,
+          skinLayer: skinIdx,
+          uvBox: [40, 16, skKey === 'ALEX' ? 3 : 4, 12, 4],
+          tint: [1, 1, 1, 1],
+          light: [(light >> 4) & 15, light & 15]
+        }], this._handProj, {
+          skyLightCol: atmo.skyLightCol,
+          ambientCol: atmo.ambientCol,
+          blockFlicker: atmo.blockFlicker,
+          nightVision: nvVal,
+          camPos: [0, 0, 0],
+          fogCol: atmo.fogCol,
+          fogStart: 1000,
+          fogEnd: 2000
+        }, false, timeSec || 0, null);
+        return;
+      }
+
+      mat4Multiply(this._mvp, this._handProj, this._model);
       var bp = this.boxProg;
       var u = bp.u;
       gl.useProgram(bp.program);
@@ -1673,6 +3878,7 @@
       gl.uniform3fv(u.uAmbientCol, atmo.ambientCol);
       gl.uniform1f(u.uLight, light);
       gl.uniform1f(u.uBlockFlicker, atmo.blockFlicker);
+      gl.uniform1f(u.uNightVision, nvVal);
       gl.uniform1f(u.uFlash, 0.0);
       gl.uniform1f(u.uIsCrack, 0.0);
       gl.uniform1f(u.uSharpTex, 1.0);
@@ -1682,7 +3888,45 @@
       return;
     }
 
-    var isBlockCube = id >= 1 && id < 100 && !MC.Textures.isSpriteBlock(id);
+    // Held 3D Shield (with blocking raise stance)
+    var shieldId = (MC.ITEMS && MC.ITEMS.SHIELD !== undefined) ? MC.ITEMS.SHIELD : 187;
+    if (id === shieldId && this.skinAtlas && MC.SKINS && MC.SKINS.SHIELD !== undefined) {
+      var blkMix = isBlocking ? 1.0 : 0.0;
+      var shPos = [
+        mix(0.58, 0.18, blkMix) + bobX * 0.05 - swingSqrt * 0.16,
+        mix(-0.46, -0.22, blkMix) - equipDrop + bobY * 0.05,
+        mix(-0.98, -0.76, blkMix) - swingSin * 0.10
+      ];
+      mat4BoxModel(
+        this._model,
+        shPos,
+        [0.44, 0.80, 0.06],
+        mix(0.08, -0.06, blkMix) - swingSqrt * 0.35,
+        mix(-0.55, -0.18, blkMix),
+        mix(0.05, 0.22, blkMix),
+        null
+      );
+      this.renderModelParts([{
+        mat: new Float32Array(this._model),
+        skinLayer: MC.SKINS.SHIELD,
+        uvBox: [0, 0, 12, 22, 1],
+        tint: [1, 1, 1, 1],
+        glint: hasGlint,
+        light: [(light >> 4) & 15, light & 15]
+      }], this._handProj, {
+        skyLightCol: atmo.skyLightCol,
+        ambientCol: atmo.ambientCol,
+        blockFlicker: atmo.blockFlicker,
+        nightVision: nvVal,
+        camPos: [0, 0, 0],
+        fogCol: atmo.fogCol,
+        fogStart: 1000,
+        fogEnd: 2000
+      }, false, timeSec || 0, null);
+      return;
+    }
+
+    var isBlockCube = isBlockId(id) && !MC.Textures.isSpriteBlock(id);
     if (isBlockCube) {
       // Held 3D block cube in lower-right foreground (with crisp mip-0 texelFetch + nearest sampler)
       var faces = MC.Textures.getBlockFaceLayers(id);
@@ -1691,7 +3935,7 @@
         : (id === 50 || id === 51);
       var blkPos = [
         0.56 + bobX * 0.08 - swingSqrt * 0.30,
-        (isSlab ? -0.54 : -0.48) + bobY * 0.08 + swingSin * 0.16 - swingSqrt * 0.10,
+        (isSlab ? -0.54 : -0.48) - equipDrop + bobY * 0.08 + swingSin * 0.16 - swingSqrt * 0.10,
         -1.02 - swingSin * 0.26
       ];
       mat4BoxModel(
@@ -1722,13 +3966,15 @@
       gl.uniform3fv(u2.uAmbientCol, atmo.ambientCol);
       gl.uniform1f(u2.uLight, light);
       gl.uniform1f(u2.uBlockFlicker, atmo.blockFlicker);
+      gl.uniform1f(u2.uNightVision, nvVal);
       gl.uniform1f(u2.uFlash, 0.0);
       gl.uniform1f(u2.uIsCrack, 0.0);
       gl.uniform1f(u2.uSharpTex, 1.0);
       gl.uniform1f(u2.uApplyFog, 0.0);
 
-      // Enable blending for held translucent blocks (glass/ice/water/portal)
-      if (id === 10 || id === 12 || id === 33 || id === 46) {
+      // Enable blending for held translucent blocks (glass/ice/water/portal/glass pane)
+      var blkInfo = (MC.Registry && typeof MC.Registry.getBlockInfo === 'function') ? MC.Registry.getBlockInfo(id) : null;
+      if (id === 10 || id === 12 || id === 33 || id === 46 || id === 62 || id === 95 || (blkInfo && blkInfo.translucent)) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       }
@@ -1739,7 +3985,7 @@
       return;
     }
 
-    // Held extruded 3D pixel-art item / tool / torch / bow / flora
+    // Held extruded 3D pixel-art item / tool / torch / bow / food / flora
     var itemMesh = this._getItemMesh(id);
     if (!itemMesh || itemMesh.count === 0) return;
 
@@ -1748,18 +3994,32 @@
     var bowPull = isBow ? charge : 0.0;
     var bowShake = (bowPull > 0.8) ? Math.sin((timeSec || 0) * 48.0) * 0.0045 * bowPull : 0.0;
 
+    // Eating food animation: raise toward mouth + rapid munching bob
+    var eatX = 0, eatY = 0, eatZ = 0, eatRotX = 0, eatRotY = 0;
+    if (isEating) {
+      var crunch = Math.sin((timeSec || 0) * 26.0);
+      eatX = -0.34 + crunch * 0.025;
+      eatY = 0.20 + Math.abs(crunch) * 0.065;
+      eatZ = 0.24;
+      eatRotX = 0.35 + crunch * 0.14;
+      eatRotY = 0.65;
+    }
+    var blockOffX = isBlocking ? -0.26 : 0;
+    var blockOffY = isBlocking ? 0.12 : 0;
+    var blockRotZ = isBlocking ? 0.65 : 0;
+
     var itemPos = [
-      0.56 + bobX * 0.08 - swingSqrt * 0.34 - bowPull * 0.16 + bowShake,
-      -0.44 + bobY * 0.08 + swingSin * 0.14 - swingSqrt * 0.14 + bowPull * 0.06,
-      -0.96 - swingSin * 0.24 + bowPull * 0.20
+      0.56 + bobX * 0.08 - swingSqrt * 0.34 - bowPull * 0.16 + bowShake + eatX + blockOffX,
+      -0.44 - equipDrop + bobY * 0.08 + swingSin * 0.14 - swingSqrt * 0.14 + bowPull * 0.06 + eatY + blockOffY,
+      -0.96 - swingSin * 0.24 + bowPull * 0.20 + eatZ
     ];
     mat4BoxModel(
       this._model,
       itemPos,
       [0.62, 0.62 + bowPull * 0.06, 0.62],
-      -0.14 - swingSqrt * 1.15 - bowPull * 0.18,
-      -1.12 + swingSin * 0.45 + bowPull * 0.34,
-      -0.12 - swingSqrt * 0.32 + bowPull * 0.12,
+      -0.14 - swingSqrt * 1.15 - bowPull * 0.18 + eatRotX,
+      -1.12 + swingSin * 0.45 + bowPull * 0.34 + eatRotY,
+      -0.12 - swingSqrt * 0.32 + bowPull * 0.12 + blockRotZ,
       null
     );
     mat4Multiply(this._mvp, this._handProj, this._model);
@@ -1774,8 +4034,11 @@
     gl.uniform3fv(ui.uAmbientCol, atmo.ambientCol);
     gl.uniform1f(ui.uLight, light);
     gl.uniform1f(ui.uBlockFlicker, atmo.blockFlicker);
-    var emissive = (id === 32 || id === 46 || id === 54) ? 1.0 : 0.0;
+    gl.uniform1f(ui.uNightVision, nvVal);
+    var emissive = (id === 32 || id === 46 || id === 54 || id === 67 || id === 75 || id === 88 || id === 91 || id === 92 || id === 99 || id === 169 || id === 170 || id === 171 || id === 206 || id === 320) ? 1.0 : 0.0;
     gl.uniform1f(ui.uEmissive, emissive);
+    gl.uniform1f(ui.uGlint, hasGlint ? 1.0 : 0.0);
+    gl.uniform1f(ui.uTime, timeSec || 0);
     gl.drawElements(gl.TRIANGLES, itemMesh.count, gl.UNSIGNED_SHORT, 0);
     gl.bindVertexArray(null);
   };
@@ -1788,7 +4051,7 @@
     if (w <= 0 || h <= 0) return;
     var aspect = w / h;
 
-    var camPos = state.camPos || [0, 70, 0];
+    var eyePos = state.camPos || [0, 70, 0];
     var yaw = state.yaw || 0;
     var pitch = state.pitch || 0;
     var timeSec = state.timeSec || 0;
@@ -1796,6 +4059,10 @@
     var settings = state.settings || {};
     var showClouds = settings.clouds !== false;
     var smoothLighting = settings.smoothLighting !== false;
+    var cameraMode = (state.player && typeof state.player.cameraMode === 'number')
+      ? state.player.cameraMode
+      : (typeof state.cameraMode === 'number' ? state.cameraMode : 0);
+    var skinName = state.playerSkin || settings.playerSkin || (state.player && state.player.skin) || 'steve';
 
     // Dynamic Minecraft camera feel: sprint FOV kick, bow draw zoom, portal wobble & damage roll tilt
     var dt = this._lastRenderTimeSec === null
@@ -1815,21 +4082,35 @@
       var blend = 1.0 - Math.exp(-10.0 * dt);
       this._fovOffset += (targetFovOffset - this._fovOffset) * blend;
     }
+
+    // Smooth Night Vision status effect shader boost (with authentic <10s expiration flicker)
+    var targetNV = 0.0;
+    if (typeof state.nightVision === 'number') {
+      targetNV = clamp(state.nightVision, 0.0, 1.0);
+    } else if (hasPlayerEffect(state.player, 'night_vision')) {
+      targetNV = 1.0;
+      var nvEff = state.player && state.player.effects && state.player.effects.night_vision;
+      if (nvEff && typeof nvEff.duration === 'number' && nvEff.duration > 0 && nvEff.duration < 10.0) {
+        targetNV = 0.62 + 0.38 * Math.sin(timeSec * 12.0);
+      }
+    }
+    if (dt === null || dt <= 0) {
+      this._nightVision = targetNV;
+    } else {
+      var nvBlend = 1.0 - Math.exp(-8.0 * dt);
+      this._nightVision += (targetNV - this._nightVision) * nvBlend;
+    }
+
     var portalFovWobble = portalAlpha > 0.001 ? Math.sin(timeSec * 3.4) * 5.5 * portalAlpha : 0.0;
     var fovDeg = clamp(baseFov + this._fovOffset + portalFovWobble, 30.0, 115.0);
     var fovRad = (fovDeg * Math.PI) / 180;
 
-    // Exact camera convention from architecture.md
-    var cp = Math.cos(pitch), sp = Math.sin(pitch);
-    var sy = Math.sin(yaw), cy = Math.cos(yaw);
-    var forward = [sy * cp, sp, -cy * cp];
-    var right = [cy, 0.0, sy];
-    // up = cross(right, forward)
-    var up = [
-      right[1] * forward[2] - right[2] * forward[1],
-      right[2] * forward[0] - right[0] * forward[2],
-      right[0] * forward[1] - right[1] * forward[0]
-    ];
+    // F5 / V 3-mode camera (0: FP, 1: 3P Back w/ raycast clamp, 2: 3P Front w/ raycast clamp)
+    var solvedCam = computeThirdPersonCamera(eyePos, yaw, pitch, cameraMode, state.world);
+    var camPos = solvedCam.camPos;
+    var forward = solvedCam.forward;
+    var right = solvedCam.right;
+    var up = solvedCam.up;
 
     // Apply subtle Z-roll tilt on damage hits and gentle sway inside Nether Portals
     var rollRad = (Math.abs(damageTilt) > 1e-5 ? 0.20 * Math.tanh(damageTilt * 1.4) : 0.0)
@@ -1853,18 +4134,24 @@
       skyLightCol: atmo.skyLightCol,
       ambientCol: atmo.ambientCol,
       blockFlicker: atmo.blockFlicker,
+      nightVision: this._nightVision,
       camPos: camPos,
       fogCol: atmo.fogCol,
       fogStart: atmo.fogStart,
       fogEnd: atmo.fogEnd
     };
 
+    var activeDim = state.dimension || (state.world && state.world.dimension) || 'overworld';
+    var remotePlayers = (MC.Multiplayer && typeof MC.Multiplayer.getRemotePlayers === 'function')
+      ? MC.Multiplayer.getRemotePlayers(activeDim)
+      : null;
+
     gl.viewport(0, 0, w, h);
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
 
     // ===================================================================
-    // PASS 1: Sky Dome + Sun + Moon + Stars (or Crimson Nether Dome)
+    // PASS 1: Sky Dome + Sun + Moon + Stars (or Nether / The End Void)
     // ===================================================================
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
@@ -1891,6 +4178,7 @@
       gl.uniform1f(su.uRain, atmo.rain);
       gl.uniform1f(su.uUnderwater, atmo.underwater > 0 ? 1.0 : 0.0);
       gl.uniform1f(su.uIsNether, atmo.isNether ? 1.0 : 0.0);
+      gl.uniform1f(su.uIsEnd, atmo.isEnd ? 1.0 : 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
     }
@@ -1927,7 +4215,7 @@
       gl.bindVertexArray(null);
     };
 
-    var cloudsEnabled = !atmo.isNether && showClouds && atmo.underwater === 0;
+    var cloudsEnabled = !atmo.isNether && !atmo.isEnd && showClouds && atmo.underwater === 0;
     var cloudsDeferred = cloudsEnabled && camPos[1] >= 114.0;
     if (cloudsEnabled && !cloudsDeferred) {
       drawClouds(this);
@@ -1961,6 +4249,7 @@
     gl.uniform3fv(tu.uSkyLightCol, atmo.skyLightCol);
     gl.uniform3fv(tu.uAmbientCol, atmo.ambientCol);
     gl.uniform1f(tu.uBlockFlicker, atmo.blockFlicker);
+    gl.uniform1f(tu.uNightVision, this._nightVision);
     gl.uniform3fv(tu.uCamPos, camPos);
     gl.uniform3fv(tu.uFogCol, atmo.fogCol);
     gl.uniform1f(tu.uFogStart, atmo.fogStart);
@@ -1994,21 +4283,29 @@
     gl.bindVertexArray(null);
 
     // ===================================================================
-    // PASS 5: Block Crack Overlay + Wireframe Selection
+    // PASS 4.5: Ground Contact Shadow Decals (mobs, player, remote players, boats, minecarts, drops)
+    // ===================================================================
+    this._renderGroundShadows(state, this._viewProj, camPos, remotePlayers);
+
+    // ===================================================================
+    // PASS 5: Non-Cube Accurate Block Crack Overlay + Wireframe Selection
     // ===================================================================
     if (state.targetBlock && state.targetBlock.length >= 3) {
       var bx = state.targetBlock[0];
       var by = state.targetBlock[1];
       var bz = state.targetBlock[2];
-      var targetCenter = [bx + 0.5, by + 0.5, bz + 0.5];
+      var targetId = typeof state.targetBlockId === 'number'
+        ? state.targetBlockId
+        : (state.world && typeof state.world.getBlock === 'function' ? state.world.getBlock(bx, by, bz) : 0);
+      var targetMeta = typeof state.targetBlockMeta === 'number'
+        ? state.targetBlockMeta
+        : (state.world && typeof state.world.getMeta === 'function' ? state.world.getMeta(bx, by, bz) : 0);
+      var selBoxes = targetId > 0 ? getBlockSelectionBoxes(targetId, targetMeta, state.world, bx, by, bz) : [[0, 0, 0, 1, 1, 1]];
 
-      // Block breaking crack overlay
+      // Block breaking crack overlay matching exact sub-boxes
       if (typeof state.crackStage === 'number' && state.crackStage >= 0) {
         var stage = clamp(Math.floor(state.crackStage), 0, 7);
         var crackLayer = 55 + stage;
-        mat4BoxModel(this._model, targetCenter, [1.004, 1.004, 1.004], 0, 0, 0, null);
-        mat4Multiply(this._mvp, this._viewProj, this._model);
-
         var bp = this.boxProg;
         var bu = bp.u;
         gl.useProgram(bp.program);
@@ -2016,12 +4313,11 @@
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
         gl.uniform1i(bu.uTexArray, 0);
-        gl.uniformMatrix4fv(bu.uModel, false, this._model);
-        gl.uniformMatrix4fv(bu.uMVP, false, this._mvp);
         gl.uniform4f(bu.uFaceLayersA, crackLayer, crackLayer, crackLayer, crackLayer);
         gl.uniform2f(bu.uFaceLayersB, crackLayer, crackLayer);
         gl.uniform4f(bu.uColor, 1.0, 1.0, 1.0, 0.92);
         gl.uniform3fv(bu.uAmbientCol, atmo.ambientCol);
+        gl.uniform1f(bu.uNightVision, this._nightVision);
         gl.uniform1f(bu.uIsCrack, 1.0);
         gl.uniform1f(bu.uSharpTex, 1.0);
         gl.uniform1f(bu.uApplyFog, 0.0);
@@ -2033,35 +4329,305 @@
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.enable(gl.POLYGON_OFFSET_FILL);
         gl.polygonOffset(-1.0, -1.0);
-        gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
+
+        for (var cbi = 0; cbi < selBoxes.length; cbi++) {
+          var cb = selBoxes[cbi];
+          var cCenter = [bx + (cb[0] + cb[3]) * 0.5, by + (cb[1] + cb[4]) * 0.5, bz + (cb[2] + cb[5]) * 0.5];
+          var cSize = [(cb[3] - cb[0]) + 0.004, (cb[4] - cb[1]) + 0.004, (cb[5] - cb[2]) + 0.004];
+          mat4BoxModel(this._model, cCenter, cSize, 0, 0, 0, null);
+          mat4Multiply(this._mvp, this._viewProj, this._model);
+          gl.uniformMatrix4fv(bu.uModel, false, this._model);
+          gl.uniformMatrix4fv(bu.uMVP, false, this._mvp);
+          gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
+        }
         gl.disable(gl.POLYGON_OFFSET_FILL);
         gl.bindVertexArray(null);
       }
 
-      // Crisp wireframe selection outline
-      mat4BoxModel(this._model, targetCenter, [1.003, 1.003, 1.003], 0, 0, 0, null);
-      mat4Multiply(this._mvp, this._viewProj, this._model);
+      // Crisp wireframe selection outline matching exact block bounding box(es)
       gl.useProgram(this.lineProg.program);
       gl.bindVertexArray(this.wireCube.vao);
-      gl.uniformMatrix4fv(this.lineProg.u.uMVP, false, this._mvp);
       gl.uniform4f(this.lineProg.u.uColor, 0.05, 0.05, 0.05, 0.72);
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(false);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.drawArrays(gl.LINES, 0, this.wireCube.count);
+
+      for (var wbi = 0; wbi < selBoxes.length; wbi++) {
+        var wb = selBoxes[wbi];
+        var wCenter = [bx + (wb[0] + wb[3]) * 0.5, by + (wb[1] + wb[4]) * 0.5, bz + (wb[2] + wb[5]) * 0.5];
+        var wSize = [(wb[3] - wb[0]) + 0.003, (wb[4] - wb[1]) + 0.003, (wb[5] - wb[2]) + 0.003];
+        mat4BoxModel(this._model, wCenter, wSize, 0, 0, 0, null);
+        mat4Multiply(this._mvp, this._viewProj, this._model);
+        gl.uniformMatrix4fv(this.lineProg.u.uMVP, false, this._mvp);
+        gl.drawArrays(gl.LINES, 0, this.wireCube.count);
+      }
       gl.bindVertexArray(null);
       gl.depthMask(true);
     }
 
     // ===================================================================
-    // PASS 6: Dynamic 3D Boxes (Mobs, Drops, TNT, Particles) + Weather
+    // PASS 6: Box-UV 3D Models (Mobs, Player, Remote Players, Boats, Minecarts,
+    //         Wither Skulls, Thrown Eyes, Bobbers, Crystals, Enchant Books)
+    //         + Dynamic 3D Boxes (Drops, TNT, Particles) + Fishing Lines + Beams + Weather
     // ===================================================================
-    if (state.boxes && state.boxes.length > 0) {
-      this.renderBoxes(state.boxes, this._viewProj, this._lastLighting);
+    var entSrc = state.entities || (state.world && state.world.entities) || null;
+    var worldEntSrc = (state.world && state.world.entities && state.world.entities !== entSrc) ? state.world.entities : null;
+    var mobsList = state.mobs || (entSrc && entSrc.mobs) || (worldEntSrc && worldEntSrc.mobs) || null;
+    var minecartsList = state.minecarts || (entSrc && entSrc.minecarts) || (worldEntSrc && worldEntSrc.minecarts) || null;
+
+    // Collect Wither Skulls (explicit array + typed projectiles/arrows)
+    var witherSkullsList = [];
+    var rawSkulls = state.witherSkulls || (entSrc && entSrc.witherSkulls) || (worldEntSrc && worldEntSrc.witherSkulls) || null;
+    if (rawSkulls) {
+      for (var wsi = 0; wsi < rawSkulls.length; wsi++) {
+        if (rawSkulls[wsi]) witherSkullsList.push(rawSkulls[wsi]);
+      }
+    }
+    var projLists = [
+      state.projectiles,
+      entSrc && entSrc.projectiles,
+      worldEntSrc && worldEntSrc.projectiles,
+      entSrc && entSrc.arrows,
+      worldEntSrc && worldEntSrc.arrows
+    ];
+    for (var pli = 0; pli < projLists.length; pli++) {
+      var plist = projLists[pli];
+      if (!plist) continue;
+      for (var pki = 0; pki < plist.length; pki++) {
+        var pr = plist[pki];
+        if (!pr) continue;
+        if ((pr.type === 'wither_skull' || pr.kind === 'wither_skull') && witherSkullsList.indexOf(pr) < 0) {
+          witherSkullsList.push(pr);
+        }
+      }
     }
 
-    if (!atmo.isNether && (state.weather === 'rain' || state.weather === 'snow') && atmo.underwater === 0) {
+    // Collect Thrown Eyes of Ender
+    var thrownEyesList = [];
+    var rawEyes = state.thrownEyes || (entSrc && entSrc.thrownEyes) || (worldEntSrc && worldEntSrc.thrownEyes) || null;
+    if (rawEyes) {
+      for (var tei = 0; tei < rawEyes.length; tei++) {
+        if (rawEyes[tei]) thrownEyesList.push(rawEyes[tei]);
+      }
+    }
+    for (var eli = 0; eli < 3; eli++) {
+      var eplist = projLists[eli];
+      if (!eplist) continue;
+      for (var epi = 0; epi < eplist.length; epi++) {
+        var epr = eplist[epi];
+        if (epr && (epr.type === 'eye_of_ender' || epr.kind === 'eye_of_ender') && thrownEyesList.indexOf(epr) < 0) {
+          thrownEyesList.push(epr);
+        }
+      }
+    }
+
+    // Collect Active Fishing Bobbers (player.fishingBobber + world/entity bobbers)
+    var activeBobbers = [];
+    if (state.player && state.player.fishingBobber) {
+      var pBob = state.player.fishingBobber;
+      if (!pBob.dead && !pBob.removed && pBob.alive !== false) activeBobbers.push(pBob);
+    }
+    var rawBobbers = state.bobbers || (entSrc && entSrc.bobbers) || (worldEntSrc && worldEntSrc.bobbers) || null;
+    if (rawBobbers) {
+      for (var rbi = 0; rbi < rawBobbers.length; rbi++) {
+        var rb = rawBobbers[rbi];
+        if (!rb || rb.dead || rb.removed || rb.alive === false) continue;
+        if (activeBobbers.indexOf(rb) < 0) activeBobbers.push(rb);
+      }
+    }
+
+    var allModelParts = [];
+    var prebuiltParts = state.modelParts || state.renderParts;
+    var modelsActive = !!(MC.Models && typeof MC.Models.buildMobParts === 'function');
+    if (prebuiltParts && prebuiltParts.length > 0) {
+      for (var pi = 0; pi < prebuiltParts.length; pi++) allModelParts.push(prebuiltParts[pi]);
+    } else if (MC.Models) {
+      if (mobsList && typeof MC.Models.buildMobParts === 'function') {
+        for (var mi = 0; mi < mobsList.length; mi++) {
+          var mob = mobsList[mi];
+          if (!mob || mob.removed || (mob.alive === false && !mob.dying)) continue;
+          var ml = this._sampleLightPair(state.world, mob.x, mob.y + 0.6, mob.z);
+          var mParts = MC.Models.buildMobParts(mob, timeSec, ml);
+          if (mParts) {
+            for (var mp2 = 0; mp2 < mParts.length; mp2++) allModelParts.push(mParts[mp2]);
+          }
+        }
+      }
+      var boatsList = state.boats || (entSrc && entSrc.boats) || (worldEntSrc && worldEntSrc.boats) || null;
+      if (boatsList && typeof MC.Models.buildBoatParts === 'function') {
+        for (var bi2 = 0; bi2 < boatsList.length; bi2++) {
+          var boat = boatsList[bi2];
+          if (!boat || boat.dead || boat.removed) continue;
+          var bl = this._sampleLightPair(state.world, boat.x, boat.y + 0.5, boat.z);
+          var bParts = MC.Models.buildBoatParts(boat, timeSec, bl);
+          if (bParts) {
+            for (var bp3 = 0; bp3 < bParts.length; bp3++) allModelParts.push(bParts[bp3]);
+          }
+        }
+      }
+      var crystalsList = state.endCrystals || state.crystals || (entSrc && entSrc.endCrystals) || (worldEntSrc && worldEntSrc.endCrystals) || null;
+      if (crystalsList && typeof MC.Models.buildEndCrystalParts === 'function') {
+        for (var ci2 = 0; ci2 < crystalsList.length; ci2++) {
+          var cr = crystalsList[ci2];
+          if (!cr || cr.dead || cr.removed) continue;
+          var cParts = MC.Models.buildEndCrystalParts(cr, timeSec);
+          if (cParts) {
+            for (var cp3 = 0; cp3 < cParts.length; cp3++) allModelParts.push(cParts[cp3]);
+          }
+        }
+      }
+    }
+
+    // Wave 2 3D Entities: Minecarts, Wither Skulls, Thrown Eyes of Ender & Fishing Bobbers
+    if (MC.Models) {
+      if (minecartsList && typeof MC.Models.buildMinecartParts === 'function') {
+        for (var mci2 = 0; mci2 < minecartsList.length; mci2++) {
+          var cart = minecartsList[mci2];
+          if (!cart || cart.dead || cart.removed || cart.alive === false) continue;
+          var cartLight = this._sampleLightPair(state.world, cart.x, cart.y + 0.5, cart.z);
+          var mcParts = MC.Models.buildMinecartParts(cart, timeSec, cartLight);
+          if (mcParts) {
+            for (var mcp = 0; mcp < mcParts.length; mcp++) allModelParts.push(mcParts[mcp]);
+          }
+        }
+      }
+      if (witherSkullsList.length > 0 && typeof MC.Models.buildWitherSkullParts === 'function') {
+        for (var ski = 0; ski < witherSkullsList.length; ski++) {
+          var skull = witherSkullsList[ski];
+          if (!skull || skull.dead || skull.removed || skull.alive === false) continue;
+          var skParts = MC.Models.buildWitherSkullParts(skull, timeSec);
+          if (skParts) {
+            for (var skp = 0; skp < skParts.length; skp++) allModelParts.push(skParts[skp]);
+          }
+        }
+      }
+      if (thrownEyesList.length > 0 && typeof MC.Models.buildEyeOfEnderParts === 'function') {
+        for (var eyi = 0; eyi < thrownEyesList.length; eyi++) {
+          var tEye = thrownEyesList[eyi];
+          if (!tEye || tEye.dead || tEye.removed || tEye.alive === false) continue;
+          var eyeParts = MC.Models.buildEyeOfEnderParts(tEye, timeSec);
+          if (eyeParts) {
+            for (var eyp = 0; eyp < eyeParts.length; eyp++) allModelParts.push(eyeParts[eyp]);
+          }
+        }
+      }
+      if (activeBobbers.length > 0 && typeof MC.Models.buildBobberParts === 'function') {
+        for (var bbi = 0; bbi < activeBobbers.length; bbi++) {
+          var bobParts = MC.Models.buildBobberParts(activeBobbers[bbi], timeSec);
+          if (bobParts) {
+            for (var bbp = 0; bbp < bobParts.length; bbp++) allModelParts.push(bobParts[bbp]);
+          }
+        }
+      }
+    }
+
+    // Floating animated Enchanting Table books from visible chunks
+    if (MC.Models && typeof MC.Models.buildEnchantBookParts === 'function') {
+      var refPX = state.player ? state.player.x : eyePos[0];
+      var refPZ = state.player ? state.player.z : eyePos[2];
+      for (var vi = 0; vi < visible.length; vi++) {
+        var ets = visible[vi].ch.enchantTables;
+        if (!ets) continue;
+        for (var ei = 0; ei < ets.length; ei++) {
+          var et = ets[ei];
+          var edx = et[0] + 0.5 - camPos[0];
+          var edz = et[2] + 0.5 - camPos[2];
+          if (edx * edx + edz * edz > 38.0 * 38.0) continue;
+          var ebParts = MC.Models.buildEnchantBookParts(et[0], et[1], et[2], refPX, refPZ, timeSec);
+          if (ebParts) {
+            for (var ebi = 0; ebi < ebParts.length; ebi++) allModelParts.push(ebParts[ebi]);
+          }
+        }
+      }
+    }
+
+    // Remote Multiplayer 3D Articulated Avatars (Pillar 7)
+    if (remotePlayers && remotePlayers.length > 0) {
+      for (var rpi2 = 0; rpi2 < remotePlayers.length; rpi2++) {
+        var rp = remotePlayers[rpi2];
+        if (!rp || typeof rp.x !== 'number') continue;
+        var rpLight = this._sampleLightPair(state.world, rp.x, rp.y + 1.0, rp.z);
+        var rpObj = rp;
+        if (rp.bobPhase === undefined && rp.walkPhase !== undefined) {
+          rpObj = Object.assign({}, rp, { bobPhase: rp.walkPhase });
+        }
+        var rpParts = (MC.Models && typeof MC.Models.buildPlayerParts === 'function')
+          ? MC.Models.buildPlayerParts(rpObj, timeSec, rpLight, rp.skin || 'steve')
+          : this._buildFallbackPlayerParts(rpObj, timeSec, rpLight);
+        if (rpParts) {
+          for (var rpp = 0; rpp < rpParts.length; rpp++) allModelParts.push(rpParts[rpp]);
+        }
+      }
+    }
+
+    // Full 3D articulated Player + armor + held item in F5/V Third-Person Modes 1 & 2
+    // When Invisibility effect is active, hide body mesh parts while keeping armor/elytra/held item visible
+    if ((cameraMode === 1 || cameraMode === 2) && state.player && !state.playerPartsIncluded) {
+      var plInvisible = hasPlayerEffect(state.player, 'invisibility');
+      var plLight = this._sampleLightPair(state.world, state.player.x, state.player.y + 1.0, state.player.z);
+      var pParts = (MC.Models && typeof MC.Models.buildPlayerParts === 'function')
+        ? MC.Models.buildPlayerParts(state.player, timeSec, plLight, skinName)
+        : (plInvisible ? [] : this._buildFallbackPlayerParts(state.player, timeSec, plLight));
+      if (pParts) {
+        for (var ppi = 0; ppi < pParts.length; ppi++) {
+          var pPart = pParts[ppi];
+          if (plInvisible && pPart && typeof pPart.skinLayer === 'number' && pPart.skinLayer >= 0 && pPart.skinLayer <= 3) {
+            continue;
+          }
+          allModelParts.push(pPart);
+        }
+      }
+    }
+
+    if (allModelParts.length > 0) {
+      this.renderModelParts(allModelParts, this._viewProj, this._lastLighting, true, timeSec, state.world);
+    }
+
+    // Wave 2 ambient & effect particles update + render alongside entity boxes
+    this._updateParticles(dt, state, camPos, mobsList, witherSkullsList, thrownEyesList);
+    var wave2ParticleBoxes = this._collectParticleBoxes(state.world);
+
+    if (state.boxes && state.boxes.length > 0) {
+      if (modelsActive || (prebuiltParts && prebuiltParts.length > 0)) {
+        var filteredBoxes = [];
+        for (var fbi = 0; fbi < state.boxes.length; fbi++) {
+          var fbBox = state.boxes[fbi];
+          if (!fbBox) continue;
+          var k = fbBox.kind;
+          if (
+            fbBox.isMob || k === 'mob' ||
+            fbBox.isBoat || k === 'boat' ||
+            fbBox.isCrystal || k === 'crystal' ||
+            fbBox.isMinecart || k === 'minecart' ||
+            fbBox.isWitherSkull || k === 'wither_skull' ||
+            fbBox.isThrownEye || k === 'thrown_eye' ||
+            fbBox.isBobber || k === 'bobber'
+          ) {
+            continue;
+          }
+          filteredBoxes.push(fbBox);
+        }
+        if (filteredBoxes.length > 0) {
+          this.renderBoxes(filteredBoxes, this._viewProj, this._lastLighting);
+        }
+      } else {
+        this.renderBoxes(state.boxes, this._viewProj, this._lastLighting);
+      }
+    }
+    if (wave2ParticleBoxes.length > 0) {
+      this.renderBoxes(wave2ParticleBoxes, this._viewProj, this._lastLighting);
+    }
+
+    // 3D curved catenary fishing line(s) from rod tip to bobber
+    if (activeBobbers.length > 0) {
+      this._renderFishingLines(state, this._viewProj, camPos, forward, right, up, cameraMode, timeSec, activeBobbers);
+    }
+
+    // End Crystal -> Ender Dragon healing beams
+    this._renderCrystalBeams(state, this._viewProj, timeSec);
+
+    if (!atmo.isNether && !atmo.isEnd && (state.weather === 'rain' || state.weather === 'snow') && atmo.underwater === 0) {
       var wp = this.weatherProg;
       var wu = wp.u;
       gl.useProgram(wp.program);
@@ -2109,6 +4675,7 @@
     gl.uniform3fv(tru.uSunDir, atmo.sunDir);
     gl.uniform1f(tru.uDayFactor, atmo.dayFactor);
     gl.uniform1f(tru.uBlockFlicker, atmo.blockFlicker);
+    gl.uniform1f(tru.uNightVision, this._nightVision);
     gl.uniform3fv(tru.uCamPos, camPos);
     gl.uniform3fv(tru.uFogCol, atmo.fogCol);
     gl.uniform1f(tru.uFogStart, atmo.fogStart);
@@ -2125,9 +4692,9 @@
     gl.bindVertexArray(null);
     gl.depthMask(true);
 
-    // First-person held arm / block / extruded pixel item (omitted on title preview when null)
-    if (state.heldItem) {
-      this._renderHeldHand(state.heldItem, aspect, atmo, bowCharge, timeSec);
+    // First-person held arm / block / extruded pixel item (Mode 0 only; omitted on title preview when null)
+    if (cameraMode === 0 && state.heldItem) {
+      this._renderHeldHand(state.heldItem, aspect, atmo, bowCharge, timeSec, state.player, skinName);
     }
 
     // Translucent swirling violet Nether Portal screen overlay when standing inside a portal
@@ -2151,7 +4718,14 @@
       gl.bindVertexArray(null);
       gl.depthMask(true);
     }
+
+    // PASS 8: Lightweight 2D Overlay (Remote Player Nametags, Mob customName, Nearby Oak Sign Plates)
+    this._renderWorldOverlay2D(state, this._viewProj, camPos, forward, remotePlayers, mobsList);
   };
+
+  Renderer.getBlockSelectionBoxes = getBlockSelectionBoxes;
+  Renderer.computeThirdPersonCamera = computeThirdPersonCamera;
+  Renderer.prototype.computeThirdPersonCamera = computeThirdPersonCamera;
 
   MC.Renderer = Renderer;
 })(window.MC = window.MC || {});

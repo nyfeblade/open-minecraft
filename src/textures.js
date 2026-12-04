@@ -2,10 +2,15 @@
   'use strict';
 
   var SIZE = 16;
-  var LAYERS = 80;
+  var LAYERS = Math.max(256, (MC.CONST && MC.CONST.TEX_COUNT) || 256);
   var LAYER_BYTES = SIZE * SIZE * 4;
+  var SKIN_SIZE = 64;
+  var SKIN_COUNT = Math.max(48, (MC.CONST && MC.CONST.SKIN_COUNT) || 48);
+  var SKIN_LAYER_BYTES = SKIN_SIZE * SKIN_SIZE * 4;
 
   var cachedAtlas = null;
+  var cachedSkinAtlas = null;
+  var cachedSkinCanvases = null;
   var cachedItemPixels = null;
   var cachedIcons = null;
 
@@ -1105,8 +1110,1382 @@
       return [r, g, b, 255];
     });
 
-    // 74..79: clean reserved solid defaults
-    for (var resL = 74; resL < LAYERS; resL++) {
+    // 74: BOOKSHELF_SIDE (oak wood shelves + colorful book spines with gold bands)
+    copyLayer(buf, 17, 74);
+    var bookColors = [
+      [172, 42, 42], [44, 78, 152], [46, 126, 62], [186, 138, 44],
+      [118, 48, 148], [42, 132, 138], [156, 68, 38], [76, 86, 108]
+    ];
+    for (var shelf = 0; shelf < 2; shelf++) {
+      var yTop = shelf === 0 ? 2 : 9;
+      var yBot = shelf === 0 ? 6 : 13;
+      // Dark interior shelf backing & top shadow
+      for (var bx = 0; bx < SIZE; bx++) {
+        setPx(buf, 74, bx, yTop, 54, 36, 20, 255);
+        for (var by = yTop + 1; by <= yBot; by++) {
+          setPx(buf, 74, bx, by, 42, 28, 16, 255);
+        }
+      }
+      var curX = 0;
+      var bookIdx = shelf * 5;
+      while (curX < SIZE) {
+        var bw = (hash2D(curX, shelf, 7401) > 0.55 && curX + 3 <= SIZE) ? 3 : 2;
+        if (curX + bw > SIZE) bw = SIZE - curX;
+        var tall = hash2D(curX, shelf + 7, 7417) > 0.35;
+        var bCol = bookColors[(bookIdx + (curX & 3)) % bookColors.length];
+        var bStartY = tall ? yTop : yTop + 1;
+        for (var by2 = bStartY; by2 <= yBot; by2++) {
+          for (var dx3 = 0; dx3 < bw; dx3++) {
+            var n74 = (hash2D(curX + dx3, by2, 7433) - 0.5) * 14;
+            var sh = dx3 === 0 ? 1.08 : (dx3 === bw - 1 ? 0.78 : 0.96);
+            var isGoldBand = (by2 === bStartY + 1 || by2 === yBot - 1) && ((bookIdx & 1) === 0 || dx3 === 0);
+            if (isGoldBand) {
+              setPx(buf, 74, curX + dx3, by2, 224 + n74, 192 + n74 * 0.8, 92, 255);
+            } else {
+              setPx(buf, 74, curX + dx3, by2, bCol[0] * sh + n74, bCol[1] * sh + n74, bCol[2] * sh + n74, 255);
+            }
+          }
+        }
+        curX += bw;
+        bookIdx++;
+      }
+      // Crisp oak shelf divider ledge
+      for (var sx3 = 0; sx3 < SIZE; sx3++) {
+        var sn74 = (hash2D(sx3, yBot + 1, 7451) - 0.5) * 12;
+        setPx(buf, 74, sx3, yBot + 1, 184 + sn74, 148 + sn74 * 0.8, 92 + sn74 * 0.6, 255);
+      }
+    }
+
+    // 75: LAPIS_ORE (ultramarine/cobalt blue clusters on stone)
+    drawOre(buf, 75, 3, 7575, [28, 72, 196], [84, 138, 250], [16, 40, 128], 7);
+
+    // 76: EMERALD_ORE (bright green gem clusters on stone)
+    drawOre(buf, 76, 3, 7676, [24, 206, 86], [134, 255, 168], [12, 124, 46], 6);
+
+    // 77: END_STONE (pale creamy yellow porous end stone)
+    fillLayer(buf, 77, function (x, y) {
+      var n = hash2D(x, y, 7777);
+      var clump = hash2D(x >> 1, y >> 1, 7783);
+      var pore = hash2D((x + (y >> 1)) & 15, (y + (x >> 2)) & 15, 7791);
+      var r = 224, g = 226, b = 166;
+      var d = (n - 0.5) * 24 + (clump - 0.5) * 18;
+      if (pore < 0.22) {
+        r = 178 + n * 18; g = 180 + n * 16; b = 122 + n * 12;
+      } else if (pore > 0.84) {
+        r = 244; g = 246; b = 198;
+      } else {
+        r += d; g += d; b += d * 0.85;
+      }
+      return [r, g, b, 255];
+    });
+
+    // 78: END_PORTAL_FRAME_TOP (teal-green stone cap with recessed dark eye socket)
+    fillLayer(buf, 78, function (x, y) {
+      var n = (hash2D(x, y, 7878) - 0.5) * 16;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var innerRim = (x === 1 || x === 14 || y === 1 || y === 14);
+      var inSocket = (x >= 4 && x <= 11 && y >= 4 && y <= 11);
+      var socketRim = (x >= 3 && x <= 12 && y >= 3 && y <= 12) && !inSocket;
+      if (border) return [214 + n, 216 + n, 158 + n, 255];
+      if (innerRim) return [64 + n * 0.6, 124 + n * 0.8, 108 + n * 0.8, 255];
+      if (socketRim) return [42 + n * 0.5, 92 + n * 0.7, 82 + n * 0.7, 255];
+      if (inSocket) return [26 + n * 0.4, 58 + n * 0.5, 56 + n * 0.5, 255];
+      return [86 + n, 148 + n, 130 + n, 255];
+    });
+
+    // 79: END_PORTAL_FRAME_SIDE (teal top cap + end stone base with ornate teal arches)
+    copyLayer(buf, 77, 79);
+    for (var fx79 = 0; fx79 < SIZE; fx79++) {
+      for (var fy79 = 0; fy79 < SIZE; fy79++) {
+        var n79 = (hash2D(fx79, fy79, 7979) - 0.5) * 14;
+        if (fy79 <= 3) {
+          var isLip = fy79 === 3;
+          setPx(buf, 79, fx79, fy79, (isLip ? 52 : 84) + n79, (isLip ? 104 : 146) + n79, (isLip ? 92 : 128) + n79, 255);
+        } else if (fy79 <= 12 && (fx79 === 2 || fx79 === 3 || fx79 === 6 || fx79 === 9 || fx79 === 12 || fx79 === 13)) {
+          if (fy79 >= 5 && fy79 <= 11 && (fx79 === 3 || fx79 === 12)) {
+            setPx(buf, 79, fx79, fy79, 58 + n79, 114 + n79, 102 + n79, 255);
+          } else if (fy79 >= 6 && fy79 <= 10 && (fx79 === 6 || fx79 === 9)) {
+            setPx(buf, 79, fx79, fy79, 44 + n79, 96 + n79, 86 + n79, 255);
+          }
+        }
+        if (fy79 === 4 && (fx79 >= 3 && fx79 <= 12)) {
+          setPx(buf, 79, fx79, fy79, 46 + n79, 88 + n79, 80 + n79, 255);
+        }
+      }
+    }
+
+    // 80: END_PORTAL_EYE (glowing jade Ender Eye with dark obsidian slit pupil)
+    fillLayer(buf, 80, function (x, y) {
+      var dx = x - 7.5, dy = y - 7.5;
+      var dist = Math.sqrt(dx * dx + dy * dy);
+      var n = (hash2D(x, y, 8080) - 0.5) * 14;
+      if (Math.abs(dx) < 1.3 && Math.abs(dy) < 4.5) {
+        return [12, 18, 22, 255]; // vertical slit pupil
+      }
+      if (dist < 4.5) {
+        return [124 + n, 244 + n * 0.5, 198 + n, 255]; // bright jade iris
+      }
+      if (dist < 6.8) {
+        return [38 + n, 152 + n, 128 + n, 255];
+      }
+      return [18 + n * 0.6, 86 + n * 0.8, 78 + n * 0.8, 255];
+    });
+    setPx(buf, 80, 5, 5, 224, 255, 242, 255);
+
+    // 81: END_PORTAL_STARFIELD (deep cosmic void speckled with vibrant cyan/violet/gold stars)
+    fillLayer(buf, 81, function (x, y) {
+      var n = hash2D(x, y, 8181);
+      var nebula = Math.sin(x * 0.65 + y * 0.45) * 0.5 + 0.5;
+      if (n > 0.93) return [158, 244, 255, 255];
+      if (n > 0.88) return [214, 146, 255, 255];
+      if (n > 0.84) return [124, 255, 196, 255];
+      if (n > 0.81) return [255, 242, 178, 255];
+      return [6 + nebula * 12, 5 + nebula * 10, 16 + nebula * 24, 255];
+    });
+
+    // 82: ENCHANTING_TOP (obsidian frame + crimson velvet cloth + diamond corner gems & gold embroidery)
+    copyLayer(buf, 64, 82);
+    for (var ex = 2; ex <= 13; ex++) {
+      for (var ey = 2; ey <= 13; ey++) {
+        var n82 = (hash2D(ex, ey, 8282) - 0.5) * 14;
+        var isGoldTrim = (ex === 2 || ex === 13 || ey === 2 || ey === 13);
+        if (isGoldTrim) {
+          setPx(buf, 82, ex, ey, 224 + n82, 178 + n82, 54 + n82 * 0.5, 255);
+        } else {
+          setPx(buf, 82, ex, ey, 162 + n82, 24 + n82 * 0.4, 34 + n82 * 0.4, 255);
+        }
+      }
+    }
+    var diaCorners = [[1, 1], [14, 1], [1, 14], [14, 14], [2, 2], [13, 2], [2, 13], [13, 13]];
+    for (var dci = 0; dci < diaCorners.length; dci++) {
+      setPx(buf, 82, diaCorners[dci][0], diaCorners[dci][1], 88, 238, 242, 255);
+    }
+
+    // 83: ENCHANTING_SIDE (obsidian pedestal with crimson cloth drape, gold fringe & diamond corner studs)
+    copyLayer(buf, 64, 83);
+    for (var esx = 0; esx < SIZE; esx++) {
+      for (var esy = 0; esy <= 5; esy++) {
+        var n83 = (hash2D(esx, esy, 8383) - 0.5) * 12;
+        if (esy <= 1 && (esx <= 1 || esx >= 14)) {
+          setPx(buf, 83, esx, esy, 88, 238, 242, 255); // turquoise diamond corner
+        } else if (esy <= 3) {
+          setPx(buf, 83, esx, esy, 162 + n83, 26 + n83 * 0.4, 34 + n83 * 0.4, 255);
+        } else if (esy === 4 && (esx >= 2 && esx <= 13)) {
+          setPx(buf, 83, esx, esy, 142 + n83, 20 + n83 * 0.4, 28 + n83 * 0.4, 255);
+        } else if (esy === 5 && (esx >= 3 && esx <= 12)) {
+          var isGold = ((esx & 1) === 0);
+          setPx(buf, 83, esx, esy, isGold ? 228 : 124, isGold ? 182 : 20, isGold ? 54 : 26, 255);
+        }
+      }
+    }
+
+    // 84: ENCHANTING_BOTTOM
+    copyLayer(buf, 64, 84);
+
+    // 85: FARMLAND_DRY (tilled light-brown dirt with horizontal furrow ridges)
+    fillLayer(buf, 85, function (x, y) {
+      var n = (hash2D(x, y, 8585) - 0.5) * 18;
+      var furrow = y & 3;
+      var r = 142, g = 100, b = 64;
+      if (furrow === 0) { r += 18; g += 14; b += 10; }
+      else if (furrow === 2) { r -= 26; g -= 20; b -= 14; }
+      else if (furrow === 3) { r -= 12; g -= 9; b -= 6; }
+      return [r + n, g + n * 0.8, b + n * 0.6, 255];
+    });
+
+    // 86: FARMLAND_WET (dark rich moist plowed farmland)
+    fillLayer(buf, 86, function (x, y) {
+      var n = (hash2D(x, y, 8686) - 0.5) * 14;
+      var furrow = y & 3;
+      var r = 78, g = 48, b = 26;
+      if (furrow === 0) { r += 12; g += 8; b += 5; }
+      else if (furrow === 2) { r -= 20; g -= 14; b -= 8; }
+      else if (furrow === 3) { r -= 8; g -= 6; b -= 4; }
+      return [r + n, g + n * 0.75, b + n * 0.6, 255];
+    });
+
+    // 87..90: WHEAT_0 .. WHEAT_3 (progressive wheat growth stages on transparent bg)
+    var wheatCols = [2, 5, 8, 11, 14];
+    var wheatHeights = [4, 8, 12, 15];
+    for (var ws = 0; ws < 4; ws++) {
+      var wLayer = 87 + ws;
+      fillLayer(buf, wLayer, function () { return [0, 0, 0, 0]; });
+      var maxH = wheatHeights[ws];
+      for (var wi = 0; wi < wheatCols.length; wi++) {
+        var wx0 = wheatCols[wi];
+        var hVar = maxH - ((wi & 1) ? 1 : 0);
+        for (var wh = 0; wh < hVar; wh++) {
+          var wy = 15 - wh;
+          var frac = wh / Math.max(1, hVar - 1);
+          var wn = (hash2D(wx0, wy, 8700 + ws * 31 + wi) - 0.5) * 16;
+          var wr, wg, wb;
+          if (ws === 0) {
+            wr = 76; wg = 158; wb = 42;
+          } else if (ws === 1) {
+            wr = 82 + frac * 18; wg = 152 + frac * 14; wb = 40;
+          } else if (ws === 2) {
+            wr = 112 + frac * 78; wg = 158 + frac * 34; wb = 42 + frac * 16;
+          } else {
+            wr = 186 + frac * 54; wg = 154 + frac * 48; wb = 44 + frac * 22;
+          }
+          setPx(buf, wLayer, wx0, wy, wr + wn, wg + wn, wb + wn * 0.5, 255);
+          if (ws >= 2 && frac > 0.58) {
+            var sideDx = ((wi + wh) & 1) ? -1 : 1;
+            setPx(buf, wLayer, wx0 + sideDx, wy, wr * 0.92 + wn, wg * 0.9 + wn, wb * 0.85, 255);
+          } else if (ws >= 1 && wh === 2) {
+            setPx(buf, wLayer, wx0 - 1, wy, wr * 0.85, wg * 0.9, wb * 0.85, 255);
+          }
+        }
+      }
+    }
+
+    // 91: REDSTONE_WIRE_DOT (white/grayscale dust cross-dot mask tinted by power 0..15 in mesher)
+    fillLayer(buf, 91, function (x, y) {
+      var dx = Math.abs(x - 7.5);
+      var dy = Math.abs(y - 7.5);
+      var dist = Math.sqrt(dx * dx + dy * dy);
+      var n = hash2D(x, y, 9191);
+      if (dist < 2.9 || ((dx < 1.6 || dy < 1.6) && dist < 4.5 && n > 0.25)) {
+        var v = 210 + (1 - dist / 5) * 45 + (n - 0.5) * 32;
+        return [v, v, v, 255];
+      }
+      if (dist < 5.4 && n > 0.78) {
+        return [185, 185, 185, 220];
+      }
+      return [0, 0, 0, 0];
+    });
+
+    // 92: REDSTONE_WIRE_LINE (white/grayscale straight wire strip mask tinted by power 0..15)
+    fillLayer(buf, 92, function (x, y) {
+      var dx = Math.abs(x - 7.5);
+      var n = hash2D(x, y, 9292);
+      if (dx < 1.4 || (dx < 2.2 && n > 0.35)) {
+        var v = 216 + (1.4 - Math.min(1.4, dx)) * 28 + (n - 0.5) * 34;
+        return [v, v, v, 255];
+      }
+      if (dx < 3.2 && n > 0.82) {
+        return [182, 182, 182, 220];
+      }
+      return [0, 0, 0, 0];
+    });
+
+    // 93: REDSTONE_TORCH_ON & 94: REDSTONE_TORCH_OFF
+    for (var rtOn = 0; rtOn < 2; rtOn++) {
+      var rtLayer = rtOn === 0 ? 93 : 94;
+      fillLayer(buf, rtLayer, function () { return [0, 0, 0, 0]; });
+      for (var rty = 7; rty <= 15; rty++) {
+        var rtn = (hash2D(7, rty, 9300 + rtOn) - 0.5) * 16;
+        setPx(buf, rtLayer, 7, rty, 132 + rtn, 92 + rtn * 0.8, 50 + rtn * 0.5, 255);
+        setPx(buf, rtLayer, 8, rty, 100 + rtn, 66 + rtn * 0.8, 34 + rtn * 0.5, 255);
+      }
+      if (rtOn === 0) {
+        // Bright glowing crimson-white redstone head
+        setPx(buf, rtLayer, 7, 3, 255, 64, 48, 255);
+        setPx(buf, rtLayer, 8, 3, 236, 36, 28, 255);
+        setPx(buf, rtLayer, 6, 4, 242, 42, 32, 255);
+        setPx(buf, rtLayer, 7, 4, 255, 226, 214, 255);
+        setPx(buf, rtLayer, 8, 4, 255, 148, 132, 255);
+        setPx(buf, rtLayer, 9, 4, 224, 34, 26, 255);
+        setPx(buf, rtLayer, 6, 5, 214, 28, 22, 255);
+        setPx(buf, rtLayer, 7, 5, 255, 118, 92, 255);
+        setPx(buf, rtLayer, 8, 5, 246, 58, 42, 255);
+        setPx(buf, rtLayer, 9, 5, 198, 24, 20, 255);
+        setPx(buf, rtLayer, 7, 6, 178, 24, 20, 255);
+        setPx(buf, rtLayer, 8, 6, 152, 20, 18, 255);
+      } else {
+        // Dark unlit maroon redstone head
+        setPx(buf, rtLayer, 7, 4, 96, 26, 24, 255);
+        setPx(buf, rtLayer, 8, 4, 78, 20, 18, 255);
+        setPx(buf, rtLayer, 7, 5, 118, 32, 28, 255);
+        setPx(buf, rtLayer, 8, 5, 86, 22, 20, 255);
+        setPx(buf, rtLayer, 7, 6, 72, 18, 16, 255);
+        setPx(buf, rtLayer, 8, 6, 60, 16, 14, 255);
+      }
+    }
+
+    // 95: LEVER_BASE (cobble base plate + dark lever pivot socket)
+    copyLayer(buf, 4, 95);
+    for (var lvx = 5; lvx <= 10; lvx++) {
+      for (var lvy = 5; lvy <= 10; lvy++) {
+        var edgeLv = (lvx === 5 || lvx === 10 || lvy === 5 || lvy === 10);
+        setPx(buf, 95, lvx, lvy, edgeLv ? 86 : 44, edgeLv ? 86 : 44, edgeLv ? 90 : 48, 255);
+      }
+    }
+
+    // 96: REDSTONE_LAMP_OFF & 97: REDSTONE_LAMP_ON
+    for (var rlOn = 0; rlOn < 2; rlOn++) {
+      var rlLayer = rlOn === 0 ? 96 : 97;
+      fillLayer(buf, rlLayer, function (x, y) {
+        var n = (hash2D(x, y, 9600 + rlOn * 41) - 0.5) * 14;
+        var border = (x === 0 || x === 15 || y === 0 || y === 15);
+        var lattice = (x === 4 || x === 11 || y === 4 || y === 11);
+        var corner = (x <= 1 || x >= 14) && (y <= 1 || y >= 14);
+        if (border || corner) {
+          return rlOn ? [126 + n, 82 + n * 0.7, 38 + n * 0.5, 255] : [62 + n, 40 + n * 0.7, 24 + n * 0.5, 255];
+        }
+        if (lattice) {
+          return rlOn ? [168 + n, 114 + n * 0.7, 48 + n * 0.5, 255] : [82 + n, 54 + n * 0.7, 32 + n * 0.5, 255];
+        }
+        var distC = Math.sqrt((x - 7.5) * (x - 7.5) + (y - 7.5) * (y - 7.5)) / 10.5;
+        if (rlOn) {
+          var r = 255 - distC * 32 + n * 0.5;
+          var g = 242 - distC * 76 + n * 0.6;
+          var b = 178 - distC * 102 + n * 0.5;
+          return [r, g, b, 255];
+        }
+        return [116 - distC * 24 + n, 82 - distC * 18 + n * 0.8, 52 - distC * 12 + n * 0.6, 255];
+      });
+    }
+
+    // 98: DRAGON_EGG (deep obsidian black scales with luminous purple/magenta spots)
+    fillLayer(buf, 98, function (x, y) {
+      var n = hash2D(x, y, 9898);
+      var spot = hash2D(x >> 1, y >> 1, 9871);
+      if (spot > 0.78 && n > 0.45) {
+        return n > 0.78 ? [218, 96, 255, 255] : [142, 36, 198, 255];
+      }
+      var v = 14 + n * 18;
+      return [v + 2, v, v + 6, 255];
+    });
+
+    // 99: GRASS_TOP_GRAY (neutral high-contrast grayscale grass top for biome tinting)
+    fillLayer(buf, 99, function (x, y) {
+      var n = hash2D(x, y, 101);
+      var n2 = hash2D(x >> 1, y >> 1, 107);
+      var v = 196 + (n - 0.5) * 42 + (n2 - 0.5) * 24;
+      if (n > 0.86) v += 18;
+      if (n < 0.12) v -= 22;
+      return [v, v, v, 255];
+    });
+
+    // 100: GRASS_SIDE_OVERLAY (transparent except ragged top grass fringe in neutral grayscale)
+    fillLayer(buf, 100, function () { return [0, 0, 0, 0]; });
+    for (var ogx = 0; ogx < SIZE; ogx++) {
+      var oDepth = overhang[ogx];
+      for (var ogy = 0; ogy < oDepth; ogy++) {
+        var ogn = hash2D(ogx, ogy, 151);
+        var ov = 196 + (ogn - 0.5) * 38 - ogy * 6;
+        setPx(buf, 100, ogx, ogy, ov, ov, ov, 255);
+      }
+    }
+
+    // 101: LEAVES_OAK_GRAY (grayscale leaves with transparent cutout holes for biome tinting)
+    drawLeaves(buf, 101, [118, 118, 118], [182, 182, 182], [238, 238, 238], 1818);
+
+    // 102: CHEST_LATCH (metallic silver clasp for 3D chest latch protrusion)
+    fillLayer(buf, 102, function (x, y) {
+      var n = (hash2D(x, y, 10202) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      if (border) return [82 + n, 86 + n, 92 + n, 255];
+      if (y <= 3) return [236 + n * 0.5, 240 + n * 0.5, 246 + n * 0.5, 255];
+      if (y >= 12) return [118 + n, 122 + n, 128 + n, 255];
+      if (x >= 6 && x <= 9 && y >= 7 && y <= 10) return [56, 58, 64, 255]; // keyhole detail
+      return [184 + n, 188 + n, 196 + n, 255];
+    });
+
+    // =========================================================================
+    // Wave 2 Block Textures (103..203) — OpenVoxel v3 Expansion
+    // =========================================================================
+
+    // 103: ANVIL_TOP (forged charcoal iron top with worn metallic bevel and hammer dings)
+    fillLayer(buf, 103, function (x, y) {
+      var n = (hash2D(x, y, 10301) - 0.5) * 16;
+      var outer = (x === 0 || x === 15 || y === 0 || y === 15);
+      var innerRim = (x === 1 || x === 14 || y === 1 || y === 14);
+      var worn = (x >= 3 && x <= 12 && y >= 2 && y <= 13);
+      var v = 64;
+      if (outer) v = 42;
+      else if (innerRim) v = (x === 1 || y === 1) ? 94 : 52;
+      else if (worn) {
+        var ding = hash2D(x, y, 10319);
+        v = 78 + (ding > 0.85 ? 18 : (ding < 0.14 ? -16 : 0));
+      }
+      return [v + n, v + 2 + n, v + 5 + n, 255];
+    });
+
+    // 104: ANVIL_SIDE (heavy dark iron side with forged step bevels & rivets)
+    fillLayer(buf, 104, function (x, y) {
+      var n = (hash2D(x, y, 10401) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var v = 62;
+      if (border) v = 38;
+      else if (y === 1 || y === 6 || y === 12) v = 90;
+      else if (y === 5 || y === 11) v = 44;
+      else if (y >= 2 && y <= 4) v = 74;
+      else if (y >= 7 && y <= 10) v = 56;
+      else v = 66;
+      if ((y === 3 || y === 13) && (x === 2 || x === 13)) v += 24;
+      return [v + n, v + 2 + n, v + 5 + n, 255];
+    });
+
+    // 105: BREWING_BASE (dark chiseled stone slab base with subtle bottle sockets)
+    fillLayer(buf, 105, function (x, y) {
+      var n = (hash2D(x, y, 10501) - 0.5) * 18;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var d1 = (x - 4) * (x - 4) + (y - 4) * (y - 4);
+      var d2 = (x - 11) * (x - 11) + (y - 4) * (y - 4);
+      var d3 = (x - 8) * (x - 8) + (y - 11) * (y - 11);
+      var v = border ? 62 : 94;
+      if (d1 <= 5 || d2 <= 5 || d3 <= 5) v = 72;
+      if (x === 1 || y === 1) v += 14;
+      return [v + n, v + n, v + 3 + n, 255];
+    });
+
+    // 106: BREWING_STAND (transparent cutout: blaze rod vertical shaft + iron bottle-holder arms)
+    fillLayer(buf, 106, function () { return [0, 0, 0, 0]; });
+    var brewStandArt = [
+      '.......YY.......',
+      '......YOOY......',
+      '......YWWY......',
+      '.....YYOOYY.....',
+      '...MM.YOOY.MM...',
+      '..MLLMYWWYMLLM..',
+      '..M..MYOOYM..M..',
+      '.....MYOOYM.....',
+      '....M.YWWY.M....',
+      '...M..YOOY..M...',
+      '..MM..YOOY..MM..',
+      '..M...YWWY...M..',
+      '......YOOY......',
+      '.....MYOOYM.....',
+      '....MMYOOYMM....',
+      '....MMMMMMMM....'
+    ];
+    var brewStandPal = {
+      Y: [214, 134, 24], O: [248, 188, 42], W: [255, 244, 156],
+      M: [86, 88, 94], L: [134, 138, 146]
+    };
+    for (var bsy = 0; bsy < SIZE; bsy++) {
+      for (var bsx = 0; bsx < SIZE; bsx++) {
+        var bsc = brewStandPal[brewStandArt[bsy].charAt(bsx)];
+        if (bsc) setPx(buf, 106, bsx, bsy, bsc[0], bsc[1], bsc[2], 255);
+      }
+    }
+
+    // 107: NETHER_BRICK (deep maroon-brown running-bond fortress bricks)
+    fillLayer(buf, 107, function (x, y) {
+      var row = y >> 2;
+      var inRowY = y & 3;
+      var ox = (x + (row & 1) * 4) & 15;
+      var inBrickX = ox & 7;
+      var mortar = (inRowY === 3 || inBrickX === 7);
+      var n = (hash2D(x, y, 10707) - 0.5) * 14;
+      if (mortar) return [28 + n * 0.4, 14 + n * 0.3, 18 + n * 0.3, 255];
+      var brickVar = (hash2D(ox >> 3, row, 10719) - 0.5) * 16;
+      var bevel = (inRowY === 0 || inBrickX === 0) ? 10 : ((inRowY === 2 || inBrickX === 6) ? -10 : 0);
+      return [62 + brickVar + bevel + n, 30 + brickVar * 0.5 + bevel * 0.5 + n * 0.5, 36 + brickVar * 0.6 + bevel * 0.5 + n * 0.5, 255];
+    });
+
+    // 108..111: NETHER_WART_0..3 (4 crimson nether wart growth stages on transparent bg)
+    var wartPatterns = [
+      [
+        '................', '................', '................', '................',
+        '................', '................', '................', '................',
+        '................', '................', '................', '................',
+        '....RR....RR....', '...RHR...RHR....', '...DRD...DRD....', '...DDD...DDD....'
+      ],
+      [
+        '................', '................', '................', '................',
+        '................', '................', '................', '................',
+        '................', '...RR.....RR....', '..RHHR...RHHR...', '..RRRR..RRRRR...',
+        '...DRD...DRRD...', '...DDD...DDDD...', '..SDDS..SDDDS...', '..SSSS..SSSSS...'
+      ],
+      [
+        '................', '................', '................', '................',
+        '................', '................', '..RRR....RRR....', '.RHHHR..RHHHR...',
+        '.RRRRR..RRRRR...', '.DRRDR..DRRDR...', '..DDDRR..DDD....', '..SDRHHR.SDD....',
+        '..SSRRRRS.SS....', '..SSDRRD..SS....', '..SSSDDD..SS....', '..SSSSSS..SS....'
+      ],
+      [
+        '................', '................', '..RRRR...RRRR...', '.RHHHHR.RHHHHR..',
+        '.RRRRRR.RRRRRR..', '.DRRRRD.DRRRRD..', '..DDDD...DDDD...', '.RRSSRR.RRSSRR..',
+        'RHHRSRHRHHRSRHR.', 'RRRRSSRRRRSSRRR.', 'DRRDSSDRRDSSDRD.', '.DDDSSS.DDSSDD..',
+        '..SDDSSSSDDSS...', '..SSSSSSSSSSS...', '..SSSSSSSSSSS...', '...SSSSSSSSS....'
+      ]
+    ];
+    var wartPal = {
+      H: [212, 48, 56], R: [158, 22, 32], D: [108, 14, 24], S: [68, 12, 18]
+    };
+    for (var wi = 0; wi < 4; wi++) {
+      var wLayer = 108 + wi;
+      fillLayer(buf, wLayer, function () { return [0, 0, 0, 0]; });
+      var wp = wartPatterns[wi];
+      for (var wy2 = 0; wy2 < SIZE; wy2++) {
+        for (var wx2 = 0; wx2 < SIZE; wx2++) {
+          var wc = wartPal[wp[wy2].charAt(wx2)];
+          if (wc) {
+            var wn = (hash2D(wx2, wy2, 10800 + wi * 31) - 0.5) * 14;
+            setPx(buf, wLayer, wx2, wy2, wc[0] + wn, wc[1] + wn * 0.5, wc[2] + wn * 0.5, 255);
+          }
+        }
+      }
+    }
+
+    // 112: SOUL_SAND (dark chocolate umber soil with recessed eerie screaming faces)
+    fillLayer(buf, 112, function (x, y) {
+      var n = (hash2D(x, y, 11201) - 0.5) * 20;
+      var lump = (hash2D(x >> 1, y >> 1, 11217) - 0.5) * 18;
+      var r = 84 + n + lump;
+      var g = 64 + (n + lump) * 0.8;
+      var b = 52 + (n + lump) * 0.7;
+      // Face 1 (top-left) and Face 2 (bottom-right) hollow eyes & open mouths
+      var eye1 = ((x === 3 || x === 6) && (y === 3 || y === 4));
+      var mouth1 = (x >= 4 && x <= 5 && y >= 6 && y <= 7);
+      var eye2 = ((x === 10 || x === 13) && (y === 10 || y === 11));
+      var mouth2 = (x >= 11 && x <= 12 && y >= 13 && y <= 14);
+      var rim = ((x >= 2 && x <= 7 && y === 2) || (x >= 9 && x <= 14 && y === 9));
+      if (eye1 || mouth1 || eye2 || mouth2) {
+        return [32 + n * 0.3, 24 + n * 0.3, 20 + n * 0.3, 255];
+      }
+      if (rim) { r += 14; g += 11; b += 9; }
+      return [r, g, b, 255];
+    });
+
+    // 113: STONE_BRICKS (dressed gray castle stone bricks with crisp mortar & bevels)
+    fillLayer(buf, 113, function (x, y) {
+      var row = y >> 3;
+      var ly = y & 7;
+      var ox = (x + row * 8) & 15;
+      var lx = ox & 15;
+      var mortar = (ly === 7 || lx === 15 || (row === 0 && x === 7) || (row === 1 && x === 15));
+      // 2 bricks per row (width 8, height 8)
+      var bx = (x + row * 4) & 7;
+      mortar = (ly === 7 || bx === 7);
+      var n = (hash2D(x, y, 11301) - 0.5) * 16;
+      var bVar = (hash2D(((x + row * 4) & 15) >> 3, row, 11321) - 0.5) * 14;
+      if (mortar) return [72 + n * 0.5, 74 + n * 0.5, 78 + n * 0.5, 255];
+      var bevel = (ly === 0 || bx === 0) ? 16 : ((ly === 6 || bx === 6) ? -14 : 0);
+      var v = 124 + bVar + bevel + n;
+      return [v, v + 1, v + 3, 255];
+    });
+
+    // 114: STONE_BRICKS_MOSSY (stone bricks overgrown with creeping green moss)
+    copyLayer(buf, 113, 114);
+    for (var sby = 0; sby < SIZE; sby++) {
+      for (var sbx = 0; sbx < SIZE; sbx++) {
+        var sbPx = getPx(buf, 114, sbx, sby);
+        var mf = hash2D(sbx >> 1, sby >> 1, 11411) * 0.65 + hash2D(sbx, sby, 11423) * 0.35;
+        var nearSeam = (sby === 0 || sby === 7 || sby === 8 || sby === 15 || sbPx[0] < 92);
+        if ((nearSeam && mf > 0.34) || mf > 0.68) {
+          var mn2 = (hash2D(sbx, sby, 11437) - 0.5) * 22;
+          var dk = mf < 0.58;
+          setPx(buf, 114, sbx, sby, (dk ? 56 : 82) + mn2 * 0.6, (dk ? 98 : 138) + mn2, (dk ? 40 : 54) + mn2 * 0.5, 255);
+        }
+      }
+    }
+
+    // 115: STONE_BRICKS_CRACKED (stone bricks with deep jagged fracture lines)
+    copyLayer(buf, 113, 115);
+    var crackCoords = [
+      [2, 1], [3, 2], [3, 3], [4, 4], [5, 4], [6, 5], [6, 6],
+      [11, 2], [10, 3], [10, 4], [9, 5], [12, 3], [13, 4],
+      [4, 9], [5, 10], [5, 11], [6, 12], [7, 13], [8, 13],
+      [12, 10], [11, 11], [11, 12], [10, 13], [13, 11]
+    ];
+    for (var ci = 0; ci < crackCoords.length; ci++) {
+      var ccx = crackCoords[ci][0], ccy = crackCoords[ci][1];
+      setPx(buf, 115, ccx, ccy, 52, 54, 58, 255);
+      if (ccx + 1 < SIZE) {
+        var adj = getPx(buf, 115, ccx + 1, ccy);
+        setPx(buf, 115, ccx + 1, ccy, adj[0] + 18, adj[1] + 18, adj[2] + 18, 255);
+      }
+    }
+
+    // 116: STONE_BRICKS_CHISELED (carved concentric nested square relief pattern)
+    fillLayer(buf, 116, function (x, y) {
+      var d = Math.min(Math.min(x, 15 - x), Math.min(y, 15 - y));
+      var n = (hash2D(x, y, 11601) - 0.5) * 14;
+      var v = 122;
+      if (d === 0 || d === 3 || d === 5) v = 74;
+      else if (d === 1 || d === 4 || d === 6) v = (x <= 7 || y <= 7) ? 148 : 108;
+      else if (d === 2) v = 118;
+      else v = 96;
+      return [v + n, v + 1 + n, v + 3 + n, 255];
+    });
+
+    // 117: IRON_BARS (transparent cutout wrought-iron grate with metallic speculars)
+    fillLayer(buf, 117, function (x, y) {
+      var vBar = (x === 2 || x === 3 || x === 7 || x === 8 || x === 12 || x === 13);
+      var hBar = (y === 2 || y === 3 || y === 12 || y === 13);
+      if (!vBar && !hBar) return [0, 0, 0, 0];
+      var n = (hash2D(x, y, 11701) - 0.5) * 14;
+      var hi = (x === 2 || x === 7 || x === 12 || y === 2 || y === 12);
+      var cross = vBar && hBar;
+      var v = cross ? 156 : (hi ? 132 : 76);
+      return [v + n, v + 4 + n, v + 10 + n, 255];
+    });
+
+    // 118: WITHER_SKULL_FRONT (charred obsidian-black skull face with hollow sockets & teeth)
+    fillLayer(buf, 118, function (x, y) {
+      var n = (hash2D(x, y, 11801) - 0.5) * 14;
+      var v = 46;
+      if (x === 0 || x === 15 || y === 0 || y === 15) v = 28;
+      if (y === 4 && x >= 2 && x <= 13) v = 64; // brow ridge
+      var leftEye = (x >= 2 && x <= 5 && y >= 6 && y <= 9);
+      var rightEye = (x >= 10 && x <= 13 && y >= 6 && y <= 9);
+      var nose = (x >= 7 && x <= 8 && y >= 9 && y <= 11);
+      var mouth = (x >= 3 && x <= 12 && y >= 12 && y <= 14);
+      if (leftEye || rightEye) {
+        if ((x === 3 || x === 4 || x === 11 || x === 12) && y === 7) return [72, 74, 82, 255];
+        return [14, 14, 18, 255];
+      }
+      if (nose) return [18, 18, 22, 255];
+      if (mouth) {
+        var tooth = ((x & 1) === 1 && y === 13);
+        return tooth ? [68 + n * 0.4, 68 + n * 0.4, 74 + n * 0.4, 255] : [16, 16, 20, 255];
+      }
+      return [v + n, v + n, v + 4 + n, 255];
+    });
+
+    // 119: WITHER_SKULL_SIDE (charred obsidian-black skull cranium side & bone cracks)
+    fillLayer(buf, 119, function (x, y) {
+      var n = (hash2D(x, y, 11901) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var crack = ((x === 5 && y >= 4 && y <= 9) || (y === 11 && x >= 3 && x <= 12));
+      var v = border ? 26 : (crack ? 22 : 48);
+      if (y <= 3 && !border) v = 56;
+      return [v + n, v + n, v + 4 + n, 255];
+    });
+
+    // 120: RAIL_STRAIGHT (transparent cutout: 4 oak ties + 2 vertical iron rails)
+    fillLayer(buf, 120, function (x, y) {
+      var rail = (x === 2 || x === 3 || x === 12 || x === 13);
+      var tie = (x >= 1 && x <= 14) && (y === 1 || y === 2 || y === 5 || y === 6 || y === 9 || y === 10 || y === 13 || y === 14);
+      var n = (hash2D(x, y, 12001) - 0.5) * 14;
+      if (rail) {
+        var hi = (x === 2 || x === 12);
+        var bolt = tie && hi;
+        var rv = bolt ? 226 : (hi ? 186 : 114);
+        return [rv + n * 0.6, rv + 4 + n * 0.6, rv + 10 + n * 0.6, 255];
+      }
+      if (tie) {
+        var topEdge = (y === 1 || y === 5 || y === 9 || y === 13);
+        var tr = topEdge ? 148 : 112;
+        var tg = topEdge ? 108 : 78;
+        var tb = topEdge ? 62 : 42;
+        return [tr + n, tg + n * 0.8, tb + n * 0.5, 255];
+      }
+      return [0, 0, 0, 0];
+    });
+
+    // 121: RAIL_CURVED (transparent cutout: quarter-circle curved rail from +Z to +X)
+    fillLayer(buf, 121, function (x, y) {
+      // Center of curvature at corner (15.5, 15.5)
+      var dx = 15.5 - x;
+      var dy = 15.5 - y;
+      var dist = Math.sqrt(dx * dx + dy * dy);
+      var n = (hash2D(x, y, 12101) - 0.5) * 14;
+      var outerRail = (dist >= 12.2 && dist <= 13.8);
+      var innerRail = (dist >= 2.2 && dist <= 3.8);
+      if (outerRail || innerRail) {
+        var hi = (dist >= 12.8 || (dist >= 2.8 && dist <= 3.3));
+        var rv = hi ? 188 : 114;
+        return [rv + n * 0.6, rv + 4 + n * 0.6, rv + 10 + n * 0.6, 255];
+      }
+      var ang = Math.atan2(dy, dx); // 0..pi/2
+      var tieBand = (dist >= 1.5 && dist <= 14.5) && (Math.abs(((ang * 5.2) % 1) - 0.5) < 0.22);
+      if (tieBand) {
+        return [136 + n, 98 + n * 0.8, 56 + n * 0.5, 255];
+      }
+      return [0, 0, 0, 0];
+    });
+
+    // 122: POWERED_RAIL_OFF & 123: POWERED_RAIL_ON (golden side rails + center redstone strip)
+    for (var prOn = 0; prOn <= 1; prOn++) {
+      (function (lit) {
+        var prLayer = 122 + lit;
+        fillLayer(buf, prLayer, function (x, y) {
+          var rail = (x === 2 || x === 3 || x === 12 || x === 13);
+          var wire = (x === 7 || x === 8) && (y >= 1 && y <= 14);
+          var clasp = ((x >= 4 && x <= 6) || (x >= 9 && x <= 11)) && (y === 5 || y === 10);
+          var tie = (x >= 1 && x <= 14) && (y === 1 || y === 2 || y === 5 || y === 6 || y === 9 || y === 10 || y === 13 || y === 14);
+          var n = (hash2D(x, y, 12201 + lit * 53) - 0.5) * 14;
+          if (rail) {
+            var hi = (x === 2 || x === 12);
+            if (lit) {
+              return [hi ? 255 : 214, hi ? 232 : 168, hi ? 104 : 46, 255];
+            }
+            return [hi ? 228 : 168, hi ? 186 : 128, hi ? 56 : 32, 255];
+          }
+          if (wire) {
+            if (lit) {
+              var hot = (y % 3 === 0);
+              return [255, hot ? 168 : 54, hot ? 112 : 34, 255];
+            }
+            return [102 + n * 0.4, 22, 20, 255];
+          }
+          if (clasp) {
+            return [138 + n * 0.5, 142 + n * 0.5, 150 + n * 0.5, 255];
+          }
+          if (tie) {
+            return [134 + n, 96 + n * 0.8, 54 + n * 0.5, 255];
+          }
+          return [0, 0, 0, 0];
+        });
+      })(prOn);
+    }
+
+    // 124: PISTON_TOP (oak plank pushing face with corner iron brackets & central iron collar)
+    drawPlanks(buf, 124, [168, 130, 76], [116, 84, 46], [198, 158, 100], 12401);
+    for (var pty = 0; pty < SIZE; pty++) {
+      for (var ptx = 0; ptx < SIZE; ptx++) {
+        var border124 = (ptx === 0 || ptx === 15 || pty === 0 || pty === 15);
+        var corner124 = ((ptx <= 2 || ptx >= 13) && (pty <= 2 || pty >= 13));
+        var centerBox = (ptx >= 6 && ptx <= 9 && pty >= 6 && pty <= 9);
+        if (border124) setPx(buf, 124, ptx, pty, 102, 74, 40, 255);
+        if (corner124) {
+          var cn = (hash2D(ptx, pty, 12419) - 0.5) * 14;
+          setPx(buf, 124, ptx, pty, 126 + cn, 130 + cn, 136 + cn, 255);
+        }
+        if (centerBox) {
+          var isEdge = (ptx === 6 || ptx === 9 || pty === 6 || pty === 9);
+          setPx(buf, 124, ptx, pty, isEdge ? 104 : 152, isEdge ? 108 : 156, isEdge ? 114 : 162, 255);
+        }
+      }
+    }
+
+    // 125: PISTON_TOP_STICKY (piston top splattered with vibrant lime-green slime)
+    copyLayer(buf, 124, 125);
+    var slimeArt = [
+      '................',
+      '................',
+      '....DDDDD.......',
+      '...DMMMMMD..DD..',
+      '..DMLMMMMMD.DMD.',
+      '..DMLMMMMMMDMDD.',
+      '...DMMMMMMMMMD..',
+      '..DDMMMMMMMMMD..',
+      '.DMLMMMMMMMMD...',
+      '.DMMMMMMMMMMDD..',
+      '..DMMMMMMMMMLMD.',
+      '...DMMMMDMMMMD..',
+      '....DDDD..DDD...',
+      '.....D..........',
+      '................',
+      '................'
+    ];
+    var slimePal = { D: [76, 144, 52], M: [124, 206, 86], L: [176, 244, 134] };
+    for (var sly = 0; sly < SIZE; sly++) {
+      for (var slx = 0; slx < SIZE; slx++) {
+        var slc = slimePal[slimeArt[sly].charAt(slx)];
+        if (slc) setPx(buf, 125, slx, sly, slc[0], slc[1], slc[2], 255);
+      }
+    }
+
+    // 126: PISTON_SIDE (top oak head y=0..3, iron strap y=4..5, cobblestone housing y=6..15)
+    fillLayer(buf, 126, function (x, y) {
+      var n = (hash2D(x, y, 12601) - 0.5) * 16;
+      if (y <= 3) {
+        var seam = (y === 3 || x === 0 || x === 15);
+        var r = seam ? 114 : 168;
+        var g = seam ? 82 : 130;
+        var b = seam ? 44 : 76;
+        return [r + n, g + n * 0.8, b + n * 0.6, 255];
+      }
+      if (y === 4 || y === 5) {
+        var rivet = (y === 4 && (x === 2 || x === 7 || x === 8 || x === 13));
+        var iv = rivet ? 176 : (y === 4 ? 114 : 78);
+        return [iv + n * 0.5, iv + 2 + n * 0.5, iv + 6 + n * 0.5, 255];
+      }
+      var border = (x === 0 || x === 15 || y === 15);
+      var cob = hash2D(x >> 1, y >> 1, 12617);
+      var v = border ? 72 : (112 + (cob - 0.5) * 32 + n);
+      if (x === 7 || x === 8) v -= 14; // center mechanical seam
+      return [v, v + 1, v + 3, 255];
+    });
+
+    // 127: PISTON_BOTTOM (stone housing backplate with iron rim & center nut)
+    copyLayer(buf, 4, 127);
+    for (var pby = 0; pby < SIZE; pby++) {
+      for (var pbx = 0; pbx < SIZE; pbx++) {
+        var rim = (pbx <= 1 || pbx >= 14 || pby <= 1 || pby >= 14);
+        var nut = (pbx >= 6 && pbx <= 9 && pby >= 6 && pby <= 9);
+        if (rim) {
+          var v127 = (pbx === 0 || pbx === 15 || pby === 0 || pby === 15) ? 62 : 98;
+          setPx(buf, 127, pbx, pby, v127, v127 + 2, v127 + 5, 255);
+        } else if (nut) {
+          var inner = (pbx >= 7 && pbx <= 8 && pby >= 7 && pby <= 8);
+          setPx(buf, 127, pbx, pby, inner ? 54 : 134, inner ? 56 : 138, inner ? 60 : 144, 255);
+        }
+      }
+    }
+
+    // 128: PISTON_INNER (recessed dark cavity shown when piston extends)
+    fillLayer(buf, 128, function (x, y) {
+      var n = (hash2D(x, y, 12801) - 0.5) * 14;
+      var rim = (x <= 1 || x >= 14 || y <= 1 || y >= 14);
+      var hole = (x >= 6 && x <= 9 && y >= 6 && y <= 9);
+      if (rim) return [96 + n * 0.6, 98 + n * 0.6, 104 + n * 0.6, 255];
+      if (hole) return [134 + n * 0.5, 96 + n * 0.4, 54 + n * 0.3, 255];
+      return [54 + n, 52 + n, 56 + n, 255];
+    });
+
+    // 129: REPEATER_OFF & 130: REPEATER_ON (smooth stone slab w/ directional redstone arrow)
+    for (var rpOn = 0; rpOn <= 1; rpOn++) {
+      (function (lit) {
+        var rpLayer = 129 + lit;
+        fillLayer(buf, rpLayer, function (x, y) {
+          var n = (hash2D(x, y, 12901 + lit * 41) - 0.5) * 10;
+          var border = (x === 0 || x === 15 || y === 0 || y === 15);
+          var groove = (x === 7 || x === 8) && (y >= 2 && y <= 13);
+          var arrowHead = (y === 4 && x >= 5 && x <= 10) || (y === 3 && x >= 6 && x <= 9) || (y === 2 && (x === 7 || x === 8));
+          var socket = (x >= 6 && x <= 9 && (y === 12 || y === 13 || y === 5 || y === 6));
+          if (groove || arrowHead) {
+            if (lit) return [248, 48 + (arrowHead ? 42 : 0), 32, 255];
+            return [102 + n * 0.4, 24, 24, 255];
+          }
+          if (socket) return [84 + n, 86 + n, 90 + n, 255];
+          var v = border ? 114 : 158;
+          return [v + n, v + n, v + 3 + n, 255];
+        });
+      })(rpOn);
+    }
+
+    // 131: ENDER_CHEST_FRONT, 132: ENDER_CHEST_SIDE, 133: ENDER_CHEST_TOP
+    fillLayer(buf, 131, function (x, y) {
+      var n = (hash2D(x, y, 13101) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var lidSeam = (y === 5);
+      var latch = (x >= 6 && x <= 9 && y >= 4 && y <= 8);
+      if (latch) {
+        var eye = (x >= 7 && x <= 8 && y >= 5 && y <= 7);
+        if (eye) return (y === 6 ? [156, 255, 224, 255] : [48, 178, 152, 255]);
+        return [24, 28, 36, 255];
+      }
+      if (border || lidSeam) return [12 + n * 0.3, 24 + n * 0.3, 28 + n * 0.3, 255];
+      var glow = hash2D(x >> 1, y >> 1, 13127);
+      if (glow > 0.84) return [48, 136, 128, 255];
+      return [22 + n * 0.6, 48 + n * 0.8, 52 + n * 0.8, 255];
+    });
+    fillLayer(buf, 132, function (x, y) {
+      var n = (hash2D(x, y, 13201) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15 || y === 5);
+      if (border) return [12 + n * 0.3, 24 + n * 0.3, 28 + n * 0.3, 255];
+      var glow = hash2D(x >> 1, y >> 1, 13219);
+      if (glow > 0.86) return [44, 124, 118, 255];
+      return [22 + n * 0.6, 46 + n * 0.8, 50 + n * 0.8, 255];
+    });
+    fillLayer(buf, 133, function (x, y) {
+      var n = (hash2D(x, y, 13301) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var innerRim = (x === 2 || x === 13 || y === 2 || y === 13) && (x >= 2 && x <= 13 && y >= 2 && y <= 13);
+      if (border) return [12, 24, 28, 255];
+      if (innerRim) return [36 + n * 0.5, 76 + n * 0.6, 78 + n * 0.6, 255];
+      var rune = ((x === 4 || x === 11) && (y === 4 || y === 11));
+      if (rune) return [84, 212, 188, 255];
+      return [22 + n * 0.6, 48 + n * 0.8, 52 + n * 0.8, 255];
+    });
+
+    // 134: JUKEBOX_TOP (dark mahogany wood top with crisp central vinyl record slot)
+    fillLayer(buf, 134, function (x, y) {
+      var n = (hash2D(x, y, 13401) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var trim = (x === 1 || x === 14 || y === 1 || y === 14);
+      var slot = (x === 7 || x === 8) && (y >= 4 && y <= 11);
+      var slotBevel = (x >= 6 && x <= 9 && y >= 3 && y <= 12) && !slot;
+      if (slot) return [14, 10, 12, 255];
+      if (slotBevel) return [64 + n * 0.5, 36 + n * 0.4, 22 + n * 0.3, 255];
+      if (border) return [58 + n * 0.5, 32 + n * 0.4, 18 + n * 0.3, 255];
+      if (trim) return [138 + n, 88 + n * 0.8, 56 + n * 0.6, 255];
+      var grain = (hash2D(x >> 2, y, 13417) - 0.5) * 14;
+      return [116 + grain + n, 70 + (grain + n) * 0.7, 44 + (grain + n) * 0.5, 255];
+    });
+
+    // 135: JUKEBOX_SIDE (rich mahogany speaker-cabinet wood siding with beveled frame)
+    fillLayer(buf, 135, function (x, y) {
+      var n = (hash2D(x, y, 13501) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var seam = (y === 4 || y === 8 || y === 12);
+      var grain = (hash2D(x >> 1, y, 13513) - 0.5) * 16;
+      if (border) return [58 + n * 0.5, 32 + n * 0.4, 18 + n * 0.3, 255];
+      if (seam) return [78 + n * 0.6, 44 + n * 0.5, 26 + n * 0.4, 255];
+      return [114 + grain + n, 68 + (grain + n) * 0.7, 42 + (grain + n) * 0.5, 255];
+    });
+
+    // 136: NOTE_BLOCK (warm acoustic hardwood panel with diamond resonance lattice)
+    fillLayer(buf, 136, function (x, y) {
+      var n = (hash2D(x, y, 13601) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var dx = Math.abs(x - 7.5);
+      var dy = Math.abs(y - 7.5);
+      var diamond = (dx + dy <= 4.2 && dx + dy >= 2.8);
+      var core = (dx + dy < 2.2);
+      if (border) return [64 + n * 0.5, 36 + n * 0.4, 22 + n * 0.3, 255];
+      if (diamond) return [72 + n * 0.5, 40 + n * 0.4, 26 + n * 0.3, 255];
+      if (core) return [92 + n * 0.6, 54 + n * 0.5, 36 + n * 0.4, 255];
+      var slat = ((y & 3) === 0) ? -12 : 0;
+      return [126 + slat + n, 76 + slat * 0.7 + n * 0.7, 50 + slat * 0.5 + n * 0.5, 255];
+    });
+
+    // 137: LANTERN_SIDE (wrought-iron cage enclosing warm glowing candle glass)
+    fillLayer(buf, 137, function (x, y) {
+      var n = (hash2D(x, y, 13701) - 0.5) * 12;
+      var iron = (y <= 2 || y >= 13 || x <= 2 || x >= 13);
+      if (iron) {
+        var hi = (x === 2 || y === 2);
+        var iv = hi ? 84 : 50;
+        return [iv + n, iv + 4 + n, iv + 12 + n, 255];
+      }
+      var dist = Math.sqrt((x - 7.5) * (x - 7.5) + (y - 7.5) * (y - 7.5));
+      if (dist < 2.3) return [255, 248, 204, 255];
+      if (dist < 4.2) return [255, 212, 98, 255];
+      return [238 + n, 152 + n, 44, 255];
+    });
+
+    // 138: LANTERN_TOP (dark iron cap with raised collar & corner glow)
+    fillLayer(buf, 138, function (x, y) {
+      var n = (hash2D(x, y, 13801) - 0.5) * 12;
+      var outer = (x <= 1 || x >= 14 || y <= 1 || y >= 14);
+      var collar = (x >= 5 && x <= 10 && y >= 5 && y <= 10);
+      var ring = collar && (x === 5 || x === 10 || y === 5 || y === 10);
+      if (ring) return [96 + n, 102 + n, 114 + n, 255];
+      if (collar) return [42 + n, 46 + n, 54 + n, 255];
+      var iv = outer ? 44 : 68;
+      return [iv + n, iv + 4 + n, iv + 12 + n, 255];
+    });
+
+    // 139: CAMPFIRE_LOG (oak bark charred into glowing orange embers along inner edge)
+    fillLayer(buf, 139, function (x, y) {
+      var n = (hash2D(x, y, 13901) - 0.5) * 18;
+      if (x >= 11) {
+        var ember = hash2D(x, y, 13919);
+        if (ember > 0.62) return [248, 118 + ember * 80, 26, 255];
+        return [38 + n * 0.4, 30 + n * 0.4, 28 + n * 0.4, 255];
+      }
+      var streak = (hash2D(x, y >> 1, 13931) - 0.5) * 26;
+      return [102 + streak + n, 74 + (streak + n) * 0.8, 44 + (streak + n) * 0.6, 255];
+    });
+
+    // 140: CAMPFIRE_FIRE (transparent cutout vivid roaring campfire flames)
+    fillLayer(buf, 140, function () { return [0, 0, 0, 0]; });
+    var campFireArt = [
+      '................',
+      '........O.......',
+      '....O..OFO......',
+      '...OFO.OFO..O...',
+      '...OFOOYYO.OFO..',
+      '..OFOYYYYOOYFO..',
+      '..OYYYYWYYYYFO..',
+      '.OFOYYWWWYOYFO..',
+      '.OYYYWWRWWYYYO..',
+      '.OYYWWWWWYYYYO..',
+      '.OYYYYWWWWYYYO..',
+      '..OYYWWWWWWYO...',
+      '..OYYYYWWYYYO...',
+      '...OYYYYYYYO....',
+      '....OFOOOFO.....',
+      '.....OOOOO......'
+    ];
+    var campFirePal = {
+      O: [218, 62, 18], F: [248, 128, 22], Y: [255, 206, 48], W: [255, 250, 194], R: [255, 162, 34]
+    };
+    for (var cfy = 0; cfy < SIZE; cfy++) {
+      for (var cfx = 0; cfx < SIZE; cfx++) {
+        var cfc = campFirePal[campFireArt[cfy].charAt(cfx)];
+        if (cfc) setPx(buf, 140, cfx, cfy, cfc[0], cfc[1], cfc[2], 255);
+      }
+    }
+
+    // 141: CAMPFIRE_ASH (charred ash bed with bright glowing embers)
+    fillLayer(buf, 141, function (x, y) {
+      var n = hash2D(x, y, 14101);
+      var emb = hash2D(x >> 1, y >> 1, 14117);
+      if (emb > 0.72 && n > 0.42) {
+        return n > 0.78 ? [255, 198, 64, 255] : [236, 86, 22, 255];
+      }
+      var v = 38 + n * 28;
+      return [v + 2, v, v + 2, 255];
+    });
+
+    // 142: OAK_TRAPDOOR (oak plank grid with 2x2 transparent cutout windows & iron hinges)
+    fillLayer(buf, 142, function (x, y) {
+      var winX = (x >= 3 && x <= 5) || (x >= 10 && x <= 12);
+      var winY = (y >= 3 && y <= 5) || (y >= 10 && y <= 12);
+      if (winX && winY) return [0, 0, 0, 0];
+      var n = (hash2D(x, y, 14201) - 0.5) * 14;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var hinge = (y === 1 && (x === 3 || x === 4 || x === 11 || x === 12));
+      var handle = (y === 13 && x >= 6 && x <= 9);
+      if (hinge || handle) return [124 + n * 0.5, 128 + n * 0.5, 136 + n * 0.5, 255];
+      var grain = (hash2D(x >> 1, y, 14217) - 0.5) * 16;
+      var r = border ? 104 : 168 + grain;
+      var g = border ? 74 : 128 + grain * 0.8;
+      var b = border ? 40 : 74 + grain * 0.5;
+      return [r + n, g + n * 0.8, b + n * 0.5, 255];
+    });
+
+    // 143: OAK_SIGN (clean warm oak board planks for readable sign text)
+    fillLayer(buf, 143, function (x, y) {
+      var n = (hash2D(x, y, 14301) - 0.5) * 10;
+      var border = (x === 0 || x === 15 || y === 0 || y === 15);
+      var seam = (y === 5 || y === 10);
+      var grain = (hash2D(x >> 2, y, 14319) - 0.5) * 10;
+      var r = border ? 116 : (seam ? 142 : 178 + grain);
+      var g = border ? 84 : (seam ? 106 : 138 + grain * 0.8);
+      var b = border ? 48 : (seam ? 62 : 84 + grain * 0.6);
+      return [r + n, g + n * 0.8, b + n * 0.5, 255];
+    });
+
+    // 144: LILY_PAD (transparent cutout: classic green floating lily pad with V-notch & veins)
+    fillLayer(buf, 144, function (x, y) {
+      var dx = x - 7.5;
+      var dy = y - 7.5;
+      var r = Math.sqrt(dx * dx + dy * dy);
+      if (r > 6.8) return [0, 0, 0, 0];
+      // V-notch on right (+x) side
+      if (dx > 0.5 && Math.abs(dy) < dx * 0.52) return [0, 0, 0, 0];
+      var n = (hash2D(x, y, 14401) - 0.5) * 16;
+      var edge = (r > 5.7);
+      var ang = Math.atan2(dy, dx);
+      var vein = (Math.abs(Math.sin(ang * 4.0)) < 0.14 && r > 1.2 && r < 5.6);
+      if (edge) return [32 + n * 0.5, 86 + n * 0.6, 34 + n * 0.4, 255];
+      if (vein) return [82 + n * 0.6, 162 + n * 0.8, 66 + n * 0.5, 255];
+      return [48 + n * 0.6, 126 + n, 46 + n * 0.5, 255];
+    });
+
+    // 145: BAMBOO_STALK (vibrant green culm with pale segment nodes)
+    fillLayer(buf, 145, function (x, y) {
+      var n = (hash2D(x, y, 14501) - 0.5) * 14;
+      var node = (y === 4 || y === 12);
+      var nodeShad = (y === 5 || y === 13);
+      var edge = (x <= 1 || x >= 14);
+      var hi = (x >= 4 && x <= 7);
+      if (node) return [172 + n * 0.6, 214 + n * 0.6, 98 + n * 0.5, 255];
+      if (nodeShad) return [68 + n * 0.5, 114 + n * 0.6, 32 + n * 0.4, 255];
+      var r = edge ? 68 : (hi ? 136 : 102);
+      var g = edge ? 116 : (hi ? 196 : 162);
+      var b = edge ? 30 : (hi ? 62 : 44);
+      return [r + n, g + n, b + n * 0.5, 255];
+    });
+
+    // 146: BAMBOO_LEAVES (transparent cutout graceful diagonal bamboo foliage sprays)
+    fillLayer(buf, 146, function () { return [0, 0, 0, 0]; });
+    var bamLeafArt = [
+      '................',
+      '..LL........LL..',
+      '.LMMLL....LLMML.',
+      '..DDMML..LMMDD..',
+      '....DDMLLMMDD...',
+      '....LLMMMMLL....',
+      '..LLMMMDDMMMLL..',
+      '.LMMDD.MM.DDMML.',
+      '..DD..LMMML..DD.',
+      '....LLMMDMML....',
+      '..LLMMM..MMMLL..',
+      '.LMMDD....DDMML.',
+      '..DD...MM...DD..',
+      '.......MM.......',
+      '................',
+      '................'
+    ];
+    var bamLeafPal = { L: [154, 214, 78], M: [102, 168, 48], D: [64, 118, 32] };
+    for (var bly = 0; bly < SIZE; bly++) {
+      for (var blx = 0; blx < SIZE; blx++) {
+        var blc = bamLeafPal[bamLeafArt[bly].charAt(blx)];
+        if (blc) setPx(buf, 146, blx, bly, blc[0], blc[1], blc[2], 255);
+      }
+    }
+
+    // 147: SOUL_FIRE (transparent cutout luminous cyan-turquoise ghostly soul flame)
+    fillLayer(buf, 147, function () { return [0, 0, 0, 0]; });
+    var soulFireArt = [
+      '................',
+      '.......C........',
+      '...C..CTC....C..',
+      '..CTC.CTC...CT..',
+      '..CTCTTBT..CTC..',
+      '.CTTBTTBT.CTTBC.',
+      '.CTBBBBTTCTBBTC.',
+      '.CTBBWBBBBWBBTC.',
+      'CTBBWWBBBBWWBBTC',
+      'CTBWWWBBBBWWWBTC',
+      'CTBWWWWBBWWWWBTC',
+      'CTBWWWWWWWWWWBTC',
+      'CTTBBBBWWBBBBTTC',
+      '.CTBBBBWWBBBBTC.',
+      '..CTTTTBBTTTTC..',
+      '...CCCCCCCCCC...'
+    ];
+    var soulFirePal = {
+      C: [26, 138, 178], T: [52, 206, 232], B: [118, 244, 255], W: [224, 255, 255]
+    };
+    for (var sfy = 0; sfy < SIZE; sfy++) {
+      for (var sfx = 0; sfx < SIZE; sfx++) {
+        var sfc = soulFirePal[soulFireArt[sfy].charAt(sfx)];
+        if (sfc) setPx(buf, 147, sfx, sfy, sfc[0], sfc[1], sfc[2], 255);
+      }
+    }
+
+    // 148..151: JUNGLE_LOG_SIDE, JUNGLE_LOG_TOP, JUNGLE_PLANKS, JUNGLE_LEAVES_GRAY
+    fillLayer(buf, 148, function (x, y) {
+      var hStreak = hash2D(x >> 2, y, 14801);
+      var fine = hash2D(x, y, 14817);
+      var moss = hash2D(x >> 1, y >> 1, 14833);
+      var r = 98 + (hStreak - 0.5) * 30 + (fine - 0.5) * 16;
+      var g = 78 + (hStreak - 0.5) * 24 + (fine - 0.5) * 14;
+      var b = 46 + (hStreak - 0.5) * 16 + (fine - 0.5) * 10;
+      if (moss > 0.72 && fine > 0.4) { r -= 16; g += 22; b -= 8; } // mossy jungle bark flecks
+      return [r, g, b, 255];
+    });
+    drawLogTop(buf, 149, [84, 68, 38], [176, 132, 96], [148, 108, 76], 14901);
+    drawPlanks(buf, 150, [166, 118, 86], [114, 78, 52], [194, 146, 110], 15001);
+    drawLeaves(buf, 151, [112, 112, 112], [182, 182, 182], [242, 242, 242], 15101);
+
+    // 152: MELON_SIDE (classic striped lime & dark-green watermelon rind)
+    fillLayer(buf, 152, function (x, y) {
+      var n = (hash2D(x, y, 15201) - 0.5) * 18;
+      var wobble = (hash2D(x, y >> 1, 15219) > 0.65) ? 1 : 0;
+      var stripe = ((x + wobble) & 3) === 0;
+      if (stripe) return [52 + n * 0.7, 98 + n, 28 + n * 0.5, 255];
+      var hi = ((x & 3) === 2);
+      return [(hi ? 148 : 122) + n, (hi ? 188 : 162) + n, (hi ? 48 : 40) + n * 0.5, 255];
+    });
+
+    // 153: MELON_TOP (radial sunburst melon rind with central stem scar)
+    fillLayer(buf, 153, function (x, y) {
+      var dx = x - 7.5;
+      var dy = y - 7.5;
+      var dist = Math.sqrt(dx * dx + dy * dy);
+      var n = (hash2D(x, y, 15301) - 0.5) * 16;
+      if (dist < 1.6) return [82 + n * 0.5, 76 + n * 0.5, 42 + n * 0.4, 255];
+      var ang = Math.atan2(dy, dx);
+      var ray = (Math.sin(ang * 8.0) > 0.35);
+      if (ray) return [54 + n * 0.7, 102 + n, 30 + n * 0.5, 255];
+      return [132 + n, 174 + n, 44 + n * 0.5, 255];
+    });
+
+    // 154..157: ACACIA_LOG_SIDE, ACACIA_LOG_TOP, ACACIA_PLANKS, ACACIA_LEAVES_GRAY
+    drawLogSide(buf, 154, [104, 98, 92], [66, 60, 56], [136, 130, 122], 15401, false);
+    drawLogTop(buf, 155, [96, 90, 84], [178, 94, 52], [148, 74, 38], 15501);
+    drawPlanks(buf, 156, [174, 94, 52], [122, 62, 32], [206, 118, 70], 15601);
+    drawLeaves(buf, 157, [118, 118, 118], [184, 184, 184], [240, 240, 240], 15701);
+
+    // 158..165: TERRACOTTA_0..7 (Plain, Orange, Red, Yellow, Brown, White, LightGray, DarkTerracotta)
+    var terraCols = [
+      [152, 94, 68],   // 158: Plain
+      [162, 84, 38],   // 159: Orange
+      [144, 62, 48],   // 160: Red
+      [186, 134, 38],  // 161: Yellow
+      [84, 54, 38],    // 162: Brown
+      [210, 178, 162], // 163: White
+      [136, 108, 98],  // 164: LightGray
+      [62, 40, 36]     // 165: DarkTerracotta
+    ];
+    for (var ti = 0; ti < terraCols.length; ti++) {
+      (function (idx, col) {
+        fillLayer(buf, 158 + idx, function (x, y) {
+          var band = (hash2D(x >> 2, y, 15800 + idx * 37) - 0.5) * 10;
+          var fine = (hash2D(x, y, 15819 + idx * 37) - 0.5) * 10;
+          var d = band + fine;
+          return [col[0] + d, col[1] + d * 0.85, col[2] + d * 0.75, 255];
+        });
+      })(ti, terraCols[ti]);
+    }
+
+    // 166: RED_SAND (rust-orange mesa desert sand)
+    fillLayer(buf, 166, function (x, y) {
+      var n = (hash2D(x, y, 16601) - 0.5) * 24;
+      var ripple = Math.sin((x * 0.45 + y * 0.85)) * 7;
+      var d = n + ripple;
+      return [192 + d, 104 + d * 0.75, 42 + d * 0.5, 255];
+    });
+
+    // 167..170: CHERRY_LOG_SIDE, CHERRY_LOG_TOP, CHERRY_PLANKS, CHERRY_LEAVES
+    fillLayer(buf, 167, function (x, y) {
+      var n = (hash2D(x, y, 16701) - 0.5) * 14;
+      var vGrain = (hash2D(x, y >> 2, 16717) - 0.5) * 16;
+      // Pale horizontal lenticel dashes characteristic of cherry bark
+      var dash = ((y % 4 === 1) && ((x + (y * 3)) % 7 < 3));
+      if (dash) return [124 + n * 0.6, 94 + n * 0.5, 106 + n * 0.5, 255];
+      return [62 + vGrain + n, 40 + (vGrain + n) * 0.7, 52 + (vGrain + n) * 0.8, 255];
+    });
+    drawLogTop(buf, 168, [58, 38, 48], [234, 174, 182], [208, 142, 154], 16801);
+    drawPlanks(buf, 169, [228, 176, 184], [182, 130, 140], [248, 206, 212], 16901);
+    // 170: CHERRY_LEAVES (fixed blossom pink, NO biome green tint!)
+    drawLeaves(buf, 170, [206, 114, 146], [242, 162, 190], [255, 216, 232], 17001);
+    // Accent tiny cherry blossom petals on solid leaf pixels
+    for (var cly = 0; cly < SIZE; cly++) {
+      for (var clx = 0; clx < SIZE; clx++) {
+        var clPx = getPx(buf, 170, clx, cly);
+        if (clPx[3] > 0 && hash2D(clx, cly, 17077) > 0.88) {
+          setPx(buf, 170, clx, cly, 255, 240, 246, 255);
+        }
+      }
+    }
+
+    // 171..177: CRIMSON_NYLIUM_TOP/SIDE, CRIMSON_STEM_SIDE/TOP, CRIMSON_PLANKS, CRIMSON_WART_BLOCK, SHROOMLIGHT
+    fillLayer(buf, 171, function (x, y) {
+      var n = hash2D(x, y, 17101);
+      var clump = hash2D(x >> 1, y >> 1, 17119);
+      if (clump > 0.76 && n > 0.5) return [184, 52, 56, 255];
+      if (clump < 0.22) return [92, 22, 30, 255];
+      return [136 + (n - 0.5) * 28, 34 + (n - 0.5) * 14, 42 + (n - 0.5) * 16, 255];
+    });
+    copyLayer(buf, 65, 172);
+    for (var cnx = 0; cnx < SIZE; cnx++) {
+      var cnDepth = 3 + Math.floor(hash2D(cnx, 0, 17211) * 3.4);
+      for (var cny = 0; cny < cnDepth; cny++) {
+        var cnn = (hash2D(cnx, cny, 17229) - 0.5) * 24;
+        setPx(buf, 172, cnx, cny, 142 + cnn, 34 + cnn * 0.5, 42 + cnn * 0.5, 255);
+      }
+    }
+    fillLayer(buf, 173, function (x, y) {
+      var n = (hash2D(x, y, 17301) - 0.5) * 14;
+      var vein = ((x + ((y >> 2) & 1)) % 4 === 0);
+      if (vein) return [158 + n, 44 + n * 0.5, 82 + n * 0.7, 255];
+      var dark = (x % 4 === 2);
+      return [(dark ? 68 : 96) + n, (dark ? 26 : 38) + n * 0.5, (dark ? 42 : 58) + n * 0.6, 255];
+    });
+    drawLogTop(buf, 174, [76, 28, 46], [142, 54, 78], [98, 36, 54], 17401);
+    drawPlanks(buf, 175, [114, 52, 78], [74, 30, 50], [148, 72, 104], 17501);
+    fillLayer(buf, 176, function (x, y) {
+      var n = hash2D(x, y, 17601);
+      var bump = hash2D(x >> 1, y >> 1, 17619);
+      var d = (n - 0.5) * 26 + (bump - 0.5) * 30;
+      if (bump > 0.78) return [168 + d * 0.5, 32 + d * 0.3, 42 + d * 0.3, 255];
+      return [122 + d, 18 + d * 0.3, 26 + d * 0.4, 255];
+    });
+    fillLayer(buf, 177, function (x, y) {
+      var n = hash2D(x, y, 17701);
+      var pore = hash2D(x >> 1, y >> 1, 17719);
+      if (pore > 0.68 && n > 0.35) return [255, 238 - (1 - n) * 40, 152, 255];
+      if (pore < 0.24) return [192 + n * 24, 82 + n * 20, 26, 255];
+      return [244 + (n - 0.5) * 22, 156 + (n - 0.5) * 26, 52 + (n - 0.5) * 18, 255];
+    });
+
+    // 178..183: WARPED_NYLIUM_TOP/SIDE, WARPED_STEM_SIDE/TOP, WARPED_PLANKS, WARPED_WART_BLOCK
+    fillLayer(buf, 178, function (x, y) {
+      var n = hash2D(x, y, 17801);
+      var clump = hash2D(x >> 1, y >> 1, 17819);
+      if (clump > 0.76 && n > 0.5) return [54, 178, 162, 255];
+      if (clump < 0.22) return [26, 84, 88, 255];
+      return [34 + (n - 0.5) * 18, 128 + (n - 0.5) * 28, 120 + (n - 0.5) * 24, 255];
+    });
+    copyLayer(buf, 65, 179);
+    for (var wnx = 0; wnx < SIZE; wnx++) {
+      var wnDepth = 3 + Math.floor(hash2D(wnx, 0, 17911) * 3.4);
+      for (var wny = 0; wny < wnDepth; wny++) {
+        var wnn = (hash2D(wnx, wny, 17929) - 0.5) * 22;
+        setPx(buf, 179, wnx, wny, 36 + wnn * 0.5, 134 + wnn, 124 + wnn, 255);
+      }
+    }
+    fillLayer(buf, 180, function (x, y) {
+      var n = (hash2D(x, y, 18001) - 0.5) * 14;
+      var vein = ((x + ((y >> 2) & 1)) % 4 === 0);
+      if (vein) return [42 + n * 0.6, 162 + n, 156 + n, 255];
+      var dark = (x % 4 === 2);
+      return [(dark ? 32 : 46) + n * 0.6, (dark ? 54 : 78) + n * 0.8, (dark ? 64 : 88) + n * 0.8, 255];
+    });
+    drawLogTop(buf, 181, [34, 58, 66], [46, 132, 128], [34, 86, 92], 18101);
+    drawPlanks(buf, 182, [44, 114, 110], [28, 76, 74], [68, 152, 146], 18201);
+    fillLayer(buf, 183, function (x, y) {
+      var n = hash2D(x, y, 18301);
+      var bump = hash2D(x >> 1, y >> 1, 18319);
+      var d = (n - 0.5) * 24 + (bump - 0.5) * 28;
+      if (bump > 0.78) return [44 + d * 0.4, 172 + d * 0.6, 158 + d * 0.6, 255];
+      return [22 + d * 0.4, 126 + d, 122 + d, 255];
+    });
+
+    // 184..185: BASALT_SIDE, BASALT_TOP (volcanic dark fluted columns)
+    fillLayer(buf, 184, function (x, y) {
+      var n = (hash2D(x, y, 18401) - 0.5) * 14;
+      var colMod = x & 3;
+      var groove = (colMod === 0);
+      var ridge = (colMod === 2);
+      var v = groove ? 48 : (ridge ? 92 : 70);
+      v += (hash2D(x, y >> 2, 18419) - 0.5) * 14 + n;
+      return [v, v, v + 7, 255];
+    });
+    fillLayer(buf, 185, function (x, y) {
+      var n = (hash2D(x, y, 18501) - 0.5) * 14;
+      var d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+      var ring = (Math.floor(d) & 1) === 0;
+      var v = ring ? 84 : 60;
+      if (d > 6.5) v = 46;
+      return [v + n, v + n, v + 6 + n, 255];
+    });
+
+    // 186..192: Colored Wool (WOOL_RED, BLUE, GREEN, YELLOW, BLACK, PURPLE, CYAN)
+    var woolCols = [
+      [176, 46, 38],   // 186: WOOL_RED
+      [58, 72, 174],   // 187: WOOL_BLUE
+      [88, 126, 42],   // 188: WOOL_GREEN
+      [238, 200, 44],  // 189: WOOL_YELLOW
+      [34, 34, 40],    // 190: WOOL_BLACK
+      [134, 52, 184],  // 191: WOOL_PURPLE
+      [30, 146, 158]   // 192: WOOL_CYAN
+    ];
+    for (var wci = 0; wci < woolCols.length; wci++) {
+      (function (idx, col) {
+        fillLayer(buf, 186 + idx, function (x, y) {
+          var weave = ((x & 1) === (y & 1)) ? 9 : -9;
+          var n = (hash2D(x, y, 18600 + idx * 37) - 0.5) * 16;
+          return [col[0] + weave + n, col[1] + weave + n, col[2] + weave + n, 255];
+        });
+      })(wci, woolCols[wci]);
+    }
+
+    // 193..200: Colored Concrete (WHITE, RED, BLUE, GREEN, YELLOW, BLACK, PURPLE, CYAN)
+    var concCols = [
+      [216, 220, 224], // 193: CONCRETE_WHITE
+      [152, 34, 34],   // 194: CONCRETE_RED
+      [46, 52, 152],   // 195: CONCRETE_BLUE
+      [74, 102, 36],   // 196: CONCRETE_GREEN
+      [242, 184, 30],  // 197: CONCRETE_YELLOW
+      [20, 22, 28],    // 198: CONCRETE_BLACK
+      [112, 36, 166],  // 199: CONCRETE_PURPLE
+      [24, 128, 144]   // 200: CONCRETE_CYAN
+    ];
+    for (var cci = 0; cci < concCols.length; cci++) {
+      (function (idx, col) {
+        fillLayer(buf, 193 + idx, function (x, y) {
+          var n = (hash2D(x, y, 19300 + idx * 31) - 0.5) * 8;
+          return [col[0] + n, col[1] + n, col[2] + n, 255];
+        });
+      })(cci, concCols[cci]);
+    }
+
+    // 201: GOLD_BLOCK (gleaming solid 24k gold architectural block)
+    fillLayer(buf, 201, function (x, y) {
+      var n = (hash2D(x, y, 20101) - 0.5) * 10;
+      var outer = (x === 0 || x === 15 || y === 0 || y === 15);
+      var inner = (x === 2 || x === 13 || y === 2 || y === 13) && (x >= 2 && x <= 13 && y >= 2 && y <= 13);
+      var hiEdge = (x === 1 || y === 1) && !outer;
+      var sheen = Math.abs((x + y) - 12) <= 1 && x >= 3 && x <= 12 && y >= 3 && y <= 12;
+      if (outer) return [184 + n * 0.5, 124 + n * 0.5, 18, 255];
+      if (hiEdge || sheen) return [255, 246, 158, 255];
+      if (inner) return [214 + n * 0.5, 156 + n * 0.5, 28, 255];
+      return [246 + n, 204 + n, 52 + n * 0.5, 255];
+    });
+
+    // 202: IRON_BLOCK (polished brushed silver-white iron block with bevel frame)
+    fillLayer(buf, 202, function (x, y) {
+      var n = (hash2D(x, y, 20201) - 0.5) * 8;
+      var outer = (x === 0 || x === 15 || y === 0 || y === 15);
+      var inner = (x === 2 || x === 13 || y === 2 || y === 13) && (x >= 2 && x <= 13 && y >= 2 && y <= 13);
+      var hiEdge = (x === 1 || y === 1) && !outer;
+      var diag = ((x + y) === 11 || (x + y) === 12) && x >= 3 && x <= 12 && y >= 3 && y <= 12;
+      if (outer) return [142 + n, 146 + n, 154 + n, 255];
+      if (hiEdge || diag) return [246 + n * 0.4, 248 + n * 0.4, 252 + n * 0.4, 255];
+      if (inner) return [182 + n, 186 + n, 194 + n, 255];
+      return [220 + n, 224 + n, 230 + n, 255];
+    });
+
+    // 203: DIAMOND_BLOCK (luminous faceted turquoise-diamond block)
+    fillLayer(buf, 203, function (x, y) {
+      var n = (hash2D(x, y, 20301) - 0.5) * 12;
+      var outer = (x === 0 || x === 15 || y === 0 || y === 15);
+      var inner = (x === 2 || x === 13 || y === 2 || y === 13) && (x >= 2 && x <= 13 && y >= 2 && y <= 13);
+      var sparkle = ((x === 3 && y === 3) || (x === 4 && y === 3) || (x === 3 && y === 4) || (x === 10 && y === 6) || (x === 6 && y === 11));
+      var hiEdge = (x === 1 || y === 1) && !outer;
+      if (outer) return [36 + n * 0.5, 162 + n * 0.7, 166 + n * 0.7, 255];
+      if (sparkle || hiEdge) return [204, 255, 252, 255];
+      if (inner) return [54 + n * 0.6, 198 + n * 0.8, 196 + n * 0.8, 255];
+      return [88 + n, 232 + n, 226 + n, 255];
+    });
+
+    // 204..255: clean reserved solid defaults
+    for (var resL = 204; resL < LAYERS; resL++) {
       fillLayer(buf, resL, function () { return [255, 255, 255, 255]; });
     }
 
@@ -1138,7 +2517,8 @@
     wood:    { M: [164, 124, 72], L: [198, 156, 98], D: [106, 74, 38], O: [66, 44, 22] },
     stone:   { M: [148, 150, 154], L: [188, 192, 196], D: [104, 106, 110], O: [62, 64, 68] },
     iron:    { M: [212, 216, 222], L: [248, 250, 255], D: [152, 158, 166], O: [88, 92, 98] },
-    diamond: { M: [64, 224, 226], L: [168, 254, 255], D: [32, 162, 174], O: [18, 96, 108] }
+    diamond: { M: [64, 224, 226], L: [168, 254, 255], D: [32, 162, 174], O: [18, 96, 108] },
+    gold:    { M: [246, 206, 54], L: [255, 246, 156], D: [194, 142, 22], O: [112, 76, 14] }
   };
 
   var HANDLE_PAL = {
@@ -1227,6 +2607,25 @@
     '...OHhDO........',
     '..OHh.OO........',
     '..OK............',
+    '................',
+    '................'
+  ];
+
+  var HOE_ART = [
+    '................',
+    '......OOOOO.....',
+    '.....OLLLLMO....',
+    '....OLMMMDMLO...',
+    '.....OOODOMMO...',
+    '.........OHDO...',
+    '........OHhO....',
+    '.......OHhO.....',
+    '......OHhO......',
+    '.....OHhO.......',
+    '....OHhO........',
+    '...OHhO.........',
+    '..OHhO..........',
+    '..OKO...........',
     '................',
     '................'
   ];
@@ -1694,6 +3093,1176 @@
       O: [112, 110, 102], D: [188, 184, 170], M: [226, 222, 208], L: [250, 248, 238]
     });
 
+    // 156: RAW_CHICKEN & 157: COOKED_CHICKEN
+    var chickenArt = [
+      '................',
+      '................',
+      '......OOOO......',
+      '....OOLLLLOO....',
+      '...OLMMMMMMDO...',
+      '..OLMMLLMMMMDO..',
+      '..OMMMMMMMMMDO..',
+      '..OMMMMMMMMDDO..',
+      '...OMMMMMMDDO...',
+      '....OOMMMDDO....',
+      '......OODBO.....',
+      '.......OBBO.....',
+      '......OBWWO.....',
+      '.......OO.......',
+      '................',
+      '................'
+    ];
+    items[156] = renderSpritePattern(chickenArt, {
+      O: [152, 92, 86], D: [214, 146, 138], M: [242, 184, 174], L: [255, 218, 208],
+      B: [212, 204, 188], W: [248, 244, 234]
+    });
+    items[157] = renderSpritePattern(chickenArt, {
+      O: [96, 52, 20], D: [162, 94, 38], M: [212, 136, 58], L: [244, 186, 98],
+      B: [204, 194, 174], W: [246, 242, 228]
+    });
+
+    // 158: FEATHER
+    items[158] = renderSpritePattern([
+      '................',
+      '..........OOOO..',
+      '........OOLLWWO.',
+      '.......OLWWWWWO.',
+      '......OLWWWLWO..',
+      '.....OLWWWLWO...',
+      '....OLWWWLWO....',
+      '....OLWMLWO.....',
+      '...OLWMLWO......',
+      '...OLMLOO.......',
+      '....OMO.........',
+      '...OMO..........',
+      '..OMO...........',
+      '..OO............',
+      '................',
+      '................'
+    ], {
+      O: [118, 118, 126], M: [188, 190, 198], L: [226, 228, 234], W: [252, 252, 255]
+    });
+
+    // 159: RAW_MUTTON & 160: COOKED_MUTTON
+    var muttonArt = [
+      '................',
+      '................',
+      '.......OOOOO....',
+      '.....OOMMMMOO...',
+      '....OMMFFMMMDO..',
+      '...OMMFFMMMMDO..',
+      '...OMMMMMMMDDO..',
+      '..OOMMMMMDDDO...',
+      '..OBBMMMDDDO....',
+      '..OBWODDDDO.....',
+      '...OO.OOOO......',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ];
+    items[159] = renderSpritePattern(muttonArt, {
+      O: [118, 28, 34], D: [176, 48, 54], M: [218, 76, 82], F: [248, 206, 208],
+      B: [214, 208, 194], W: [248, 244, 236]
+    });
+    items[160] = renderSpritePattern(muttonArt, {
+      O: [64, 32, 18], D: [112, 62, 34], M: [158, 92, 52], F: [204, 148, 96],
+      B: [206, 198, 182], W: [246, 242, 230]
+    });
+
+    // 161: RAW_RABBIT & 162: COOKED_RABBIT
+    var rabbitArt = [
+      '................',
+      '................',
+      '.....OOO........',
+      '....OLMMO.......',
+      '....OMMMDO..OO..',
+      '...OLMMMMDOOLLO.',
+      '...OMMMMMMMMLDO.',
+      '...OMMMMMMMMDDO.',
+      '....OMMMMMDDDO..',
+      '....OOMMMDDDO...',
+      '.....OBWODDO....',
+      '......OO.OO.....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ];
+    items[161] = renderSpritePattern(rabbitArt, {
+      O: [148, 84, 78], D: [204, 132, 124], M: [236, 170, 160], L: [252, 208, 198],
+      B: [218, 212, 196], W: [248, 244, 236]
+    });
+    items[162] = renderSpritePattern(rabbitArt, {
+      O: [84, 46, 20], D: [146, 82, 36], M: [196, 124, 58], L: [232, 174, 96],
+      B: [208, 198, 178], W: [246, 242, 230]
+    });
+
+    // 163: ROTTEN_FLESH
+    items[163] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '...OOMMMMMMOO...',
+      '..OMMGGMMMMMDO..',
+      '..OMGGMMMMMDDO..',
+      '..OMMMMMGGMDDO..',
+      '..OMMMMGGGDDDO..',
+      '...OMMMMMDDDO...',
+      '...ODMMDDDDDO...',
+      '....OODDDDDO....',
+      '......OOOOO.....',
+      '................',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [64, 34, 18], D: [118, 62, 32], M: [154, 84, 44], G: [104, 146, 56]
+    });
+
+    // 164: alias to BONE (155) for safety
+    items[164] = items[155];
+
+    // 165: STRING
+    items[165] = renderSpritePattern([
+      '................',
+      '.........OOO....',
+      '........OWWLO...',
+      '.......OWO.OLO..',
+      '......OWO...OLO.',
+      '......OWO..OWO..',
+      '.......OWOOWO...',
+      '........OWWO....',
+      '.......OWOOWO...',
+      '......OWO..OWO..',
+      '.....OWO....OLO.',
+      '....OWO....OWO..',
+      '...OWWO...OWO...',
+      '....OOOWWWO.....',
+      '.......OOO......',
+      '................'
+    ], {
+      O: [132, 134, 140], L: [198, 200, 206], W: [244, 246, 250]
+    });
+
+    // 166: GUNPOWDER
+    items[166] = renderSpritePattern([
+      '................',
+      '................',
+      '................',
+      '.......OO.......',
+      '.....OOGGOO.....',
+      '....OGLGGDGO....',
+      '...OGGDDGGGDO...',
+      '..OGGGLGGDDDDO..',
+      '..OGDDDDGGDDDO..',
+      '.OGDDDDGLDDDDDO.',
+      '.OODDDDDDDDDDOO.',
+      '...OOOOOOOOOO...',
+      '................',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [38, 38, 42], D: [72, 72, 78], G: [114, 114, 122], L: [164, 164, 174]
+    });
+
+    // 167: ENDER_PEARL
+    items[167] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '...OODDDDDDOO...',
+      '..ODDMLLLLMDDO..',
+      '..ODMLWLLMMMDO..',
+      '.ODMLWLLMMMMMDO.',
+      '.ODMMMMMKKMMMDO.',
+      '.ODMMMMKKKKMMDO.',
+      '.ODMMMMMKKMMMDO.',
+      '..ODMMMMMMMMDO..',
+      '..ODDDMMMMDDDO..',
+      '...OODDDDDDOO...',
+      '.....OOOOOO.....',
+      '................',
+      '................'
+    ], {
+      O: [8, 28, 30], K: [12, 48, 48], D: [18, 92, 84], M: [34, 154, 136],
+      L: [88, 218, 194], W: [198, 255, 242]
+    });
+
+    // 168: SLIMEBALL
+    items[168] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '...OOLLLLLLOO...',
+      '..OLLWLLMMMMDO..',
+      '..OLWLLMMMMMDO..',
+      '.OLMMMMMMMMMMDO.',
+      '.OMMMMMMMMMMDDO.',
+      '.OMMMMMMMMMMDDO.',
+      '.OMMMMMMMMMDDDO.',
+      '..OMMMMMMMDDDO..',
+      '..ODDDDDDDDDDO..',
+      '...OODDDDDDOO...',
+      '.....OOOOOO.....',
+      '................',
+      '................'
+    ], {
+      O: [36, 98, 30], D: [68, 152, 54], M: [108, 204, 84], L: [166, 236, 134], W: [228, 255, 210]
+    });
+
+    // 169: BLAZE_ROD
+    items[169] = renderSpritePattern([
+      '................',
+      '............OO..',
+      '...........OWWO.',
+      '..........OWYWO.',
+      '.........OWYOO..',
+      '........OWYOO...',
+      '.......OWYOO....',
+      '......OWYOO.....',
+      '.....OWYOO......',
+      '....OWYOO.......',
+      '...OWYOO........',
+      '..OWYOO.........',
+      '..OYDO..........',
+      '..ODO...........',
+      '................',
+      '................'
+    ], {
+      O: [186, 96, 16], D: [218, 128, 22], Y: [255, 206, 48], W: [255, 248, 178]
+    });
+
+    // 170: BLAZE_POWDER
+    items[170] = renderSpritePattern([
+      '................',
+      '................',
+      '.......OO.......',
+      '.....OOYYOO.....',
+      '....OYWWYYRO....',
+      '...OYWYYYYRRO...',
+      '..OYYYYWWYYRRO..',
+      '..OYRYYYYYRRRO..',
+      '.OYYRYYYYRRRRO..',
+      '..OORRRRRRRROO..',
+      '....OOOOOOOO....',
+      '................',
+      '................',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [148, 48, 12], R: [228, 96, 18], Y: [255, 198, 42], W: [255, 246, 162]
+    });
+
+    // 171: EYE_OF_ENDER
+    items[171] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '...OODDDDDDOO...',
+      '..ODDMLLLLMDDO..',
+      '..ODMLWKKLMGDO..',
+      '.ODMLWKKKKMGGDO.',
+      '.ODMMGKKKKMGGDO.',
+      '.ODMMGKKKKMGGDO.',
+      '.ODMMMKKKKMMMDO.',
+      '..ODMMGGGGMMDO..',
+      '..ODDDMMMMDDDO..',
+      '...OODDDDDDOO...',
+      '.....OOOOOO.....',
+      '................',
+      '................'
+    ], {
+      O: [10, 32, 28], K: [14, 18, 24], D: [22, 108, 86], M: [56, 186, 134],
+      G: [132, 236, 98], L: [168, 252, 172], W: [242, 255, 246]
+    });
+
+    // 172: GHAST_TEAR
+    items[172] = renderSpritePattern([
+      '................',
+      '.......OO.......',
+      '......OLLO......',
+      '.....OLWWLO.....',
+      '.....OLWWLO.....',
+      '....OLWLLMLO....',
+      '....OLWLLMDO....',
+      '...OLWLLMMMDO...',
+      '...OLLMMMMMDO...',
+      '...OLMMMMMDDO...',
+      '....OMMMMDDO....',
+      '....OODDDDOO....',
+      '......OOOO......',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [108, 126, 146], D: [162, 184, 206], M: [204, 224, 242], L: [234, 246, 255], W: [255, 255, 255]
+    });
+
+    // 173: MAGMA_CREAM
+    items[173] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '...OORRRRRROO...',
+      '..ORRYWWYYRRDO..',
+      '..ORYWWYYYRRDO..',
+      '.ORRYYYYYRRRRDO.',
+      '.ORRRRRRYYRRRDO.',
+      '.ORRRRRRRRRDDDO.',
+      '.ODRRRRRRRRDDDO.',
+      '..ODRRRRRRDDDO..',
+      '..ODDDDDDDDDDO..',
+      '...OODDDDDDOO...',
+      '.....OOOOOO.....',
+      '................',
+      '................'
+    ], {
+      O: [72, 18, 12], D: [134, 34, 16], R: [216, 76, 18], Y: [255, 192, 42], W: [255, 244, 152]
+    });
+
+    // 174: INK_SAC
+    items[174] = renderSpritePattern([
+      '................',
+      '................',
+      '......OOOO......',
+      '.....ODDDDO.....',
+      '....ODLLLLDO....',
+      '...ODLMMMDDDO...',
+      '...ODMMMMDDDO...',
+      '..ODMMMMDDDDDO..',
+      '..ODMMMDDDDDDO..',
+      '..ODDDDDDDDDDO..',
+      '...ODDDDDDDDO...',
+      '....OODDDDOO....',
+      '......OOOO......',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [10, 12, 18], D: [24, 28, 38], M: [44, 50, 66], L: [78, 86, 108]
+    });
+
+    // 175: LAPIS_LAZULI
+    items[175] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '...OOLLLLMMOO...',
+      '..OLLWLLMMMMDO..',
+      '..OLWLLMMMMMDO..',
+      '.OLMMMMMMMMMDDO.',
+      '.OMMMMMMMMMDDDO.',
+      '.OMMMMMMMMDDDDO.',
+      '..OMMMMMMDDDDO..',
+      '...OMMMMDDDDO...',
+      '....OODDDDDO....',
+      '......OOOO......',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [12, 26, 86], D: [22, 52, 152], M: [38, 86, 212], L: [92, 146, 250], W: [194, 224, 255]
+    });
+
+    // 176: EMERALD
+    items[176] = renderSpritePattern([
+      '................',
+      '......OOOO......',
+      '....OOLLLLOO....',
+      '...OLLWWLLMMO...',
+      '..OLLWWLLMMMDO..',
+      '..OLWLLMMMMMDO..',
+      '..OLLMMMMMMMDO..',
+      '..OMMMMMMMMMDO..',
+      '..OMMMMMMMMDDO..',
+      '..OMMMMMMMDDDO..',
+      '...OMMMMMDDDO...',
+      '....OMMMDDDO....',
+      '.....OODDOO.....',
+      '......OOOO......',
+      '................',
+      '................'
+    ], {
+      O: [10, 68, 28], D: [18, 134, 52], M: [36, 212, 92], L: [132, 252, 166], W: [224, 255, 232]
+    });
+
+    // 177: WHEAT_SEEDS
+    items[177] = renderSpritePattern([
+      '................',
+      '................',
+      '................',
+      '.....OO.........',
+      '....OLMO...OO...',
+      '....OMDO..OLMO..',
+      '.....OO...OMDO..',
+      '..OO.......OO...',
+      '.OLMO...OO......',
+      '.OMDO..OLMO..OO.',
+      '..OO...OMDO.OLMO',
+      '....OO..OO..OMDO',
+      '...OLMO......OO.',
+      '...OMDO.........',
+      '....OO..........',
+      '................'
+    ], {
+      O: [54, 82, 28], D: [94, 136, 46], M: [138, 184, 68], L: [186, 218, 112]
+    });
+
+    // 178: WHEAT_ITEM
+    items[178] = renderSpritePattern([
+      '................',
+      '...........OO...',
+      '..........OLLO..',
+      '.........OLMMO..',
+      '........OLMMLO..',
+      '.......OLMMMO...',
+      '......OLMMLO....',
+      '.....OLMMMO.....',
+      '....OOMMDO......',
+      '...ORRMRO.......',
+      '...OORRDO.......',
+      '..ODDDDO........',
+      '..ODDO..........',
+      '.ODO............',
+      '..O.............',
+      '................'
+    ], {
+      O: [112, 82, 22], D: [176, 136, 44], M: [222, 184, 66], L: [250, 224, 116], R: [168, 52, 34]
+    });
+
+    // 179: alias to BREAD (135) for safety
+    items[179] = items[135];
+
+    // 180: CARROT
+    items[180] = renderSpritePattern([
+      '................',
+      '..........OGG...',
+      '.........OGGG...',
+      '........OGGOG...',
+      '.......OOOG.....',
+      '......OLLOO.....',
+      '.....OLLMMO.....',
+      '....OLMMMMO.....',
+      '...OLMMMDO......',
+      '..OLMMMDO.......',
+      '..OMMMDO........',
+      '.OMMMDO.........',
+      '.OMMDO..........',
+      '.OODO...........',
+      '..OO............',
+      '................'
+    ], {
+      O: [132, 54, 12], D: [204, 86, 16], M: [242, 124, 24], L: [255, 174, 62], G: [64, 152, 46]
+    });
+
+    // 181: GOLDEN_APPLE
+    items[181] = renderSpritePattern([
+      '................',
+      '........OO......',
+      '.......OSSO.OO..',
+      '........OSOGGO..',
+      '....OOOOOOOGOO..',
+      '...OYYYYYOOYYO..',
+      '..OYYWWYYYYYYDO.',
+      '..OYWWYYYYYYYDO.',
+      '..OYYYYYYYYYDDO.',
+      '..OYYYYYYYYYDDO.',
+      '..OYYYYYYYYDDD..',
+      '...OYYYYYYYDD...',
+      '....OYYYYYDD....',
+      '.....OOOYOO.....',
+      '.......OO.......',
+      '................'
+    ], {
+      O: [116, 74, 12], D: [198, 142, 22], Y: [248, 206, 48], W: [255, 250, 186],
+      S: [116, 74, 38], G: [186, 212, 68]
+    });
+
+    // 182: GOLD_SWORD
+    items[182] = renderSpritePattern(SWORD_ART, mergePal(HANDLE_PAL, TIER_PALETTES.gold));
+
+    // 183..186: Hoes (Wood, Stone, Iron, Diamond)
+    for (var hi = 0; hi < 4; hi++) {
+      items[183 + hi] = renderSpritePattern(HOE_ART, mergePal(HANDLE_PAL, TIER_PALETTES[tiers[hi]]));
+    }
+
+    // 187: SHIELD
+    items[187] = renderSpritePattern([
+      '................',
+      '...OOOOOOOOOO...',
+      '..OIIIIIIIIIIO..',
+      '..OILLLLLLLLIO..',
+      '..OILMMMMMMLIO..',
+      '..OILMMIIMMLIO..',
+      '..OILMMIIMMLIO..',
+      '..OILMMMMMMLIO..',
+      '..OILMMMMMMLIO..',
+      '..OILMMMMMMDIO..',
+      '...OIMMMMMDIO...',
+      '...OIMMMMMDIO...',
+      '....OIMMMDIO....',
+      '.....OIIDIO.....',
+      '......OOOO......',
+      '................'
+    ], {
+      O: [54, 56, 62], I: [184, 190, 198], D: [118, 84, 44], M: [166, 124, 72], L: [198, 158, 98]
+    });
+
+    // 188: OAK_BOAT
+    items[188] = renderSpritePattern([
+      '................',
+      '................',
+      '................',
+      '................',
+      '................',
+      '....OOOOOOOO....',
+      '..OOLLLLLLLLOO..',
+      '.OLLDDDDDDDDLLO.',
+      '.OLMDDDDDDDDMLO.',
+      '.OLMMMMMMMMMMLO.',
+      '..OOMMMMMMMMOO..',
+      '...OODDDDDDOO...',
+      '.....OOOOOO.....',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [68, 44, 20], D: [112, 78, 42], M: [164, 124, 72], L: [198, 158, 98]
+    });
+
+    // =========================================================================
+    // Wave 2 Item Sprites (300..347) — OpenVoxel v3 Expansion
+    // =========================================================================
+
+    function parseHexRgb(hex, fallback) {
+      if (typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex)) {
+        return [
+          parseInt(hex.slice(1, 3), 16),
+          parseInt(hex.slice(3, 5), 16),
+          parseInt(hex.slice(5, 7), 16)
+        ];
+      }
+      return fallback;
+    }
+
+    // 300: NETHER_WART_ITEM (crimson bulbous nether wart cluster)
+    items[300] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOO.......',
+      '....OHHRRO.OOO..',
+      '...OHRRRRROHHRO.',
+      '...ORRRRRRRRRRO.',
+      '..OORRRDDRRRDDO.',
+      '..OHHRRDDDRDDDO.',
+      '..ORRRRRDDDDDO..',
+      '...ORRRDDDDDO...',
+      '...ODDDSSDDDO...',
+      '....OSSSSSSO....',
+      '.....OSSSSO.....',
+      '......OOOO......',
+      '................',
+      '................'
+    ], {
+      O: [54, 10, 16], S: [86, 16, 24], D: [128, 18, 28], R: [176, 26, 38], H: [226, 64, 72]
+    });
+
+    // 301: WITHER_SKELETON_SKULL (charred obsidian-black skull item)
+    items[301] = renderSpritePattern([
+      '................',
+      '....OOOOOOOO....',
+      '...OLLMMMMMDO...',
+      '..OLLMMMMMMMDO..',
+      '..OLMMMMMMMMDO..',
+      '..OMMKKMMKKMDO..',
+      '..OMMKKMMKKMDO..',
+      '..OMMMMMMMMMDO..',
+      '..OMMMKMMKMMDO..',
+      '...OMMMMMMMDO...',
+      '...OMKDKDKDMO...',
+      '....OMKKKKMO....',
+      '....ODDDDDDO....',
+      '.....OOOOOO.....',
+      '................',
+      '................'
+    ], {
+      O: [14, 14, 18], K: [18, 18, 24], D: [36, 36, 42], M: [54, 54, 62], L: [78, 80, 88]
+    });
+
+    // 302: MELON_SLICE (juicy red watermelon wedge with dark seeds & green rind)
+    items[302] = renderSpritePattern([
+      '................',
+      '................',
+      '...........OO...',
+      '..........ORRO..',
+      '.........ORHRO..',
+      '........ORRSRO..',
+      '.......ORHRRRO..',
+      '......ORSRRRRO..',
+      '.....ORRRRSRO...',
+      '....ORHRRRRGO...',
+      '...ORSRRRRWGO...',
+      '..ORRRRRWWGO....',
+      '..OOWWWWWGGO....',
+      '...OOGGGGGO.....',
+      '.....OOOOO......',
+      '................'
+    ], {
+      O: [38, 66, 22], G: [68, 144, 42], W: [178, 214, 118],
+      R: [222, 54, 54], H: [252, 118, 106], S: [42, 24, 24]
+    });
+
+    // 303: GLISTERING_MELON (golden-encrusted watermelon slice)
+    items[303] = renderSpritePattern([
+      '................',
+      '................',
+      '...........OO...',
+      '..........OYRO..',
+      '.........ORHRO..',
+      '........ORRYRO..',
+      '.......ORHRRRO..',
+      '......ORYRRRRO..',
+      '.....ORRRRYRO...',
+      '....ORHRRRRGO...',
+      '...ORYRRRRWGO...',
+      '..ORRRRRWWGO....',
+      '..OOWWWWWYYO....',
+      '...OOYYYYYO.....',
+      '.....OOOOO......',
+      '................'
+    ], {
+      O: [112, 74, 14], G: [212, 162, 34], Y: [255, 226, 78], W: [255, 248, 174],
+      R: [228, 56, 56], H: [255, 132, 114]
+    });
+
+    // 304: SUGAR (sparkling white crystalline sugar mound)
+    items[304] = renderSpritePattern([
+      '................',
+      '................',
+      '................',
+      '.......OO.......',
+      '......OWWO......',
+      '.....OWWWWO.....',
+      '....OWWLLWWO....',
+      '...OWWLLLLWWO...',
+      '..OWWWLLLLLWWO..',
+      '..OWLLLLLLLLDO..',
+      '.OOWLLLLLLLLDDO.',
+      '.OWLLDDDDDDDDDO.',
+      '..OODDDDDDDDOO..',
+      '....OOOOOOOO....',
+      '................',
+      '................'
+    ], {
+      O: [132, 138, 148], D: [194, 200, 210], L: [232, 236, 244], W: [255, 255, 255]
+    });
+
+    // 305: GOLDEN_CARROT (shining 24k gold carrot with green-gold leafy plume)
+    items[305] = renderSpritePattern([
+      '................',
+      '..........OGG...',
+      '.........OGYG...',
+      '........OGGOG...',
+      '.......OOOG.....',
+      '......OYYOO.....',
+      '.....OYWMMO.....',
+      '....OYWMMMO.....',
+      '...OYMMMDO......',
+      '..OYMMMDO.......',
+      '..OMMMDO........',
+      '.OMMMDO.........',
+      '.OMMDO..........',
+      '.OODO...........',
+      '..OO............',
+      '................'
+    ], {
+      O: [118, 74, 12], D: [194, 138, 22], M: [244, 198, 46], Y: [255, 232, 102],
+      W: [255, 252, 198], G: [92, 168, 52]
+    });
+
+    // 306: SPIDER_EYE (glossy crimson-violet spider eye with toxic green spot)
+    items[306] = renderSpritePattern([
+      '................',
+      '................',
+      '......OOOO......',
+      '....OORRRROO....',
+      '...ORHHRRRRDO...',
+      '..ORHHHRRRDDDO..',
+      '..ORRRRRRRDKDO..',
+      '..ORRRKKRRDDDO..',
+      '..OGRRKKRRDDO...',
+      '...OGGGRRGDDO...',
+      '....OOGGGDDO....',
+      '.....OODDDO.....',
+      '......OOOO......',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [38, 12, 22], K: [18, 8, 16], D: [96, 18, 36], R: [164, 26, 48],
+      H: [236, 78, 92], G: [82, 164, 54]
+    });
+
+    // 307: FERMENTED_SPIDER_EYE (dark fermented purple-brown spider eye)
+    items[307] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '...OOPPPPPPOO...',
+      '..OPHLPPPPPDBO..',
+      '..OPHPPPPPPBBO..',
+      '..OPPPKKPPPBBO..',
+      '.OBPPPKKPPBBBO..',
+      '.OBBPPPPPPBBBO..',
+      '..OBBPPPPBBBO...',
+      '...OBBBBBBBO....',
+      '....OOBBBOO.....',
+      '......OOOO......',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [34, 14, 24], K: [18, 8, 14], B: [98, 62, 42], D: [122, 34, 62],
+      P: [148, 34, 78], L: [194, 64, 118], H: [238, 128, 168]
+    });
+
+    // 308: GLASS_BOTTLE (empty rounded glass flask with cork & specular glint)
+    var bottleArt = [
+      '................',
+      '......OOOO......',
+      '......OCCO......',
+      '.....OGGGGO.....',
+      '......OGGO......',
+      '......OGGO......',
+      '.....OGWGGO.....',
+      '....OGWFFGGO....',
+      '...OGWFFFFGGO...',
+      '...OGWFFFFDGO...',
+      '...OGFFFFFFDO...',
+      '...OGFFFFFDDO...',
+      '....OGFFFDDO....',
+      '.....OOGGOO.....',
+      '.......OO.......',
+      '................'
+    ];
+    items[308] = renderSpritePattern(bottleArt, {
+      O: [96, 118, 134], C: [164, 122, 74], G: [188, 222, 238, 210],
+      W: [244, 252, 255, 235], F: [198, 228, 244, 96], D: [142, 178, 198, 120]
+    });
+
+    function renderPotionBottle(itemId, fallbackHex) {
+      var info = (MC.Registry && typeof MC.Registry.getItemInfo === 'function')
+        ? MC.Registry.getItemInfo(itemId)
+        : null;
+      var col = parseHexRgb((info && info.potionColor) || fallbackHex, [56, 93, 198]);
+      var hi = [
+        Math.min(255, col[0] + 72),
+        Math.min(255, col[1] + 72),
+        Math.min(255, col[2] + 72)
+      ];
+      var dk = [col[0] * 0.62, col[1] * 0.62, col[2] * 0.62];
+      return renderSpritePattern([
+        '................',
+        '......OOOO......',
+        '......OCCO......',
+        '.....OGGGGO.....',
+        '......OGGO......',
+        '......OGGO......',
+        '.....OGWGGO.....',
+        '....OGHFFGGO....',
+        '...OGHWFFFGGO...',
+        '...OGHFFFFDGO...',
+        '...OGFFFFFFDO...',
+        '...OGFFFFFDDO...',
+        '....OGFFFDDO....',
+        '.....OOGGOO.....',
+        '.......OO.......',
+        '................'
+      ], {
+        O: [72, 86, 102], C: [168, 124, 74], G: [204, 228, 242],
+        W: [250, 252, 255], H: hi, F: col, D: dk
+      });
+    }
+
+    // 309..318: WATER_BOTTLE & 9 Potions (colored by potionColor)
+    var potionDefaults = [
+      [309, '#3878e8'], // WATER_BOTTLE
+      [310, '#385dc6'], // POTION_AWKWARD
+      [311, '#7cafc6'], // POTION_SWIFTNESS
+      [312, '#f82423'], // POTION_HEALING
+      [313, '#932423'], // POTION_STRENGTH
+      [314, '#e49a3a'], // POTION_FIRE_RES
+      [315, '#1f1fa1'], // POTION_NIGHT_VISION
+      [316, '#7f8392'], // POTION_INVISIBILITY
+      [317, '#430a09'], // POTION_HARMING
+      [318, '#cd5cab']  // POTION_REGEN
+    ];
+    for (var pi = 0; pi < potionDefaults.length; pi++) {
+      items[potionDefaults[pi][0]] = renderPotionBottle(potionDefaults[pi][0], potionDefaults[pi][1]);
+    }
+
+    // 319: MILK_BUCKET (iron bucket brimming with creamy white milk)
+    items[319] = renderSpritePattern(bucketArt, mergePal(bucketBase, { F: [248, 248, 252] }));
+
+    // 320: NETHER_STAR (radiant 4-point celestial star with lavender-gold halo)
+    items[320] = renderSpritePattern([
+      '................',
+      '.......PP.......',
+      '......PWWP......',
+      '......PWWP......',
+      '.....PWWWWP.....',
+      '....PPWWWWPP....',
+      '.PPPPPWWWWPPPPP.',
+      'PWWWWWWWWWWWWWWP',
+      'PWWWWWWYYWWWWWWP',
+      '.PPPPPWWWWPPPPP.',
+      '....PPWWWWPP....',
+      '.....PWWWWP.....',
+      '......PWWP......',
+      '......PWWP......',
+      '.......PP.......',
+      '................'
+    ], {
+      P: [198, 178, 255, 225], W: [255, 252, 242], Y: [255, 238, 152]
+    });
+
+    // 321: MINECART (forged iron cart tub with dark interior & bright iron rim)
+    items[321] = renderSpritePattern([
+      '................',
+      '................',
+      '................',
+      '................',
+      '..OOOOOOOOOOOO..',
+      '.OLLLLLLLLLLLLO.',
+      '.OLDDDDDDDDDDLO.',
+      '.OLMDDDDDDDDMLO.',
+      '.OLMMMMMMMMMMLO.',
+      '..OMMMMMMMMMMO..',
+      '..OMMMDDDDMMMO..',
+      '...ODDDDDDDDO...',
+      '....OOOOOOOO....',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [44, 46, 52], D: [76, 80, 88], M: [134, 140, 148], L: [196, 202, 212]
+    });
+
+    // 322: ELYTRA (folded pair of pearlescent slate-gray glider wings)
+    items[322] = renderSpritePattern([
+      '................',
+      '....OOO..OOO....',
+      '...OLLOOOOLLO...',
+      '..OLLMMOOMMLLO..',
+      '..OLMMMOOMMMLO..',
+      '.OOLMMDOODMMMLO.',
+      '.OLMMMD..DMMMLO.',
+      '.OLMMMD..DMMMLO.',
+      '.OLMMMD..DMMMLO.',
+      '.ODMMMD..DMMMDO.',
+      '..ODMMD..DMMDO..',
+      '..ODMMD..DMMDO..',
+      '...ODMD..DMDO...',
+      '...ODDO..ODDO...',
+      '....OO....OO....',
+      '................'
+    ], {
+      O: [48, 48, 62], D: [96, 98, 118], M: [144, 146, 168], L: [198, 200, 222]
+    });
+
+    // 323: FIREWORK_ROCKET (red-striped rocket tube with pointed nose cone & lit fuse)
+    items[323] = renderSpritePattern([
+      '................',
+      '..........OO....',
+      '.........ORRO...',
+      '........ORRRO...',
+      '.......OORRRRO..',
+      '......OWWWRRRO..',
+      '.....OWWWRRRO...',
+      '....ORRWWWRRO...',
+      '...ORRRWWWO.....',
+      '..OWWWRRRO......',
+      '..OWWRRRO.......',
+      '...OORRO........',
+      '...OSOO.........',
+      '..OS............',
+      '.OY.............',
+      '................'
+    ], {
+      O: [64, 24, 24], R: [216, 42, 42], W: [244, 240, 232], S: [128, 92, 54], Y: [255, 224, 72]
+    });
+
+    // 324: PAPER (crisp curled cream-white parchment sheet)
+    items[324] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOOO....',
+      '....OWWWWWWWOO..',
+      '...OWWWWWWLLWWO.',
+      '...OWWWLLLLLLWO.',
+      '..OWWWLLLLLLLWO.',
+      '..OWWLLLLLLLLDO.',
+      '..OWLLLLLLLLDDO.',
+      '..OLLLLLLLLDDO..',
+      '..ODLLLLLLDDO...',
+      '...OODDDDDDO....',
+      '.....OOOOOO.....',
+      '................',
+      '................',
+      '................'
+    ], {
+      O: [122, 118, 112], D: [186, 182, 174], L: [228, 226, 220], W: [252, 250, 246]
+    });
+
+    // 325: BOOK (stitched brown leather-bound book with cream pages)
+    items[325] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '....OLLMMMOO....',
+      '...OLLMMMMMOO...',
+      '..OLLMMMMMMMOO..',
+      '..OLMMMMMMMMDO..',
+      '..OMMMMMMMMDWO..',
+      '..OMMMMMMMDWWWO.',
+      '..ODMMMMMDWLLWO.',
+      '...ODMMMDWLLDO..',
+      '....ODMDWLLDO...',
+      '.....OODWDO.....',
+      '.......OOO......',
+      '................',
+      '................'
+    ], {
+      O: [54, 30, 16], D: [96, 54, 28], M: [142, 82, 42], L: [176, 110, 62], W: [242, 232, 204]
+    });
+
+    // 326: ENCHANTED_BOOK (glowing violet book bound with crimson ribbon & gold clasp)
+    items[326] = renderSpritePattern([
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '....OVVPPPPO....',
+      '...OVVPRRPPPO...',
+      '..OVVPPYRPPPPO..',
+      '..OVPPPRRPPPDO..',
+      '..OPPPPRRPPDWO..',
+      '..OPPPPRRPDWWWO.',
+      '..ODPPPRRDWLLWO.',
+      '...ODPPRDWLLDO..',
+      '....ODPDWLLDO...',
+      '.....OODWDO.....',
+      '.......OOO......',
+      '................',
+      '................'
+    ], {
+      O: [48, 22, 68], D: [88, 42, 128], P: [138, 72, 198], V: [188, 128, 244],
+      R: [216, 38, 46], Y: [250, 208, 62], W: [244, 236, 214], L: [204, 192, 168]
+    });
+
+    // 327: FISHING_ROD (curved wooden fishing pole with hanging line & hook)
+    items[327] = renderSpritePattern([
+      '................',
+      '...........OO...',
+      '..........OHhO..',
+      '.........OHhO.S.',
+      '........OHhO..S.',
+      '.......OHhO...S.',
+      '......OHhO....S.',
+      '.....OHhO.....S.',
+      '....OHhO......S.',
+      '...OHhO.......S.',
+      '..OHhO.......SR.',
+      '..OK.........IR.',
+      '............I.I.',
+      '.............II.',
+      '................',
+      '................'
+    ], {
+      O: [64, 42, 20], H: [158, 114, 62], h: [112, 76, 38], K: [72, 46, 22],
+      S: [228, 232, 238], I: [152, 160, 172], R: [218, 44, 44]
+    });
+
+    // 328: RAW_COD & 329: COOKED_COD
+    var codArt = [
+      '................',
+      '................',
+      '..........OOO...',
+      '.........OLLMOO.',
+      '........OLLMMMOO',
+      '.......OLLMMKMMO',
+      '......OLLMMMMMMO',
+      '....OOLLMMMMMDO.',
+      '...OFLMMMDMMDO..',
+      '..OOFMMMMMMDO...',
+      '..OFFOMMMDO.....',
+      '..OO..OMDO......',
+      '.......OO.......',
+      '................',
+      '................',
+      '................'
+    ];
+    items[328] = renderSpritePattern(codArt, {
+      O: [68, 64, 58], D: [122, 114, 98], M: [176, 164, 138], L: [218, 208, 182], F: [148, 138, 116], K: [24, 24, 28]
+    });
+    items[329] = renderSpritePattern(codArt, {
+      O: [78, 44, 20], D: [142, 86, 42], M: [198, 134, 68], L: [236, 184, 112], F: [164, 104, 52], K: [38, 24, 16]
+    });
+
+    // 330: RAW_SALMON & 331: COOKED_SALMON
+    var salmonArt = [
+      '................',
+      '...........OO...',
+      '..........OGGO..',
+      '.........OGGGKO.',
+      '........OGRGGGO.',
+      '.......OGRRRMGO.',
+      '......OGRRRRRDO.',
+      '.....OGRRRMRDDO.',
+      '....OGRRRRDDDO..',
+      '...OGRRRRDDDO...',
+      '..OORRRDDDO.....',
+      '.ORROORDDO......',
+      '.ORRO..OO.......',
+      '..OO............',
+      '................',
+      '................'
+    ];
+    items[330] = renderSpritePattern(salmonArt, {
+      O: [46, 36, 36], G: [64, 118, 108], R: [192, 74, 68], M: [228, 118, 108], D: [142, 48, 46], K: [22, 22, 26]
+    });
+    items[331] = renderSpritePattern(salmonArt, {
+      O: [78, 34, 18], G: [162, 78, 42], R: [218, 108, 58], M: [248, 152, 92], D: [168, 68, 36], K: [42, 20, 14]
+    });
+
+    // 332: SADDLE (stitched russet-brown leather saddle with iron stirrups)
+    items[332] = renderSpritePattern([
+      '................',
+      '................',
+      '................',
+      '....OOOOOOOO....',
+      '...OLLMMMMLLO...',
+      '..OLLDDDDDDLLO..',
+      '..OLMMMMMMMMMO..',
+      '.OOMMMMMMMMMMOO.',
+      '.OMMMDDDDDDMMMO.',
+      '..OODMO..OMDOO..',
+      '....OMO..OMO....',
+      '....OIO..OIO....',
+      '....OIO..OIO....',
+      '....OOO..OOO....',
+      '................',
+      '................'
+    ], {
+      O: [54, 28, 14], D: [102, 52, 24], M: [158, 82, 38], L: [198, 114, 62], I: [168, 174, 184]
+    });
+
+    // 333: NAME_TAG (parchment luggage tag with iron ring & string loop)
+    items[333] = renderSpritePattern([
+      '................',
+      '...........OOO..',
+      '..........OS.SO.',
+      '.........OS..SO.',
+      '........OISSSO..',
+      '.......OIIOO....',
+      '......OPPPPO....',
+      '.....OPPKPPPO...',
+      '....OPPPKPPPPO..',
+      '...OPPKPPKPPDO..',
+      '..OPPPKPPPPDO...',
+      '..OPPPPPPDDDO...',
+      '...OPPPPDDDO....',
+      '....OODDDDO.....',
+      '......OOOO......',
+      '................'
+    ], {
+      O: [82, 68, 52], P: [232, 220, 192], D: [188, 172, 142], K: [86, 72, 56],
+      I: [168, 174, 184], S: [204, 198, 188]
+    });
+
+    // 334..341: 8 Dyes (RED, YELLOW, BLUE, GREEN, BLACK, WHITE, PURPLE, CYAN)
+    var dyeArt = [
+      '................',
+      '................',
+      '................',
+      '......OOOO......',
+      '....OOLLLLOO....',
+      '...OLLMMMMMDO...',
+      '..OLLMMMMMMMDO..',
+      '..OLMMMMMMMMDO..',
+      '..OMMMMMMMMMDO..',
+      '..OMMMMMMMMDD...',
+      '...OMMMMMMDDO...',
+      '....ODDDDDDO....',
+      '.....OOOOOO.....',
+      '................',
+      '................',
+      '................'
+    ];
+    var dyeSpecs = [
+      [334, [212, 38, 38]],   // DYE_RED
+      [335, [246, 212, 42]],  // DYE_YELLOW
+      [336, [48, 82, 206]],   // DYE_BLUE
+      [337, [76, 138, 44]],   // DYE_GREEN
+      [338, [44, 44, 52]],    // DYE_BLACK
+      [339, [238, 238, 242]], // DYE_WHITE (Bone Meal)
+      [340, [148, 54, 208]],  // DYE_PURPLE
+      [341, [34, 172, 182]]   // DYE_CYAN
+    ];
+    for (var di = 0; di < dyeSpecs.length; di++) {
+      var dCol = dyeSpecs[di][1];
+      items[dyeSpecs[di][0]] = renderSpritePattern(dyeArt, {
+        O: [dCol[0] * 0.36, dCol[1] * 0.36, dCol[2] * 0.36],
+        D: [dCol[0] * 0.68, dCol[1] * 0.68, dCol[2] * 0.68],
+        M: dCol,
+        L: [Math.min(255, dCol[0] + 56), Math.min(255, dCol[1] + 56), Math.min(255, dCol[2] + 56)]
+      });
+    }
+
+    // 342..347: 6 Collectible Music Discs (black beveled oval vinyl + distinct colored center label)
+    var discArt = [
+      '................',
+      '................',
+      '................',
+      '.....OOOOOO.....',
+      '...OOGKKKKGOO...',
+      '..OGKKBBBBKKGO..',
+      '.OGKBBLLLLBBKGO.',
+      '.OKBBLCHHCLBBKO.',
+      '.OKBBLHKKHLBBKO.',
+      '.OGKBBLLLLBBKGO.',
+      '..OGKKBBBBKKGO..',
+      '...OOGKKKKGOO...',
+      '.....OOOOOO.....',
+      '................',
+      '................',
+      '................'
+    ];
+    var discSpecs = [
+      // [id, primaryLabel, highlightLabel, rimColor]
+      [342, [75, 224, 85],  [164, 255, 168], [52, 54, 62]],   // DISC_CAT (bright green)
+      [343, [240, 130, 56], [255, 198, 128], [52, 54, 62]],   // DISC_BLOCKS (orange)
+      [344, [217, 50, 50],  [255, 128, 128], [52, 54, 62]],   // DISC_CHIRP (crimson red)
+      [345, [156, 82, 224], [218, 168, 255], [52, 54, 62]],   // DISC_MALL (violet)
+      [346, [245, 184, 46], [212, 48, 42],   [198, 146, 36]], // DISC_PIGSTEP (golden-red Nether ring!)
+      [347, [232, 120, 200],[255, 240, 248], [52, 54, 62]]    // DISC_MELLOHI (pink-white)
+    ];
+    for (var mci = 0; mci < discSpecs.length; mci++) {
+      var ds = discSpecs[mci];
+      items[ds[0]] = renderSpritePattern(discArt, {
+        O: [12, 12, 16],
+        K: [24, 24, 30],
+        B: [38, 40, 48],
+        G: ds[3],
+        L: ds[1],
+        H: ds[2],
+        C: [255, 255, 255]
+      });
+    }
+
     cachedItemPixels = items;
     return items;
   }
@@ -1753,36 +4322,165 @@
     51: [4, 4, 4, 4, 4, 4],
     52: [69, 17, 70, 70, 70, 70],
     53: [71, 71, 71, 71, 71, 71],
-    54: [72, 72, 72, 72, 72, 72]
+    54: [72, 72, 72, 72, 72, 72],
+    55: [17, 17, 17, 17, 17, 17],
+    56: [4, 4, 4, 4, 4, 4],
+    57: [17, 17, 74, 74, 74, 74],
+    58: [75, 75, 75, 75, 75, 75],
+    59: [76, 76, 76, 76, 76, 76],
+    60: [77, 77, 77, 77, 77, 77],
+    61: [78, 77, 79, 79, 79, 79],
+    62: [81, 81, 81, 81, 81, 81],
+    63: [82, 84, 83, 83, 83, 83],
+    64: [85, 2, 2, 2, 2, 2],
+    65: [90, 90, 90, 90, 90, 90],
+    66: [91, 91, 91, 91, 91, 91],
+    67: [93, 93, 93, 93, 93, 93],
+    68: [95, 95, 95, 95, 95, 95],
+    69: [3, 3, 3, 3, 3, 3],
+    70: [3, 3, 3, 3, 3, 3],
+    71: [96, 96, 96, 96, 96, 96],
+    72: [97, 97, 97, 97, 97, 97],
+    73: [98, 98, 98, 98, 98, 98],
+    // Wave 2 Core Blocks (74..99)
+    74: [103, 104, 104, 104, 104, 104],
+    75: [106, 105, 106, 106, 106, 106],
+    76: [107, 107, 107, 107, 107, 107],
+    77: [111, 111, 111, 111, 111, 111],
+    78: [112, 112, 112, 112, 112, 112],
+    79: [113, 113, 113, 113, 113, 113],
+    80: [117, 117, 117, 117, 117, 117],
+    81: [119, 119, 119, 119, 118, 119],
+    82: [120, 120, 120, 120, 120, 120],
+    83: [123, 123, 123, 123, 123, 123],
+    84: [124, 127, 126, 126, 126, 126],
+    85: [125, 127, 126, 126, 126, 126],
+    86: [124, 124, 126, 126, 126, 126],
+    87: [129, 129, 129, 129, 129, 129],
+    88: [133, 133, 132, 132, 131, 132],
+    89: [134, 135, 135, 135, 135, 135],
+    90: [136, 136, 136, 136, 136, 136],
+    91: [138, 138, 137, 137, 137, 137],
+    92: [140, 139, 139, 139, 139, 139],
+    93: [142, 142, 142, 142, 142, 142],
+    94: [143, 143, 143, 143, 143, 143],
+    95: [42, 42, 42, 42, 42, 42],
+    96: [54, 54, 54, 54, 54, 54],
+    97: [144, 144, 144, 144, 144, 144],
+    98: [145, 145, 145, 145, 145, 145],
+    99: [147, 147, 147, 147, 147, 147],
+    // Wave 2 Biome, Decorative, Storage & Colored Blocks (190..237)
+    190: [149, 149, 148, 148, 148, 148],
+    191: [150, 150, 150, 150, 150, 150],
+    192: [151, 151, 151, 151, 151, 151],
+    193: [153, 153, 152, 152, 152, 152],
+    194: [155, 155, 154, 154, 154, 154],
+    195: [156, 156, 156, 156, 156, 156],
+    196: [157, 157, 157, 157, 157, 157],
+    197: [158, 158, 158, 158, 158, 158],
+    198: [166, 166, 166, 166, 166, 166],
+    199: [168, 168, 167, 167, 167, 167],
+    200: [169, 169, 169, 169, 169, 169],
+    201: [170, 170, 170, 170, 170, 170],
+    202: [171, 65, 172, 172, 172, 172],
+    203: [174, 174, 173, 173, 173, 173],
+    204: [175, 175, 175, 175, 175, 175],
+    205: [176, 176, 176, 176, 176, 176],
+    206: [177, 177, 177, 177, 177, 177],
+    207: [178, 65, 179, 179, 179, 179],
+    208: [181, 181, 180, 180, 180, 180],
+    209: [182, 182, 182, 182, 182, 182],
+    210: [183, 183, 183, 183, 183, 183],
+    211: [185, 185, 184, 184, 184, 184],
+    212: [186, 186, 186, 186, 186, 186],
+    213: [187, 187, 187, 187, 187, 187],
+    214: [188, 188, 188, 188, 188, 188],
+    215: [189, 189, 189, 189, 189, 189],
+    216: [190, 190, 190, 190, 190, 190],
+    217: [191, 191, 191, 191, 191, 191],
+    218: [192, 192, 192, 192, 192, 192],
+    219: [193, 193, 193, 193, 193, 193],
+    220: [194, 194, 194, 194, 194, 194],
+    221: [195, 195, 195, 195, 195, 195],
+    222: [196, 196, 196, 196, 196, 196],
+    223: [197, 197, 197, 197, 197, 197],
+    224: [198, 198, 198, 198, 198, 198],
+    225: [199, 199, 199, 199, 199, 199],
+    226: [200, 200, 200, 200, 200, 200],
+    227: [201, 201, 201, 201, 201, 201],
+    228: [202, 202, 202, 202, 202, 202],
+    229: [203, 203, 203, 203, 203, 203],
+    230: [107, 107, 107, 107, 107, 107],
+    231: [186, 186, 186, 186, 186, 186],
+    232: [187, 187, 187, 187, 187, 187],
+    233: [188, 188, 188, 188, 188, 188],
+    234: [189, 189, 189, 189, 189, 189],
+    235: [190, 190, 190, 190, 190, 190],
+    236: [191, 191, 191, 191, 191, 191],
+    237: [192, 192, 192, 192, 192, 192]
   };
 
   var SPRITE_BLOCKS = {
     32: true, 37: true, 38: true, 39: true, 40: true, 41: true,
-    46: true, 47: true, 48: true, 49: true, 52: true, 54: true
+    46: true, 47: true, 48: true, 49: true, 52: true, 54: true,
+    62: true, 65: true, 66: true, 67: true, 68: true, 69: true, 70: true, 73: true,
+    74: true, 75: true, 77: true, 80: true, 81: true, 82: true, 83: true,
+    87: true, 91: true, 92: true, 93: true, 94: true, 95: true, 97: true,
+    98: true, 99: true, 230: true
   };
+
+  function isBlockId(id) {
+    if (MC.Registry && typeof MC.Registry.isBlock === 'function') {
+      return MC.Registry.isBlock(id);
+    }
+    return (id > 0 && id < 100) || (id >= 190 && id <= 254);
+  }
 
   function getBlockFaceLayers(blockId) {
     if (MC.Registry && typeof MC.Registry.getFaceTex === 'function') {
-      return [
-        MC.Registry.getFaceTex(blockId, 0),
-        MC.Registry.getFaceTex(blockId, 1),
-        MC.Registry.getFaceTex(blockId, 2),
-        MC.Registry.getFaceTex(blockId, 3),
-        MC.Registry.getFaceTex(blockId, 4),
-        MC.Registry.getFaceTex(blockId, 5)
-      ];
+      var f0 = MC.Registry.getFaceTex(blockId, 0);
+      if (f0 !== undefined && f0 !== null) {
+        return [
+          f0,
+          MC.Registry.getFaceTex(blockId, 1),
+          MC.Registry.getFaceTex(blockId, 2),
+          MC.Registry.getFaceTex(blockId, 3),
+          MC.Registry.getFaceTex(blockId, 4),
+          MC.Registry.getFaceTex(blockId, 5)
+        ];
+      }
     }
     return FALLBACK_FACES[blockId] || [3, 3, 3, 3, 3, 3];
   }
 
   function isSpriteBlock(blockId) {
+    if (SPRITE_BLOCKS[blockId]) return true;
     if (MC.Registry && typeof MC.Registry.getBlockInfo === 'function') {
       var info = MC.Registry.getBlockInfo(blockId);
-      if (info && (info.cross || info.climbable || info.isDoor || info.isFence || info.isBed || info.isPortal || info.isFire || blockId === 32)) {
-        return true;
+      if (info) {
+        var cm = info.customModel;
+        if (info.cross || info.climbable || info.isDoor || info.isFence || info.isBed ||
+            info.isPortal || info.isEndPortal || info.isFire ||
+            cm === 'rail' || cm === 'powered_rail' || cm === 'repeater' ||
+            cm === 'nether_wart' || cm === 'pane' || cm === 'lantern' ||
+            cm === 'campfire' || cm === 'sign' || cm === 'lily_pad' ||
+            cm === 'bamboo' || cm === 'fire' || cm === 'anvil' ||
+            cm === 'brewing_stand' || cm === 'wither_skull' || cm === 'trapdoor' ||
+            cm === 'fence') {
+          return true;
+        }
       }
     }
-    return !!SPRITE_BLOCKS[blockId];
+    return false;
+  }
+
+  function isCarpetBlock(blockId) {
+    if (blockId === 96 || (blockId >= 231 && blockId <= 237)) return true;
+    if (MC.Registry && typeof MC.Registry.getBlockInfo === 'function') {
+      var info = MC.Registry.getBlockInfo(blockId);
+      if (info && info.customModel === 'carpet') return true;
+    }
+    return false;
   }
 
   function isSlabBlock(blockId) {
@@ -1790,6 +4488,13 @@
       return MC.Registry.isSlab(blockId);
     }
     return blockId === 50 || blockId === 51;
+  }
+
+  function isStairsBlock(blockId) {
+    if (MC.Registry && typeof MC.Registry.isStairs === 'function') {
+      return MC.Registry.isStairs(blockId);
+    }
+    return blockId === 55 || blockId === 56;
   }
 
   function getSpecialBlockIconPixels(blockId) {
@@ -1863,7 +4568,483 @@
         W: [242, 244, 248], R: [194, 34, 36]
       });
     }
+    // Enchanting Table icon: obsidian pedestal + crimson cloth + diamond corners + floating book
+    if (blockId === 63) {
+      return renderSpritePattern([
+        '................',
+        '.....OOOOOO.....',
+        '....OBWWWWBO....',
+        '....OBBGGGBO....',
+        '.....OOOOOO.....',
+        '................',
+        '..OOCCCCCCCCOO..',
+        '.ODDRRRRRRRRDDO.',
+        '.ODDRRGGGGRRDDO.',
+        '.OOKRRRRRRRRKOO.',
+        '.OOKKGRRRRGKKOO.',
+        '.OOKKKKKKKKKKOO.',
+        '.OOKPKEKKKPKEOO.',
+        '.OOKKKKKKKKKKOO.',
+        '..OOOOOOOOOOOO..',
+        '................'
+      ], {
+        O: [12, 8, 18], K: [28, 18, 46], P: [76, 42, 124], E: [46, 26, 76],
+        R: [176, 26, 36], C: [212, 42, 52], G: [238, 194, 56], D: [88, 238, 242],
+        B: [134, 32, 36], W: [242, 232, 202]
+      });
+    }
+    // Redstone Wire icon (bright red cross dust)
+    if (blockId === 66) {
+      return renderSpritePattern([
+        '................',
+        '................',
+        '.......OO.......',
+        '......ORRO......',
+        '......ORHO......',
+        '.....OORROO.....',
+        '..OOORHHRRROOO..',
+        '.ORRRHHRRRRRRDO.',
+        '.OORRRRRRRDDDOO.',
+        '.....OODDDO.....',
+        '......ORDO......',
+        '......ODDO......',
+        '.......OO.......',
+        '................',
+        '................',
+        '................'
+      ], {
+        O: [96, 12, 12], D: [158, 18, 18], R: [228, 34, 28], H: [255, 118, 98]
+      });
+    }
+    // Lever icon (cobblestone base + angled wooden stick handle)
+    if (blockId === 68) {
+      return renderSpritePattern([
+        '................',
+        '................',
+        '...........OO...',
+        '..........OHhO..',
+        '.........OHhO...',
+        '........OHhO....',
+        '.......OHhO.....',
+        '......OHhO......',
+        '.....OHhO.......',
+        '....OOHhOO......',
+        '...OSSGGOSSO....',
+        '..OSGGSSGDDGO...',
+        '..OGDDDDDDDGO...',
+        '..OOOOOOOOOOO...',
+        '................',
+        '................'
+      ], {
+        O: [48, 48, 52], D: [82, 84, 88], G: [122, 124, 130], S: [162, 164, 170],
+        H: [162, 118, 66], h: [118, 82, 42]
+      });
+    }
+    // Stone Button icon
+    if (blockId === 69) {
+      return renderSpritePattern([
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '....OOOOOOOO....',
+        '...OLLLLLLLLMO..',
+        '...OLMMMMMMMMO..',
+        '...OMMMMMMMMDO..',
+        '...ODDDDDDDDDO..',
+        '....OOOOOOOOO...',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................'
+      ], {
+        O: [58, 60, 64], D: [96, 98, 102], M: [134, 136, 142], L: [176, 178, 184]
+      });
+    }
+    // Stone Pressure Plate icon
+    if (blockId === 70) {
+      return renderSpritePattern([
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '................',
+        '..OOOOOOOOOOOO..',
+        '.OLLLLLLLLLLLLMO',
+        '.OLMMMMMMMMMMMDO',
+        '.ODDDDDDDDDDDDO.',
+        '..OOOOOOOOOOOO..',
+        '................',
+        '................'
+      ], {
+        O: [58, 60, 64], D: [96, 98, 102], M: [134, 136, 142], L: [176, 178, 184]
+      });
+    }
+    // Dragon Egg icon (obsidian-black egg silhouette with luminous purple/magenta spots)
+    if (blockId === 73) {
+      return renderSpritePattern([
+        '................',
+        '......OOOO......',
+        '.....OKKKKO.....',
+        '....OKPKKKKO....',
+        '...OKKKKMKKKO...',
+        '...OKKKKKKKKO...',
+        '..OKKMPKKKKPKO..',
+        '..OKKKKKKKKPKO..',
+        '..OKPKKKMPKKKO..',
+        '..OKKKKKKKKMMO..',
+        '..OKKKPKKKKKKO..',
+        '...OKKKKKPPKO...',
+        '...OKMPKKKKKO...',
+        '....OKKKKKKO....',
+        '.....OOOOOO.....',
+        '................'
+      ], {
+        O: [8, 6, 14], K: [22, 18, 30], P: [142, 36, 198], M: [218, 98, 255]
+      });
+    }
+    // Wave 2 Special Block Icons
+    // 74: ANVIL (classic forged dark-iron hourglass anvil silhouette)
+    if (blockId === 74) {
+      return renderSpritePattern([
+        '................',
+        '................',
+        '.OOOOOOOOOOOOOO.',
+        '.OLLLLLLLLLLLLO.',
+        '.OLMMMMMMMMMMDO.',
+        '..OMMMMMMMMMDO..',
+        '...OODDDDDDOO...',
+        '.....OMMMDO.....',
+        '.....OMMMDO.....',
+        '....OMMMMMDO....',
+        '...OOMMMMMDOO...',
+        '..OLLMMMMMMMD...',
+        '..OMMMMMMMMMDO..',
+        '..ODDDDDDDDDDO..',
+        '..OOOOOOOOOOOO..',
+        '................'
+      ], {
+        O: [22, 24, 28], D: [48, 50, 56], M: [78, 82, 90], L: [118, 122, 132]
+      });
+    }
+    // 75: BREWING_STAND (golden blaze shaft + iron arms on stone base)
+    if (blockId === 75) {
+      return renderSpritePattern([
+        '................',
+        '.......OO.......',
+        '......OYYO......',
+        '......OWWO......',
+        '.....OOYYOO.....',
+        '...MM.OYYO.MM...',
+        '..MLLMOYYOMLLM..',
+        '..M..MOYYOM..M..',
+        '.....MOWWOM.....',
+        '...MM.OYYO.MM...',
+        '..M...OYYO...M..',
+        '.....MOYYOM.....',
+        '...SSMOYYOMSS...',
+        '..SLLSSSSSSLLS..',
+        '..SSSSSSSSSSSS..',
+        '................'
+      ], {
+        O: [148, 84, 14], Y: [248, 184, 42], W: [255, 244, 162],
+        M: [72, 76, 84], L: [134, 138, 148], S: [88, 90, 96]
+      });
+    }
+    // 81: WITHER_SKULL_BLOCK (charred obsidian skull icon)
+    if (blockId === 81) {
+      return renderSpritePattern([
+        '................',
+        '....OOOOOOOO....',
+        '...OLLMMMMMDO...',
+        '..OLLMMMMMMMDO..',
+        '..OLMMMMMMMMDO..',
+        '..OMMKKMMKKMDO..',
+        '..OMMKKMMKKMDO..',
+        '..OMMMMMMMMMDO..',
+        '..OMMMKMMKMMDO..',
+        '...OMMMMMMMDO...',
+        '...OMKDKDKDMO...',
+        '....OMKKKKMO....',
+        '....ODDDDDDO....',
+        '.....OOOOOO.....',
+        '................',
+        '................'
+      ], {
+        O: [14, 14, 18], K: [18, 18, 24], D: [36, 36, 42], M: [54, 54, 62], L: [78, 80, 88]
+      });
+    }
+    // 87: REPEATER (stone slab with dual glowing redstone torches & trace)
+    if (blockId === 87) {
+      return renderSpritePattern([
+        '................',
+        '................',
+        '....OO....OO....',
+        '...ORRO..ORRO...',
+        '...OHRO..OHRO...',
+        '....OO....OO....',
+        '....OW....OW....',
+        '....OW....OW....',
+        '..OOWWOOOOWWOO..',
+        '.OLLLLRLLLRLLLO.',
+        '.OLMMMRRRRRMMDO.',
+        '.ODDDDDDDDDDDDO.',
+        '..OOOOOOOOOOOO..',
+        '................',
+        '................',
+        '................'
+      ], {
+        O: [54, 56, 62], D: [92, 94, 100], M: [138, 140, 146], L: [178, 180, 186],
+        W: [128, 88, 48], R: [228, 32, 26], H: [255, 142, 98]
+      });
+    }
+    // 91: LANTERN (wrought-iron cage lantern with warm golden glow)
+    if (blockId === 91) {
+      return renderSpritePattern([
+        '................',
+        '.......OO.......',
+        '......OIIO......',
+        '.......OO.......',
+        '.....OOOOOO.....',
+        '....OIIIIIIO....',
+        '....OIGGGGIO....',
+        '....OIGYYGIO....',
+        '....OIGWYGIO....',
+        '....OIGWYGIO....',
+        '....OIGYYGIO....',
+        '....OIGGGGIO....',
+        '....OIIIIIIO....',
+        '....OOOOOOOO....',
+        '................',
+        '................'
+      ], {
+        O: [28, 32, 38], I: [66, 72, 84], G: [236, 148, 38], Y: [255, 208, 78], W: [255, 250, 196]
+      });
+    }
+    // 92: CAMPFIRE (crossed charred logs with roaring golden-orange flame)
+    if (blockId === 92) {
+      return renderSpritePattern([
+        '................',
+        '.......O........',
+        '......OFO.......',
+        '.....OFYFO......',
+        '....OFYWYFO.....',
+        '...OFYYWYYFO....',
+        '...OYYWWWYYO....',
+        '....OYWWYYO.....',
+        '....OYYYYFO.....',
+        '..BBOOOOOOBB....',
+        '.BMMBEEEEBMMB...',
+        '..BBBMMMMBBB....',
+        '.BMMBDDDDDBMMB..',
+        '..BBDDBBBDDBB...',
+        '....BB...BB.....',
+        '................'
+      ], {
+        O: [212, 56, 18], F: [248, 126, 22], Y: [255, 204, 48], W: [255, 250, 192],
+        E: [246, 98, 22], B: [58, 38, 20], D: [92, 62, 34], M: [134, 92, 52]
+      });
+    }
+    // 94: OAK_SIGN (wooden plaque mounted on vertical stick post)
+    if (blockId === 94) {
+      return renderSpritePattern([
+        '................',
+        '.OOOOOOOOOOOOOO.',
+        '.OLLLLLLLLLLLLO.',
+        '.OLMMMMMMMMMMDO.',
+        '.OLMMDDDDDDMMDO.',
+        '.OLMMMMMMMMMMDO.',
+        '.OLMMDDDDDDMMDO.',
+        '.OLMMMMMMMMMMDO.',
+        '.ODDDDDDDDDDDDO.',
+        '.OOOOOOOOOOOOOO.',
+        '.......OO.......',
+        '......OMDO......',
+        '......OMDO......',
+        '......OMDO......',
+        '......ODDO......',
+        '.......OO.......'
+      ], {
+        O: [72, 48, 24], D: [122, 86, 46], M: [168, 128, 74], L: [198, 158, 98]
+      });
+    }
+    // 98: BAMBOO (fresh green segmented bamboo stalk with sprouting leaves)
+    if (blockId === 98) {
+      return renderSpritePattern([
+        '................',
+        '.......OO.......',
+        '......OLMO..LL..',
+        '..LL..OMDO.LMML.',
+        '.LMML.ONNO.LDD..',
+        '..DDL.OLMO......',
+        '......OMDO..LL..',
+        '......OMDO.LMM..',
+        '......ONNO......',
+        '......OLMO......',
+        '......OMDO......',
+        '......OMDO......',
+        '......ONNO......',
+        '......OLMO......',
+        '......OMDO......',
+        '.......OO.......'
+      ], {
+        O: [48, 86, 22], D: [74, 128, 34], M: [106, 168, 48], L: [148, 208, 74], N: [186, 226, 114]
+      });
+    }
+    // 230: NETHER_BRICK_FENCE (2-post dark maroon fortress fence icon)
+    if (blockId === 230) {
+      return renderSpritePattern([
+        '................',
+        '................',
+        '..OOO......OOO..',
+        '..OLO......OLO..',
+        '.OOMOOOOOOOOOMO.',
+        '.OLMMMMMMMMMMMO.',
+        '.OOMOOOOOOOOOMO.',
+        '..OMO......OMO..',
+        '..OMO......OMO..',
+        '.OOMOOOOOOOOOMO.',
+        '.OLMMMMMMMMMMMO.',
+        '.OOMOOOOOOOOOMO.',
+        '..OMO......OMO..',
+        '..ODO......ODO..',
+        '..OOO......OOO..',
+        '................'
+      ], {
+        O: [28, 12, 16], D: [48, 22, 28], M: [68, 34, 42], L: [92, 48, 58]
+      });
+    }
     return null;
+  }
+
+  // Rasterize a thin 32x32 isometric carpet slice icon
+  function renderIsoCarpetIcon(atlas, topLayer, sideLayer) {
+    var out = new Uint8Array(32 * 32 * 4);
+    var cx = 16;
+    var cy = 22;
+    var halfW = 13.0;
+    var halfH = 6.5;
+    var sideH = 3.0;
+
+    function putPx(x, y, r, g, b, a) {
+      if (x < 0 || x >= 32 || y < 0 || y >= 32 || a <= 0) return;
+      var i = (y * 32 + x) * 4;
+      out[i] = clampByte(r);
+      out[i + 1] = clampByte(g);
+      out[i + 2] = clampByte(b);
+      out[i + 3] = clampByte(a);
+    }
+
+    for (var py = 0; py < 32; py++) {
+      for (var px = 0; px < 32; px++) {
+        var dx = px + 0.5 - cx;
+        var dy = py + 0.5 - cy;
+        var uTop = (dx / halfW + dy / halfH) * 0.5;
+        var vTop = (dy / halfH - dx / halfW) * 0.5;
+        if (uTop >= 0 && uTop <= 1 && vTop >= 0 && vTop <= 1) {
+          var tx = Math.min(15, Math.max(0, Math.floor(uTop * 16)));
+          var ty = Math.min(15, Math.max(0, Math.floor(vTop * 16)));
+          var tc = getPx(atlas, topLayer, tx, ty);
+          putPx(px, py, tc[0] * 1.04, tc[1] * 1.04, tc[2] * 1.04, tc[3]);
+          continue;
+        }
+        if (dx >= -halfW && dx <= 0) {
+          var uL = (dx + halfW) / halfW;
+          var topY = cy + uL * halfH;
+          if (py + 0.5 >= topY && py + 0.5 <= topY + sideH) {
+            var lx = Math.min(15, Math.max(0, Math.floor(uL * 16)));
+            var lc = getPx(atlas, sideLayer, lx, 14);
+            putPx(px, py, lc[0] * 0.80, lc[1] * 0.80, lc[2] * 0.80, lc[3]);
+            continue;
+          }
+        }
+        if (dx > 0 && dx <= halfW) {
+          var uR = dx / halfW;
+          var topYR = cy + (1 - uR) * halfH;
+          if (py + 0.5 >= topYR && py + 0.5 <= topYR + sideH) {
+            var rx = Math.min(15, Math.max(0, Math.floor(uR * 16)));
+            var rc = getPx(atlas, sideLayer, rx, 14);
+            putPx(px, py, rc[0] * 0.62, rc[1] * 0.62, rc[2] * 0.62, rc[3]);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  function tintRgba32(rgba32, tr, tg, tb) {
+    var out = new Uint8Array(rgba32.length);
+    for (var i = 0; i < rgba32.length; i += 4) {
+      out[i] = clampByte(rgba32[i] * tr);
+      out[i + 1] = clampByte(rgba32[i + 1] * tg);
+      out[i + 2] = clampByte(rgba32[i + 2] * tb);
+      out[i + 3] = rgba32[i + 3];
+    }
+    return out;
+  }
+
+  // Rasterize a crisp 32x32 isometric stairs icon (lower full step + upper back half-step)
+  function renderIsoStairsIcon(atlas, layer) {
+    var out = renderIsoSlabIcon(atlas, layer, layer, layer);
+    var cx = 16;
+    var cy = 16;
+    var halfW = 13.0;
+    var halfH = 6.5;
+    var stepH = 7.0;
+
+    function putPx(x, y, r, g, b, a) {
+      if (x < 0 || x >= 32 || y < 0 || y >= 32 || a <= 0) return;
+      var i = (y * 32 + x) * 4;
+      out[i] = clampByte(r);
+      out[i + 1] = clampByte(g);
+      out[i + 2] = clampByte(b);
+      out[i + 3] = clampByte(a);
+    }
+
+    for (var py = 0; py < 32; py++) {
+      for (var px = 0; px < 32; px++) {
+        var sx = px + 0.5 - cx;
+        var sy = py + 0.5 - cy;
+        // Upper step top diamond (back-right half: uTop in [0,1], vTop in [0,0.5])
+        var sSum = (sy + 13.5) / halfH;
+        var sDiff = sx / halfW;
+        var uTop = 0.5 * (sSum + sDiff);
+        var vTop = 0.5 * (sSum - sDiff);
+        if (uTop >= 0 && uTop < 1 && vTop >= 0 && vTop < 0.5) {
+          var cT = getPx(atlas, layer, Math.min(15, Math.floor(uTop * 16)), Math.min(15, Math.floor(vTop * 16)));
+          putPx(px, py, cT[0], cT[1], cT[2], cT[3]);
+          continue;
+        }
+        // Upper step riser facing front-left (vTop = 0.5 line, x from -halfW/2 to +halfW/2)
+        if (sx >= -halfW * 0.5 && sx <= halfW * 0.5) {
+          var uF = (sx + halfW * 0.5) / halfW;
+          var yTopF = -10.25 + uF * halfH;
+          var vF = (sy - yTopF) / stepH;
+          if (vF >= 0 && vF < 1) {
+            var cF = getPx(atlas, layer, Math.min(15, Math.floor(uF * 16)), Math.min(7, Math.floor(vF * 8)));
+            putPx(px, py, cF[0] * 0.80, cF[1] * 0.80, cF[2] * 0.80, cF[3]);
+            continue;
+          }
+        }
+        // Upper step right side face (x from +halfW/2 to +halfW)
+        if (sx >= halfW * 0.5 && sx <= halfW) {
+          var uR = (sx - halfW * 0.5) / (halfW * 0.5);
+          var yTopR = -3.75 - uR * (halfH * 0.5);
+          var vR = (sy - yTopR) / stepH;
+          if (vR >= 0 && vR < 1) {
+            var cR = getPx(atlas, layer, Math.min(15, 8 + Math.floor(uR * 8)), Math.min(7, Math.floor(vR * 8)));
+            putPx(px, py, cR[0] * 0.64, cR[1] * 0.64, cR[2] * 0.64, cR[3]);
+          }
+        }
+      }
+    }
+    return out;
   }
 
   // Rasterize a crisp 32x32 isometric half-height slab icon
@@ -2069,6 +5250,1260 @@
     return tex;
   }
 
+  // =========================================================================
+  // 48-Layer 64x64 Entity / Player / Armor / Boss Skin Atlas (OpenVoxel v3)
+  // =========================================================================
+  var FALLBACK_SKINS = {
+    STEVE: 0, ALEX: 1, KNIGHT: 2, EXPLORER: 3,
+    ARMOR_LEATHER: 4, ARMOR_IRON: 5, ARMOR_DIAMOND: 6,
+    PIG: 7, COW: 8, SHEEP: 9, SHEEP_WOOL: 10, CHICKEN: 11,
+    WOLF: 12, WOLF_TAME: 13, HORSE: 14, RABBIT: 15, SQUID: 16,
+    VILLAGER: 17, IRON_GOLEM: 18, ZOMBIE: 19, SKELETON: 20,
+    SPIDER: 21, CREEPER: 22, ENDERMAN: 23, SLIME: 24, WITCH: 25,
+    GHAST: 26, GHAST_SHOOTING: 27, ZOMBIFIED_PIGLIN: 28, BLAZE: 29,
+    MAGMA_CUBE: 30, ENDER_DRAGON: 31, OAK_BOAT: 32, END_CRYSTAL: 33,
+    SHIELD: 34, ENCHANT_BOOK: 35,
+    // Wave 2 Skins (36..43)
+    WITHER_SKELETON: 36, WITHER: 37, WITHER_ARMOR: 38, WITHER_SKULL: 39,
+    MINECART: 40, ELYTRA: 41, BOBBER: 42, EYE_OF_ENDER_ENTITY: 43
+  };
+
+  function getSkinMap() {
+    var merged = {};
+    var k;
+    for (k in FALLBACK_SKINS) {
+      if (Object.prototype.hasOwnProperty.call(FALLBACK_SKINS, k)) merged[k] = FALLBACK_SKINS[k];
+    }
+    if (MC.SKINS && typeof MC.SKINS === 'object') {
+      for (k in MC.SKINS) {
+        if (Object.prototype.hasOwnProperty.call(MC.SKINS, k)) merged[k] = MC.SKINS[k];
+      }
+    }
+    return merged;
+  }
+
+  function resolveSkinIndex(skinId) {
+    if (typeof skinId === 'number' && isFinite(skinId)) {
+      return Math.max(0, Math.min(SKIN_COUNT - 1, skinId | 0));
+    }
+    if (typeof skinId === 'string') {
+      var key = skinId.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+      var map = getSkinMap();
+      if (map[key] !== undefined) return map[key];
+    }
+    return 0;
+  }
+
+  function skinPx(buf, layer, x, y, r, g, b, a) {
+    if (x < 0 || x >= SKIN_SIZE || y < 0 || y >= SKIN_SIZE) return;
+    var i = layer * SKIN_LAYER_BYTES + (y * SKIN_SIZE + x) * 4;
+    buf[i] = clampByte(r);
+    buf[i + 1] = clampByte(g);
+    buf[i + 2] = clampByte(b);
+    buf[i + 3] = a === undefined ? 255 : clampByte(a);
+  }
+
+  function skinRect(buf, layer, rx, ry, rw, rh, col, noiseAmt, seed, alpha) {
+    var na = noiseAmt || 0;
+    var sd = seed || 17;
+    var al = alpha !== undefined ? alpha : (col.length > 3 ? col[3] : 255);
+    for (var dy = 0; dy < rh; dy++) {
+      var py = ry + dy;
+      if (py < 0 || py >= SKIN_SIZE) continue;
+      for (var dx = 0; dx < rw; dx++) {
+        var px = rx + dx;
+        if (px < 0 || px >= SKIN_SIZE) continue;
+        var n = na ? (hash2D(px, py, sd) - 0.5) * na : 0;
+        skinPx(buf, layer, px, py, col[0] + n, col[1] + n, col[2] + n, al);
+      }
+    }
+  }
+
+  function boxFaceOrigin(uvBox, face) {
+    var u = uvBox[0], v = uvBox[1], w = uvBox[2], h = uvBox[3], d = uvBox[4];
+    if (face === 'top')    return [u + d, v, w, d];
+    if (face === 'bottom') return [u + d + w, v, w, d];
+    if (face === 'right')  return [u, v + d, d, h];
+    if (face === 'front')  return [u + d, v + d, w, h];
+    if (face === 'left')   return [u + d + w, v + d, d, h];
+    if (face === 'back')   return [u + 2 * d + w, v + d, w, h];
+    return [u + d, v + d, w, h];
+  }
+
+  function skinBox(buf, layer, uvBox, baseCol, opts) {
+    var o = opts || {};
+    var noise = o.noise !== undefined ? o.noise : 14;
+    var seed = o.seed || (layer * 97 + uvBox[0] * 7 + uvBox[1] * 13);
+    var alpha = o.alpha !== undefined ? o.alpha : (baseCol.length > 3 ? baseCol[3] : 255);
+    var faces = [
+      ['top',    o.topCol    || shade(baseCol, 1.07)],
+      ['bottom', o.bottomCol || shade(baseCol, 0.78)],
+      ['right',  o.sideCol   || shade(baseCol, 0.94)],
+      ['front',  o.frontCol  || baseCol],
+      ['left',   o.sideCol   || shade(baseCol, 0.94)],
+      ['back',   o.backCol   || shade(baseCol, 0.90)]
+    ];
+    for (var fi = 0; fi < faces.length; fi++) {
+      var f = boxFaceOrigin(uvBox, faces[fi][0]);
+      skinRect(buf, layer, f[0], f[1], f[2], f[3], faces[fi][1], noise, seed + fi * 19, alpha);
+      if (o.borderCol) {
+        var bc = o.borderCol;
+        var ba = bc.length > 3 ? bc[3] : alpha;
+        for (var bx = 0; bx < f[2]; bx++) {
+          skinPx(buf, layer, f[0] + bx, f[1], bc[0], bc[1], bc[2], ba);
+          skinPx(buf, layer, f[0] + bx, f[1] + f[3] - 1, bc[0], bc[1], bc[2], ba);
+        }
+        for (var by = 0; by < f[3]; by++) {
+          skinPx(buf, layer, f[0], f[1] + by, bc[0], bc[1], bc[2], ba);
+          skinPx(buf, layer, f[0] + f[2] - 1, f[1] + by, bc[0], bc[1], bc[2], ba);
+        }
+      }
+    }
+  }
+
+  function skinFaceRect(buf, layer, uvBox, face, x, y, w, h, col, noiseAmt, seed, alpha) {
+    var f = boxFaceOrigin(uvBox, face);
+    skinRect(buf, layer, f[0] + x, f[1] + y, w, h, col, noiseAmt, seed, alpha);
+  }
+
+  function skinFacePattern(buf, layer, uvBox, face, rows, pal) {
+    var f = boxFaceOrigin(uvBox, face);
+    for (var py = 0; py < rows.length; py++) {
+      var row = rows[py];
+      for (var px = 0; px < row.length; px++) {
+        var c = pal[row.charAt(px)];
+        if (c) {
+          skinPx(buf, layer, f[0] + px, f[1] + py, c[0], c[1], c[2], c.length > 3 ? c[3] : 255);
+        }
+      }
+    }
+  }
+
+  function skinAllSidesBand(buf, layer, uvBox, y, h, col, noiseAmt, seed, alpha) {
+    var sides = ['right', 'front', 'left', 'back'];
+    for (var i = 0; i < sides.length; i++) {
+      var f = boxFaceOrigin(uvBox, sides[i]);
+      skinRect(buf, layer, f[0], f[1] + y, f[2], h, col, noiseAmt || 10, (seed || 31) + i * 11, alpha);
+    }
+  }
+
+  function skinCopyLayer(buf, srcLayer, dstLayer) {
+    var s = srcLayer * SKIN_LAYER_BYTES;
+    var d = dstLayer * SKIN_LAYER_BYTES;
+    for (var i = 0; i < SKIN_LAYER_BYTES; i++) buf[d + i] = buf[s + i];
+  }
+
+  function paintBipedBase(buf, layer, cfg) {
+    var HEAD  = [0, 0, 8, 8, 8];
+    var HAT   = [32, 0, 8, 8, 8];
+    var TORSO = [16, 16, 8, 12, 4];
+    var RARM  = [40, 16, 4, 12, 4];
+    var LARM  = [32, 48, 4, 12, 4];
+    var RLEG  = [0, 16, 4, 12, 4];
+    var LLEG  = [16, 48, 4, 12, 4];
+
+    skinBox(buf, layer, HEAD, cfg.skin, { noise: 12, seed: layer * 101 + 1 });
+    if (cfg.hair) {
+      skinFaceRect(buf, layer, HEAD, 'top', 0, 0, 8, 8, cfg.hair, 16, layer * 101 + 2);
+      skinFaceRect(buf, layer, HEAD, 'back', 0, 0, 8, 7, cfg.hair, 16, layer * 101 + 3);
+      skinFaceRect(buf, layer, HEAD, 'left', 0, 0, 8, 3, cfg.hair, 14, layer * 101 + 4);
+      skinFaceRect(buf, layer, HEAD, 'right', 0, 0, 8, 3, cfg.hair, 14, layer * 101 + 5);
+      skinFaceRect(buf, layer, HEAD, 'left', 4, 3, 4, 3, cfg.hair, 14, layer * 101 + 6);
+      skinFaceRect(buf, layer, HEAD, 'right', 0, 3, 4, 3, cfg.hair, 14, layer * 101 + 7);
+    }
+    if (cfg.faceArt && cfg.facePal) {
+      skinFacePattern(buf, layer, HEAD, 'front', cfg.faceArt, cfg.facePal);
+    }
+    if (cfg.hatBox) {
+      skinBox(buf, layer, HAT, cfg.hatBox, { noise: 14, seed: layer * 101 + 9 });
+      if (cfg.hatFrontArt && cfg.hatFrontPal) {
+        skinFacePattern(buf, layer, HAT, 'front', cfg.hatFrontArt, cfg.hatFrontPal);
+      }
+    }
+
+    // Torso
+    skinBox(buf, layer, TORSO, cfg.shirt, { noise: 14, seed: layer * 101 + 11 });
+    if (cfg.collar) {
+      skinFaceRect(buf, layer, TORSO, 'front', 2, 0, 4, 2, cfg.collar, 8, layer * 101 + 12);
+    }
+    if (cfg.belt) {
+      skinAllSidesBand(buf, layer, TORSO, 10, 2, cfg.belt, 10, layer * 101 + 13);
+      if (cfg.buckle) {
+        skinFaceRect(buf, layer, TORSO, 'front', 3, 10, 2, 2, cfg.buckle, 6, layer * 101 + 14);
+      }
+    }
+    if (cfg.torsoArt && cfg.torsoPal) {
+      skinFacePattern(buf, layer, TORSO, 'front', cfg.torsoArt, cfg.torsoPal);
+    }
+
+    // Arms (sleeves + skin forearms)
+    var armBoxes = [RARM, LARM];
+    var sleeveH = cfg.sleeveH !== undefined ? cfg.sleeveH : 4;
+    for (var ai = 0; ai < 2; ai++) {
+      skinBox(buf, layer, armBoxes[ai], cfg.armSkin || cfg.skin, { noise: 12, seed: layer * 101 + 20 + ai });
+      if (sleeveH > 0) {
+        skinFaceRect(buf, layer, armBoxes[ai], 'top', 0, 0, 4, 4, cfg.sleeve || cfg.shirt, 12, layer * 101 + 25 + ai);
+        skinAllSidesBand(buf, layer, armBoxes[ai], 0, sleeveH, cfg.sleeve || cfg.shirt, 12, layer * 101 + 30 + ai);
+      }
+      if (cfg.cuff) {
+        skinAllSidesBand(buf, layer, armBoxes[ai], 9, 3, cfg.cuff, 10, layer * 101 + 35 + ai);
+      }
+    }
+
+    // Legs (pants + shoes)
+    var legBoxes = [RLEG, LLEG];
+    var shoeH = cfg.shoeH !== undefined ? cfg.shoeH : 2;
+    for (var li = 0; li < 2; li++) {
+      skinBox(buf, layer, legBoxes[li], cfg.pants, { noise: 14, seed: layer * 101 + 40 + li });
+      if (cfg.shoes && shoeH > 0) {
+        skinAllSidesBand(buf, layer, legBoxes[li], 12 - shoeH, shoeH, cfg.shoes, 10, layer * 101 + 45 + li);
+        skinFaceRect(buf, layer, legBoxes[li], 'bottom', 0, 0, 4, 4, shade(cfg.shoes, 0.72), 8, layer * 101 + 50 + li);
+      }
+    }
+  }
+
+  function generateSkinAtlas() {
+    if (cachedSkinAtlas) return cachedSkinAtlas;
+    var buf = new Uint8Array(SKIN_COUNT * SKIN_LAYER_BYTES);
+    var S = getSkinMap();
+
+    // 0: STEVE (classic teal tee, indigo jeans, dark brown hair & goatee)
+    paintBipedBase(buf, S.STEVE, {
+      skin: [198, 150, 118],
+      hair: [58, 38, 22],
+      shirt: [18, 156, 160],
+      collar: [198, 150, 118],
+      pants: [56, 62, 138],
+      shoes: [76, 76, 82],
+      sleeveH: 4,
+      faceArt: [
+        'HHHHHHHH',
+        'HHHHHHHH',
+        'H......H',
+        '........',
+        '.WE..EW.',
+        '...NN...',
+        '..BMMB..',
+        '..BBBB..'
+      ],
+      facePal: {
+        H: [56, 36, 20], W: [246, 246, 250], E: [74, 62, 168],
+        N: [168, 118, 88], M: [148, 88, 72], B: [82, 52, 32]
+      }
+    });
+
+    // 1: ALEX (ginger hair, emerald eyes, olive tunic, leather belt, brown trousers)
+    paintBipedBase(buf, S.ALEX, {
+      skin: [234, 192, 160],
+      hair: [194, 96, 36],
+      shirt: [112, 154, 62],
+      sleeve: [134, 174, 78],
+      collar: [234, 192, 160],
+      belt: [98, 64, 34],
+      buckle: [194, 198, 206],
+      pants: [98, 74, 48],
+      shoes: [68, 52, 38],
+      sleeveH: 5,
+      faceArt: [
+        'HHHHHHHH',
+        'HHHHHHHh',
+        'HH....h.',
+        'H.......',
+        '.WE..EW.',
+        '........',
+        '...MM...',
+        '........'
+      ],
+      facePal: {
+        H: [194, 96, 36], h: [216, 122, 52], W: [248, 248, 252],
+        E: [62, 148, 56], M: [196, 128, 114]
+      }
+    });
+    // Alex ponytail accent on back of head
+    skinFaceRect(buf, S.ALEX, [0, 0, 8, 8, 8], 'back', 2, 5, 4, 3, [214, 116, 48], 12, 119);
+
+    // 2: KNIGHT (steel visored helm, crimson crest, chainmail & breastplate)
+    paintBipedBase(buf, S.KNIGHT, {
+      skin: [168, 176, 188],
+      hair: [138, 146, 158],
+      shirt: [182, 190, 202],
+      sleeve: [136, 142, 152],
+      armSkin: [112, 118, 128],
+      cuff: [176, 184, 196],
+      belt: [118, 42, 34],
+      buckle: [238, 194, 56],
+      pants: [122, 128, 138],
+      shoes: [82, 86, 94],
+      sleeveH: 5,
+      shoeH: 4,
+      faceArt: [
+        '..RRRR..',
+        'GGGGGGGG',
+        'GLLLLLLG',
+        'GDDDDDDG',
+        'GDEKKEDG',
+        'GDDDDDDG',
+        'GLLDDLLG',
+        'GGGGGGGG'
+      ],
+      facePal: {
+        R: [196, 34, 38], G: [112, 118, 128], L: [204, 212, 222],
+        D: [52, 56, 64], K: [24, 26, 32], E: [108, 214, 255]
+      },
+      torsoArt: [
+        '.L.RR.L.',
+        'LLLRRLLL',
+        'LLLRRLLL',
+        'LLGGGGLL',
+        'LLLRRLLL',
+        'LLLRRLLL',
+        'LLLRRLLL',
+        '.DDRRDD.',
+        '.DDRRDD.',
+        '..RRRR..',
+        'BBBBBBBB',
+        'BBBYYBBB'
+      ],
+      torsoPal: {
+        L: [212, 218, 228], D: [138, 144, 154], R: [186, 34, 38],
+        G: [238, 194, 56], B: [88, 52, 28], Y: [246, 208, 64]
+      }
+    });
+    // Knight crimson helmet crest on hat top & back
+    skinFaceRect(buf, S.KNIGHT, [32, 0, 8, 8, 8], 'top', 3, 1, 2, 6, [196, 34, 38], 12, 211);
+    skinFaceRect(buf, S.KNIGHT, [32, 0, 8, 8, 8], 'back', 3, 0, 2, 5, [172, 28, 32], 12, 212);
+
+    // 3: EXPLORER (adventurer goggles hat, khaki vest, satchel strap, cargo pants)
+    paintBipedBase(buf, S.EXPLORER, {
+      skin: [212, 166, 132],
+      hair: [88, 56, 32],
+      shirt: [176, 148, 96],
+      sleeve: [214, 202, 172],
+      collar: [214, 202, 172],
+      belt: [102, 62, 30],
+      buckle: [224, 184, 58],
+      pants: [66, 98, 56],
+      shoes: [82, 52, 28],
+      sleeveH: 5,
+      shoeH: 3,
+      faceArt: [
+        'HHHHHHHH',
+        'HBBBBBBH',
+        '.GCCCCG.',
+        '........',
+        '.WE..EW.',
+        '...NN...',
+        '..MMMM..',
+        '........'
+      ],
+      facePal: {
+        H: [112, 74, 38], B: [82, 52, 26], G: [218, 176, 56], C: [92, 218, 232],
+        W: [246, 246, 250], E: [84, 56, 34], N: [182, 134, 102], M: [148, 94, 72]
+      },
+      torsoArt: [
+        'S......S',
+        '.S....S.',
+        '..S..S..',
+        '...SS...',
+        '..S..S..',
+        '.S....S.',
+        'S......S',
+        '........',
+        '.PP..PP.',
+        '.PP..PP.',
+        'BBBBBBBB',
+        'BBBYYBBB'
+      ],
+      torsoPal: {
+        S: [108, 66, 32], P: [146, 118, 72], B: [96, 58, 28], Y: [226, 186, 58]
+      }
+    });
+    // Explorer leather brim hat band on HAT overlay
+    skinFaceRect(buf, S.EXPLORER, [32, 0, 8, 8, 8], 'top', 0, 0, 8, 8, [118, 78, 40], 14, 311);
+    skinAllSidesBand(buf, S.EXPLORER, [32, 0, 8, 8, 8], 0, 2, [108, 70, 36], 12, 312);
+    skinFacePattern(buf, S.EXPLORER, [32, 0, 8, 8, 8], 'front', [
+      'HHHHHHHH',
+      'BBBBBBBB',
+      '.GGCCGG.'
+    ], { H: [118, 78, 40], B: [78, 48, 24], G: [224, 182, 58], C: [118, 234, 246] });
+
+    // 4..6: ARMOR OVERLAYS (Leather, Iron, Diamond) — transparent outside armor plates!
+    var armorConfigs = [
+      { layer: S.ARMOR_LEATHER, base: [154, 88, 44], hi: [194, 126, 74], dark: [98, 52, 24], trim: [214, 174, 62] },
+      { layer: S.ARMOR_IRON,    base: [204, 210, 218], hi: [244, 248, 255], dark: [128, 134, 144], trim: [96, 102, 112] },
+      { layer: S.ARMOR_DIAMOND, base: [64, 224, 228], hi: [174, 254, 255], dark: [26, 148, 162], trim: [18, 102, 116] }
+    ];
+    for (var aci = 0; aci < armorConfigs.length; aci++) {
+      var ac = armorConfigs[aci];
+      var aL = ac.layer;
+      // Helmet painted on both HEAD [0,0,8,8,8] and HAT [32,0,8,8,8] with open face window!
+      var helmBoxes = [[0, 0, 8, 8, 8], [32, 0, 8, 8, 8]];
+      for (var hbi = 0; hbi < 2; hbi++) {
+        var hb = helmBoxes[hbi];
+        skinBox(buf, aL, hb, ac.base, { noise: 12, borderCol: ac.dark, seed: 400 + aci * 31 + hbi });
+        // Cut open face visor window on front so player eyes/face show cleanly
+        skinFaceRect(buf, aL, hb, 'front', 1, 3, 6, 4, [0, 0, 0, 0], 0, 1, 0);
+        // Nose guard ridge
+        skinFaceRect(buf, aL, hb, 'front', 3, 2, 2, 2, ac.hi, 6, 410 + aci);
+      }
+      // Chestplate torso + pauldrons on arms
+      skinBox(buf, aL, [16, 16, 8, 12, 4], ac.base, { noise: 12, borderCol: ac.dark, seed: 420 + aci });
+      skinFaceRect(buf, aL, [16, 16, 8, 12, 4], 'front', 2, 2, 4, 3, ac.hi, 8, 425 + aci);
+      skinAllSidesBand(buf, aL, [16, 16, 8, 12, 4], 9, 2, ac.dark, 8, 427 + aci);
+      skinFaceRect(buf, aL, [16, 16, 8, 12, 4], 'front', 3, 9, 2, 2, ac.trim, 4, 429 + aci);
+      var aArms = [[40, 16, 4, 12, 4], [32, 48, 4, 12, 4]];
+      for (var aai = 0; aai < 2; aai++) {
+        skinFaceRect(buf, aL, aArms[aai], 'top', 0, 0, 4, 4, ac.hi, 10, 430 + aci + aai);
+        skinAllSidesBand(buf, aL, aArms[aai], 0, 6, ac.base, 10, 435 + aci + aai);
+        skinAllSidesBand(buf, aL, aArms[aai], 5, 1, ac.dark, 6, 440 + aci + aai);
+      }
+      // Leggings & Boots on legs
+      var aLegs = [[0, 16, 4, 12, 4], [16, 48, 4, 12, 4]];
+      for (var ali = 0; ali < 2; ali++) {
+        skinBox(buf, aL, aLegs[ali], ac.base, { noise: 12, borderCol: ac.dark, seed: 450 + aci + ali });
+        skinAllSidesBand(buf, aL, aLegs[ali], 7, 1, ac.trim, 6, 455 + aci + ali);
+        skinAllSidesBand(buf, aL, aLegs[ali], 8, 4, shade(ac.base, 0.88), 10, 460 + aci + ali);
+      }
+    }
+
+    // 7: PIG (iconic pink hide, wide-set black/white eyes, snout w/ nostrils, subtle saddle/hoof shading)
+    var pigPink = [242, 162, 162];
+    skinRect(buf, S.PIG, 0, 0, 64, 64, pigPink, 16, 701);
+    skinBox(buf, S.PIG, [0, 0, 8, 8, 8], pigPink, { noise: 16, topCol: [248, 174, 174], seed: 702 });
+    skinFacePattern(buf, S.PIG, [0, 0, 8, 8, 8], 'front', [
+      '........',
+      '........',
+      '........',
+      'KW....WK',
+      '........',
+      '..PPPP..',
+      '..PNNP..',
+      '........'
+    ], { K: [24, 22, 24], W: [248, 248, 250], P: [224, 134, 138], N: [96, 46, 52] });
+    skinBox(buf, S.PIG, [16, 16, 4, 3, 1], [238, 152, 154], { noise: 10, borderCol: [212, 126, 130], seed: 703 });
+    skinFacePattern(buf, S.PIG, [16, 16, 4, 3, 1], 'front', [
+      '....',
+      'N..N',
+      '....'
+    ], { N: [88, 38, 44] });
+    skinBox(buf, S.PIG, [0, 32, 10, 8, 16], pigPink, { noise: 18, topCol: [248, 174, 174], bottomCol: [216, 134, 138], seed: 704 });
+    skinFaceRect(buf, S.PIG, [0, 32, 10, 8, 16], 'back', 4, 2, 2, 2, [218, 130, 136], 6, 707);
+    skinBox(buf, S.PIG, [0, 16, 4, 6, 4], pigPink, { noise: 14, seed: 705 });
+    skinAllSidesBand(buf, S.PIG, [0, 16, 4, 6, 4], 5, 1, [168, 102, 108], 10, 706);
+
+    // 8: COW (dark chocolate brown hide with organic creamy white patches, ivory horns, pink udder)
+    var cowBrown = [74, 54, 42];
+    var cowWhite = [234, 232, 226];
+    skinRect(buf, S.COW, 0, 0, 64, 64, cowBrown, 14, 801);
+    skinBox(buf, S.COW, [0, 0, 8, 8, 6], cowBrown, { noise: 14, seed: 802 });
+    skinFacePattern(buf, S.COW, [0, 0, 8, 8, 6], 'front', [
+      '..WWWW..',
+      '...WW...',
+      '........',
+      'KW....WK',
+      '........',
+      '.MMMMMM.',
+      '.MNMMNM.',
+      '.MMMMMM.'
+    ], { W: cowWhite, K: [22, 20, 22], M: [148, 130, 122], N: [48, 38, 36] });
+    skinBox(buf, S.COW, [22, 0, 1, 3, 1], [192, 188, 178], { noise: 10, topCol: [142, 138, 130], seed: 803 });
+    skinBox(buf, S.COW, [0, 32, 12, 10, 18], cowBrown, { noise: 16, seed: 804 });
+    // Organic white cow patches mapped cleanly onto body faces (zero UV overflow/overlap)
+    skinFaceRect(buf, S.COW, [0, 32, 12, 10, 18], 'top', 1, 2, 6, 6, cowWhite, 12, 805);
+    skinFaceRect(buf, S.COW, [0, 32, 12, 10, 18], 'top', 5, 10, 6, 6, cowWhite, 12, 806);
+    skinFaceRect(buf, S.COW, [0, 32, 12, 10, 18], 'left', 2, 1, 7, 5, cowWhite, 12, 807);
+    skinFaceRect(buf, S.COW, [0, 32, 12, 10, 18], 'left', 11, 4, 6, 5, cowWhite, 12, 808);
+    skinFaceRect(buf, S.COW, [0, 32, 12, 10, 18], 'right', 3, 2, 6, 6, cowWhite, 12, 813);
+    skinFaceRect(buf, S.COW, [0, 32, 12, 10, 18], 'right', 11, 1, 5, 5, cowWhite, 12, 814);
+    skinFaceRect(buf, S.COW, [0, 32, 12, 10, 18], 'back', 2, 2, 5, 5, cowWhite, 12, 815);
+    skinBox(buf, S.COW, [52, 0, 4, 6, 1], [242, 166, 174], { noise: 10, seed: 809 });
+    skinBox(buf, S.COW, [0, 16, 4, 12, 4], cowBrown, { noise: 14, seed: 810 });
+    skinAllSidesBand(buf, S.COW, [0, 16, 4, 12, 4], 4, 4, cowWhite, 10, 811);
+    skinAllSidesBand(buf, S.COW, [0, 16, 4, 12, 4], 10, 2, [44, 38, 36], 8, 812);
+
+    // 9: SHEEP (peach face, dark wool cap, shorn cream body & legs)
+    var sheepSkin = [226, 186, 158];
+    var sheepCream = [228, 224, 212];
+    skinRect(buf, S.SHEEP, 0, 0, 64, 64, sheepCream, 14, 901);
+    skinBox(buf, S.SHEEP, [0, 0, 6, 6, 8], sheepSkin, { noise: 12, seed: 902 });
+    skinFaceRect(buf, S.SHEEP, [0, 0, 6, 6, 8], 'top', 0, 0, 6, 8, [238, 236, 228], 16, 903);
+    skinFacePattern(buf, S.SHEEP, [0, 0, 6, 6, 8], 'front', [
+      'CCCCCC',
+      '......',
+      'KW..WK',
+      '......',
+      '..PP..',
+      '..NN..'
+    ], { C: [238, 236, 228], K: [24, 24, 28], W: [248, 248, 252], P: [236, 166, 164], N: [198, 128, 126] });
+    skinBox(buf, S.SHEEP, [0, 32, 8, 6, 16], sheepCream, { noise: 16, seed: 904 });
+    skinBox(buf, S.SHEEP, [0, 16, 4, 12, 4], sheepSkin, { noise: 12, seed: 905 });
+    skinAllSidesBand(buf, S.SHEEP, [0, 16, 4, 12, 4], 0, 4, sheepCream, 14, 906);
+    skinAllSidesBand(buf, S.SHEEP, [0, 16, 4, 12, 4], 10, 2, [74, 68, 66], 8, 907);
+
+    // 10: SHEEP_WOOL (fluffy woven wool coat layer; transparent on front of face so sheep face shows!)
+    skinBox(buf, S.SHEEP_WOOL, [0, 0, 6, 6, 8], [244, 242, 234], { noise: 22, seed: 1001 });
+    skinFaceRect(buf, S.SHEEP_WOOL, [0, 0, 6, 6, 8], 'front', 0, 1, 6, 5, [0, 0, 0, 0], 0, 1, 0);
+    skinBox(buf, S.SHEEP_WOOL, [0, 32, 8, 6, 16], [244, 242, 234], { noise: 24, borderCol: [224, 220, 210], seed: 1002 });
+    skinBox(buf, S.SHEEP_WOOL, [0, 16, 4, 12, 4], [242, 240, 232], { noise: 20, seed: 1003 });
+    skinAllSidesBand(buf, S.SHEEP_WOOL, [0, 16, 4, 12, 4], 6, 6, [0, 0, 0, 0], 0, 1, 0);
+
+    // 11: CHICKEN (crisp white feathers, golden beak, red wattle, orange legs)
+    var chickW = [246, 246, 244];
+    skinBox(buf, S.CHICKEN, [0, 0, 4, 6, 3], chickW, { noise: 12, seed: 1101 });
+    skinFacePattern(buf, S.CHICKEN, [0, 0, 4, 6, 3], 'front', [
+      '....',
+      '....',
+      'K..K',
+      '....',
+      '....',
+      '....'
+    ], { K: [18, 18, 22] });
+    skinBox(buf, S.CHICKEN, [14, 0, 4, 2, 2], [232, 182, 48], { noise: 10, seed: 1102 });
+    skinBox(buf, S.CHICKEN, [14, 4, 2, 2, 2], [212, 36, 36], { noise: 10, seed: 1103 });
+    skinBox(buf, S.CHICKEN, [0, 9, 6, 6, 8], chickW, { noise: 14, bottomCol: [218, 216, 212], seed: 1104 });
+    skinBox(buf, S.CHICKEN, [28, 13, 1, 4, 6], [232, 232, 228], { noise: 14, borderCol: [208, 206, 202], seed: 1105 });
+    skinBox(buf, S.CHICKEN, [26, 0, 3, 5, 3], [224, 170, 48], { noise: 10, seed: 1106 });
+
+    // 12: WOLF & 13: WOLF_TAME (ash-gray fur + dark dorsal mane; tame adds bright red collar!)
+    var wolfFur = [214, 212, 206];
+    var wolfDark = [138, 134, 130];
+    skinBox(buf, S.WOLF, [0, 0, 6, 6, 4], wolfFur, { noise: 16, seed: 1201 });
+    skinFacePattern(buf, S.WOLF, [0, 0, 6, 6, 4], 'front', [
+      'DDDDDD',
+      '.DDDD.',
+      'WK..KW',
+      '......',
+      '......',
+      '......'
+    ], { D: wolfDark, W: [248, 248, 250], K: [28, 24, 24] });
+    skinBox(buf, S.WOLF, [16, 14, 2, 2, 1], wolfDark, { noise: 12, seed: 1202 });
+    skinBox(buf, S.WOLF, [0, 10, 3, 3, 4], [198, 194, 186], { noise: 10, seed: 1203 });
+    skinFaceRect(buf, S.WOLF, [0, 10, 3, 3, 4], 'front', 1, 0, 1, 1, [26, 24, 26], 0, 1204);
+    skinBox(buf, S.WOLF, [21, 0, 8, 6, 7], wolfDark, { noise: 18, seed: 1205 });
+    skinBox(buf, S.WOLF, [18, 14, 6, 6, 9], wolfFur, { noise: 16, topCol: wolfDark, seed: 1206 });
+    skinBox(buf, S.WOLF, [0, 18, 2, 8, 2], wolfFur, { noise: 12, seed: 1207 });
+    skinBox(buf, S.WOLF, [9, 18, 2, 8, 2], wolfDark, { noise: 14, seed: 1208 });
+    // Copy to WOLF_TAME and add vivid red collar + golden tag
+    skinCopyLayer(buf, S.WOLF, S.WOLF_TAME);
+    skinFacePattern(buf, S.WOLF_TAME, [0, 0, 6, 6, 4], 'front', [
+      'DDDDDD',
+      '.DDDD.',
+      'WB..BW'
+    ], { D: wolfDark, W: [250, 250, 252], B: [48, 36, 28] });
+
+    // 14: HORSE (chestnut coat, white forehead blaze, dark mane & tail, hooves)
+    var horseCoat = [142, 82, 42];
+    var horseMane = [46, 28, 18];
+    skinRect(buf, S.HORSE, 0, 0, 64, 64, horseCoat, 16, 1401);
+    skinBox(buf, S.HORSE, [0, 0, 10, 10, 16], horseCoat, { noise: 18, seed: 1402 });
+    skinBox(buf, S.HORSE, [0, 28, 4, 12, 6], horseCoat, { noise: 16, backCol: horseMane, seed: 1403 });
+    skinBox(buf, S.HORSE, [20, 28, 6, 5, 8], horseCoat, { noise: 14, seed: 1404 });
+    skinFaceRect(buf, S.HORSE, [20, 28, 6, 5, 8], 'top', 2, 1, 2, 6, [242, 238, 230], 8, 1405);
+    skinFaceRect(buf, S.HORSE, [20, 28, 6, 5, 8], 'front', 2, 0, 2, 4, [242, 238, 230], 8, 1406);
+    skinFaceRect(buf, S.HORSE, [20, 28, 6, 5, 8], 'left', 2, 1, 2, 2, [24, 20, 20], 0, 1407);
+    skinFaceRect(buf, S.HORSE, [20, 28, 6, 5, 8], 'right', 4, 1, 2, 2, [24, 20, 20], 0, 1408);
+    skinBox(buf, S.HORSE, [0, 46, 4, 4, 4], [116, 72, 46], { noise: 12, seed: 1415 });
+    skinFacePattern(buf, S.HORSE, [0, 46, 4, 4, 4], 'front', [
+      '.WW.',
+      'N..N',
+      '....',
+      '....'
+    ], { W: [240, 236, 228], N: [42, 28, 24] });
+    skinBox(buf, S.HORSE, [54, 0, 2, 3, 1], horseCoat, { noise: 10, seed: 1409 });
+    skinBox(buf, S.HORSE, [48, 28, 4, 14, 4], horseCoat, { noise: 14, seed: 1410 });
+    skinAllSidesBand(buf, S.HORSE, [48, 28, 4, 14, 4], 9, 2, [236, 232, 224], 8, 1411);
+    skinAllSidesBand(buf, S.HORSE, [48, 28, 4, 14, 4], 11, 3, [38, 34, 32], 8, 1412);
+    skinBox(buf, S.HORSE, [32, 44, 3, 12, 3], horseMane, { noise: 14, seed: 1413 });
+    skinBox(buf, S.HORSE, [20, 44, 2, 12, 2], horseMane, { noise: 14, seed: 1414 });
+
+    // 15: RABBIT (speckled warm brown fur, pink nose & inner ears, fluffy white tail)
+    var rabFur = [166, 128, 86];
+    skinBox(buf, S.RABBIT, [0, 0, 6, 5, 9], rabFur, { noise: 18, bottomCol: [232, 222, 204], seed: 1501 });
+    skinBox(buf, S.RABBIT, [32, 0, 5, 4, 5], rabFur, { noise: 16, seed: 1502 });
+    skinFacePattern(buf, S.RABBIT, [32, 0, 5, 4, 5], 'front', [
+      '.....',
+      'K...K',
+      '..P..',
+      '.WWW.'
+    ], { K: [24, 18, 18], P: [232, 138, 146], W: [236, 228, 214] });
+    skinBox(buf, S.RABBIT, [52, 0, 2, 5, 1], rabFur, { noise: 12, frontCol: [228, 164, 164], seed: 1503 });
+    skinBox(buf, S.RABBIT, [32, 9, 1, 1, 1], [236, 134, 144], { noise: 0, seed: 1504 });
+    skinBox(buf, S.RABBIT, [16, 15, 2, 4, 5], rabFur, { noise: 14, seed: 1505 });
+    skinBox(buf, S.RABBIT, [8, 15, 2, 7, 2], rabFur, { noise: 14, seed: 1506 });
+    skinBox(buf, S.RABBIT, [52, 6, 3, 3, 2], [242, 238, 230], { noise: 14, seed: 1507 });
+
+    // 16: SQUID (deep ocean indigo body, pale eyes, 8 tentacles)
+    var squidCol = [48, 72, 108];
+    skinBox(buf, S.SQUID, [0, 0, 12, 16, 12], squidCol, { noise: 22, seed: 1601 });
+    skinFaceRect(buf, S.SQUID, [0, 0, 12, 16, 12], 'front', 2, 9, 3, 3, [238, 236, 224], 4, 1602);
+    skinFaceRect(buf, S.SQUID, [0, 0, 12, 16, 12], 'front', 7, 9, 3, 3, [238, 236, 224], 4, 1603);
+    skinFaceRect(buf, S.SQUID, [0, 0, 12, 16, 12], 'front', 3, 10, 1, 2, [18, 22, 32], 0, 1604);
+    skinFaceRect(buf, S.SQUID, [0, 0, 12, 16, 12], 'front', 8, 10, 1, 2, [18, 22, 32], 0, 1605);
+    skinBox(buf, S.SQUID, [48, 0, 2, 18, 2], [42, 64, 96], { noise: 18, seed: 1606 });
+
+    // 17: VILLAGER (classic unibrow, green eyes, big nose, brown robes & emerald buckle)
+    var vilSkin = [194, 146, 118];
+    var vilRobe = [118, 74, 44];
+    skinBox(buf, S.VILLAGER, [0, 0, 8, 10, 8], vilSkin, { noise: 14, seed: 1701 });
+    skinFacePattern(buf, S.VILLAGER, [0, 0, 8, 10, 8], 'front', [
+      '........',
+      '........',
+      '........',
+      '.BBBBBB.',
+      '.WE..EW.',
+      '........',
+      '........',
+      '..MMMM..',
+      '........',
+      '........'
+    ], { B: [78, 52, 34], W: [246, 246, 248], E: [46, 148, 56], M: [142, 86, 68] });
+    skinBox(buf, S.VILLAGER, [24, 0, 2, 4, 2], [182, 132, 104], { noise: 10, seed: 1702 });
+    skinBox(buf, S.VILLAGER, [16, 20, 8, 12, 6], vilRobe, { noise: 16, seed: 1703 });
+    skinAllSidesBand(buf, S.VILLAGER, [16, 20, 8, 12, 6], 6, 2, [74, 46, 26], 8, 1704);
+    skinFaceRect(buf, S.VILLAGER, [16, 20, 8, 12, 6], 'front', 3, 6, 2, 2, [36, 204, 88], 6, 1705);
+    skinBox(buf, S.VILLAGER, [40, 38, 8, 4, 4], shade(vilRobe, 0.92), { noise: 14, seed: 1706 });
+    skinBox(buf, S.VILLAGER, [44, 22, 4, 8, 4], vilRobe, { noise: 14, seed: 1707 });
+    skinBox(buf, S.VILLAGER, [0, 22, 4, 12, 4], [84, 54, 34], { noise: 12, seed: 1708 });
+
+    // 18: IRON_GOLEM (wrought iron plates, glowing amber-red eyes, moss vines)
+    var golemIron = [204, 200, 194];
+    var golemMoss = [58, 118, 46];
+    skinBox(buf, S.IRON_GOLEM, [0, 0, 8, 10, 8], golemIron, { noise: 16, borderCol: [148, 144, 138], seed: 1801 });
+    skinFacePattern(buf, S.IRON_GOLEM, [0, 0, 8, 10, 8], 'front', [
+      '..GG....',
+      '........',
+      '........',
+      '.DDDDDD.',
+      '.KR..RK.',
+      '........',
+      '........',
+      '..DDDD..',
+      '........',
+      '........'
+    ], { G: golemMoss, D: [122, 118, 114], K: [24, 18, 18], R: [224, 58, 42] });
+    skinBox(buf, S.IRON_GOLEM, [24, 0, 2, 4, 2], [186, 182, 176], { noise: 12, seed: 1802 });
+    skinBox(buf, S.IRON_GOLEM, [0, 20, 14, 12, 10], golemIron, { noise: 18, borderCol: [142, 138, 132], seed: 1803 });
+    // Climbing moss vines across Iron Golem chest
+    skinFacePattern(buf, S.IRON_GOLEM, [0, 20, 14, 12, 10], 'front', [
+      '..GGG.........',
+      '...GGG........',
+      '....GG..GG....',
+      '.....GGGG.....',
+      '......GG......',
+      '.....GG.......',
+      '....GG........'
+    ], { G: golemMoss });
+    skinBox(buf, S.IRON_GOLEM, [0, 44, 9, 5, 6], [176, 172, 166], { noise: 14, seed: 1804 });
+    skinBox(buf, S.IRON_GOLEM, [40, 0, 4, 24, 6], golemIron, { noise: 16, borderCol: [146, 142, 136], seed: 1805 });
+    skinFaceRect(buf, S.IRON_GOLEM, [40, 0, 4, 24, 6], 'front', 1, 2, 2, 6, golemMoss, 14, 1806);
+    skinBox(buf, S.IRON_GOLEM, [38, 42, 6, 16, 5], [188, 184, 178], { noise: 16, borderCol: [138, 134, 128], seed: 1807 });
+
+    // 19: ZOMBIE (olive undead skin, hollow dark eyes, tattered teal shirt & indigo pants)
+    paintBipedBase(buf, S.ZOMBIE, {
+      skin: [98, 142, 74],
+      hair: [64, 98, 48],
+      shirt: [28, 134, 136],
+      pants: [58, 62, 124],
+      shoes: [66, 66, 72],
+      sleeveH: 4,
+      faceArt: [
+        'DDDDDDDD',
+        'DD....DD',
+        '........',
+        '.KK..KK.',
+        '.KK..KK.',
+        '...DD...',
+        '..DDDD..',
+        '........'
+      ],
+      facePal: { D: [62, 94, 46], K: [20, 28, 18] }
+    });
+
+    // 20: SKELETON (bleached bone skull, dark eye sockets, ribcage torso, slim bone limbs)
+    var boneCol = [218, 218, 212];
+    paintBipedBase(buf, S.SKELETON, {
+      skin: boneCol,
+      shirt: [188, 188, 182],
+      sleeve: boneCol,
+      pants: boneCol,
+      shoes: [182, 182, 176],
+      sleeveH: 0,
+      shoeH: 1,
+      faceArt: [
+        '........',
+        '........',
+        '........',
+        '.KK..KK.',
+        '.KK..KK.',
+        '...KK...',
+        '.KDKDKD.',
+        '........'
+      ],
+      facePal: { K: [24, 24, 28], D: [122, 122, 124] },
+      torsoArt: [
+        'BBBBBBBB',
+        'BKKBBKKB',
+        'BBBBBBBB',
+        'BKKBBKKB',
+        'BBBBBBBB',
+        'BKKBBKKB',
+        'BBBBBBBB',
+        '..KBBK..',
+        '..KBBK..',
+        'BBBBBBBB',
+        '..BBBB..',
+        '........'
+      ],
+      torsoPal: { B: boneCol, K: [52, 52, 56] }
+    });
+    // Also ensure slim [2x12x2] limb UVs are crisp bone
+    skinBox(buf, S.SKELETON, [0, 16, 2, 12, 2], boneCol, { noise: 12, seed: 2011 });
+    skinBox(buf, S.SKELETON, [40, 16, 2, 12, 2], boneCol, { noise: 12, seed: 2012 });
+
+    // 21: SPIDER (charcoal carapace, banded abdomen/legs, 8 glowing crimson eyes!)
+    var spidDark = [38, 34, 40];
+    skinBox(buf, S.SPIDER, [32, 4, 8, 8, 8], spidDark, { noise: 16, seed: 2101 });
+    skinFacePattern(buf, S.SPIDER, [32, 4, 8, 8, 8], 'front', [
+      '........',
+      '........',
+      '.R.RR.R.',
+      'RHRRRHRR',
+      '..R..R..',
+      '.KK..KK.',
+      '.K....K.',
+      '........'
+    ], { R: [232, 22, 28], H: [255, 134, 128], K: [18, 16, 20] });
+    skinBox(buf, S.SPIDER, [0, 0, 6, 6, 6], [46, 40, 46], { noise: 16, seed: 2102 });
+    skinBox(buf, S.SPIDER, [0, 12, 10, 8, 12], [42, 36, 42], { noise: 18, seed: 2103 });
+    skinFaceRect(buf, S.SPIDER, [0, 12, 10, 8, 12], 'top', 2, 3, 6, 2, [68, 52, 54], 12, 2104);
+    skinFaceRect(buf, S.SPIDER, [0, 12, 10, 8, 12], 'top', 2, 7, 6, 2, [68, 52, 54], 12, 2105);
+    skinBox(buf, S.SPIDER, [18, 0, 16, 2, 2], [44, 38, 42], { noise: 16, seed: 2106 });
+
+    // 22: CREEPER (iconic speckled green camo + unmistakable black frown face!)
+    function paintCreeperBox(uvBox, seed) {
+      var faces = ['top', 'bottom', 'right', 'front', 'left', 'back'];
+      var greens = [[72, 166, 62], [116, 198, 94], [48, 124, 44], [156, 216, 140], [88, 178, 74]];
+      for (var fi = 0; fi < faces.length; fi++) {
+        var f = boxFaceOrigin(uvBox, faces[fi]);
+        for (var dy = 0; dy < f[3]; dy++) {
+          for (var dx = 0; dx < f[2]; dx++) {
+            var idx = Math.floor(hash2D(f[0] + dx, f[1] + dy, seed + fi * 13) * greens.length);
+            var gCol = greens[idx];
+            skinPx(buf, S.CREEPER, f[0] + dx, f[1] + dy, gCol[0], gCol[1], gCol[2], 255);
+          }
+        }
+      }
+    }
+    paintCreeperBox([0, 0, 8, 8, 8], 2201);
+    paintCreeperBox([16, 16, 8, 12, 4], 2202);
+    paintCreeperBox([0, 16, 4, 6, 4], 2203);
+    skinFacePattern(buf, S.CREEPER, [0, 0, 8, 8, 8], 'front', [
+      '........',
+      '........',
+      '.KK..KK.',
+      '.KK..KK.',
+      '...KK...',
+      '..KKKK..',
+      '..KKKK..',
+      '..K..K..'
+    ], { K: [14, 18, 14] });
+    skinAllSidesBand(buf, S.CREEPER, [0, 16, 4, 6, 4], 5, 1, [32, 42, 32], 8, 2204);
+
+    // 23: ENDERMAN (pitch obsidian-black + luminous magenta-purple eyes!)
+    var enderBlack = [20, 18, 24];
+    paintBipedBase(buf, S.ENDERMAN, {
+      skin: enderBlack,
+      shirt: [18, 16, 22],
+      pants: [18, 16, 22],
+      shoes: [16, 14, 20],
+      sleeveH: 0,
+      shoeH: 0,
+      faceArt: [
+        '........',
+        '........',
+        '........',
+        '........',
+        'LPL..LPL',
+        '........',
+        '........',
+        '........'
+      ],
+      facePal: { L: [244, 186, 255], P: [192, 46, 255] }
+    });
+    skinBox(buf, S.ENDERMAN, [56, 0, 2, 30, 2], enderBlack, { noise: 10, seed: 2305 });
+
+    // 24: SLIME (translucent outer lime gel + opaque inner green core w/ cute dark eyes)
+    skinBox(buf, S.SLIME, [0, 0, 8, 8, 8], [108, 208, 82], { noise: 16, alpha: 148, borderCol: [148, 232, 118, 176], seed: 2401 });
+    skinBox(buf, S.SLIME, [0, 16, 6, 6, 6], [84, 182, 62], { noise: 14, seed: 2402 });
+    skinFacePattern(buf, S.SLIME, [0, 16, 6, 6, 6], 'front', [
+      '......',
+      '.K..K.',
+      '.K..K.',
+      '......',
+      '...K..',
+      '......'
+    ], { K: [26, 64, 22] });
+    skinBox(buf, S.SLIME, [32, 0, 2, 2, 2], [26, 64, 22], { noise: 6, seed: 2403 });
+
+    // 25: WITCH (pale villager + wart, violet eyes, purple robes, pointed black hat!)
+    var witchSkin = [184, 174, 152];
+    var witchRobe = [84, 36, 118];
+    skinBox(buf, S.WITCH, [0, 0, 8, 10, 8], witchSkin, { noise: 14, seed: 2501 });
+    skinFacePattern(buf, S.WITCH, [0, 0, 8, 10, 8], 'front', [
+      '........',
+      '........',
+      '........',
+      '.KKKKKK.',
+      '.WP..PW.',
+      '........',
+      '........',
+      '..MMMM..',
+      '........',
+      '........'
+    ], { K: [42, 32, 48], W: [244, 242, 248], P: [152, 42, 198], M: [112, 72, 86] });
+    skinBox(buf, S.WITCH, [24, 0, 2, 4, 2], [172, 162, 140], { noise: 10, seed: 2502 });
+    skinFaceRect(buf, S.WITCH, [24, 0, 2, 4, 2], 'front', 1, 2, 1, 1, [94, 128, 62], 0, 2503); // classic witch wart
+    skinBox(buf, S.WITCH, [16, 20, 8, 12, 6], witchRobe, { noise: 16, seed: 2504 });
+    skinFaceRect(buf, S.WITCH, [16, 20, 8, 12, 6], 'front', 3, 2, 2, 10, [48, 128, 62], 10, 2505);
+    skinBox(buf, S.WITCH, [40, 38, 8, 4, 4], shade(witchRobe, 0.90), { noise: 14, seed: 2506 });
+    skinBox(buf, S.WITCH, [44, 22, 4, 8, 4], witchRobe, { noise: 14, seed: 2507 });
+    skinBox(buf, S.WITCH, [0, 22, 4, 12, 4], [52, 28, 72], { noise: 12, seed: 2508 });
+    // Witch hat tiers (black felt + green band + silver buckle; zero UV overlap)
+    skinBox(buf, S.WITCH, [0, 44, 10, 2, 10], [26, 24, 30], { noise: 10, seed: 2509 });
+    skinBox(buf, S.WITCH, [36, 0, 7, 4, 7], [28, 26, 34], { noise: 10, seed: 2510 });
+    skinAllSidesBand(buf, S.WITCH, [36, 0, 7, 4, 7], 2, 2, [58, 134, 52], 8, 2511);
+    skinFaceRect(buf, S.WITCH, [36, 0, 7, 4, 7], 'front', 2, 2, 3, 2, [218, 214, 204], 4, 2512);
+    skinBox(buf, S.WITCH, [44, 12, 4, 4, 4], [24, 22, 28], { noise: 10, seed: 2513 });
+
+    // 26: GHAST & 27: GHAST_SHOOTING (pale ghostly cube + crying face / fiery shooting face)
+    var ghastW = [242, 242, 244];
+    skinBox(buf, S.GHAST, [0, 0, 16, 16, 16], ghastW, { noise: 12, bottomCol: [204, 204, 210], seed: 2601 });
+    skinFacePattern(buf, S.GHAST, [0, 0, 16, 16, 16], 'front', [
+      '................',
+      '................',
+      '................',
+      '................',
+      '................',
+      '..KKKK....KKKK..',
+      '..TKKT....TKKT..',
+      '..T..T....T..T..',
+      '..T..T.KK.T..T..',
+      '......KDDK......',
+      '......KDDK......',
+      '.......KK.......',
+      '................',
+      '................',
+      '................',
+      '................'
+    ], { K: [42, 40, 46], D: [78, 74, 82], T: [176, 188, 202] });
+    skinBox(buf, S.GHAST, [0, 36, 2, 12, 2], [228, 228, 232], { noise: 10, seed: 2602 });
+    // GHAST_SHOOTING (blazing crimson eyes & open fiery mouth!)
+    skinCopyLayer(buf, S.GHAST, S.GHAST_SHOOTING);
+    skinFacePattern(buf, S.GHAST_SHOOTING, [0, 0, 16, 16, 16], 'front', [
+      '................',
+      '................',
+      '................',
+      '................',
+      '..RRRR....RRRR..',
+      '.RYYYYR..RYYYYR.',
+      '..RRRR....RRRR..',
+      '................',
+      '.....RRRRRR.....',
+      '....RROYYORR....',
+      '....RROYYORR....',
+      '....RROOOORR....',
+      '.....RRRRRR.....',
+      '................',
+      '................',
+      '................'
+    ], { R: [212, 34, 24], O: [255, 118, 28], Y: [255, 224, 86] });
+
+    // 28: ZOMBIFIED_PIGLIN (half-pink pig / half-rotten-green zombie + exposed skull & loincloth)
+    paintBipedBase(buf, S.ZOMBIFIED_PIGLIN, {
+      skin: [228, 152, 152],
+      shirt: [218, 146, 146],
+      belt: [104, 66, 36],
+      buckle: [236, 196, 56],
+      pants: [98, 62, 34],
+      shoes: [188, 122, 122],
+      sleeveH: 0,
+      shoeH: 4,
+      faceArt: [
+        '....GGGG',
+        '...GGGGG',
+        '....GGGG',
+        'KW..GWKG',
+        '....BBBB',
+        '..PPBKKB',
+        '..PNBBBB',
+        '....GGBB'
+      ],
+      facePal: {
+        G: [88, 134, 62], K: [24, 22, 24], W: [248, 248, 250],
+        P: [214, 126, 130], N: [92, 42, 46], B: [222, 218, 204]
+      }
+    });
+    // Rotten green patches on torso & arms
+    skinFaceRect(buf, S.ZOMBIFIED_PIGLIN, [16, 16, 8, 12, 4], 'front', 4, 1, 3, 5, [88, 134, 62], 14, 2805);
+    skinFaceRect(buf, S.ZOMBIFIED_PIGLIN, [16, 16, 8, 12, 4], 'front', 1, 5, 2, 3, [218, 214, 198], 10, 2806);
+    skinAllSidesBand(buf, S.ZOMBIFIED_PIGLIN, [40, 16, 4, 12, 4], 2, 4, [88, 134, 62], 14, 2807);
+
+    // 29: BLAZE (fiery molten golden head + smoky brow + glowing eyes + incandescent rods)
+    skinBox(buf, S.BLAZE, [0, 0, 8, 8, 8], [234, 154, 28], { noise: 20, topCol: [142, 74, 18], seed: 2901 });
+    skinFacePattern(buf, S.BLAZE, [0, 0, 8, 8, 8], 'front', [
+      'SSSSSSSS',
+      'SSDDDDSS',
+      'SD....DS',
+      'DWW..WWD',
+      '........',
+      '..OOOO..',
+      '.OYYYYO.',
+      '........'
+    ], {
+      S: [78, 42, 18], D: [132, 62, 18], W: [255, 252, 204],
+      O: [246, 118, 22], Y: [255, 224, 78]
+    });
+    skinBox(buf, S.BLAZE, [0, 16, 2, 8, 2], [255, 212, 54], { noise: 14, topCol: [255, 252, 192], bottomCol: [212, 92, 18], seed: 2902 });
+
+    // 30: MAGMA_CUBE (volcanic charred basalt crust + glowing molten orange core & eyes)
+    skinBox(buf, S.MAGMA_CUBE, [0, 0, 8, 2, 8], [46, 26, 24], { noise: 16, borderCol: [186, 62, 18], seed: 3001 });
+    skinFacePattern(buf, S.MAGMA_CUBE, [0, 0, 8, 2, 8], 'front', [
+      '.OY..YO.',
+      '..O..O..'
+    ], { O: [242, 108, 18], Y: [255, 232, 78] });
+    skinBox(buf, S.MAGMA_CUBE, [0, 16, 4, 4, 4], [255, 164, 28], { noise: 18, topCol: [255, 244, 138], seed: 3002 });
+
+    // 31: ENDER_DRAGON (obsidian scales, metallic dorsal ridges, blazing magenta eyes, winged membrane)
+    var dragObs = [28, 26, 34];
+    var dragRidge = [94, 92, 108];
+    skinRect(buf, S.ENDER_DRAGON, 0, 0, 64, 64, dragObs, 12, 3101);
+    skinBox(buf, S.ENDER_DRAGON, [0, 0, 12, 12, 12], dragObs, { noise: 14, borderCol: [46, 44, 56], seed: 3102 });
+    // Blazing magenta-purple dragon eyes on front of head
+    skinFacePattern(buf, S.ENDER_DRAGON, [0, 0, 12, 12, 12], 'front', [
+      '....RRRR....',
+      '....RRRR....',
+      '............',
+      '............',
+      '.PWP....PWP.',
+      '.PWP....PWP.',
+      '............',
+      '............',
+      '............',
+      '............',
+      '............',
+      '............'
+    ], { R: dragRidge, P: [212, 54, 255], W: [252, 206, 255] });
+    skinBox(buf, S.ENDER_DRAGON, [0, 24, 8, 6, 8], [34, 32, 42], { noise: 12, seed: 3103 });
+    skinFaceRect(buf, S.ENDER_DRAGON, [0, 24, 8, 6, 8], 'top', 1, 1, 2, 2, [14, 12, 18], 0, 3104);
+    skinFaceRect(buf, S.ENDER_DRAGON, [0, 24, 8, 6, 8], 'top', 5, 1, 2, 2, [14, 12, 18], 0, 3105);
+    skinBox(buf, S.ENDER_DRAGON, [32, 24, 8, 3, 8], [42, 38, 52], { noise: 12, seed: 3106 });
+    skinBox(buf, S.ENDER_DRAGON, [0, 38, 10, 10, 10], dragObs, { noise: 16, topCol: [48, 46, 58], seed: 3107 });
+    skinFaceRect(buf, S.ENDER_DRAGON, [0, 38, 10, 10, 10], 'top', 3, 0, 4, 10, dragRidge, 10, 3108);
+    skinBox(buf, S.ENDER_DRAGON, [40, 0, 6, 6, 6], [34, 32, 42], { noise: 12, topCol: dragRidge, seed: 3109 });
+    skinBox(buf, S.ENDER_DRAGON, [42, 38, 8, 2, 2], [58, 56, 68], { noise: 10, seed: 3110 });
+    skinBox(buf, S.ENDER_DRAGON, [42, 44, 6, 2, 4], [44, 30, 56], { noise: 14, alpha: 218, borderCol: [24, 18, 32, 240], seed: 3111 });
+
+    // 32: OAK_BOAT (warm horizontal oak planks, dark seams, wooden paddles)
+    var boatOak = [166, 128, 76];
+    skinBox(buf, S.OAK_BOAT, [0, 0, 16, 4, 12], boatOak, { noise: 16, borderCol: [108, 78, 42], seed: 3201 });
+    skinBox(buf, S.OAK_BOAT, [0, 18, 20, 6, 2], [178, 138, 84], { noise: 16, borderCol: [104, 74, 38], seed: 3202 });
+    skinBox(buf, S.OAK_BOAT, [0, 32, 12, 2, 2], [148, 110, 62], { noise: 12, seed: 3203 });
+
+    // 33: END_CRYSTAL (translucent glass outer cube + blazing purple arcane rune core)
+    skinBox(buf, S.END_CRYSTAL, [0, 0, 12, 12, 12], [228, 212, 255], {
+      noise: 10, alpha: 56, borderCol: [244, 232, 255, 214], seed: 3301
+    });
+    skinBox(buf, S.END_CRYSTAL, [0, 26, 8, 8, 8], [204, 54, 248], {
+      noise: 20, borderCol: [255, 198, 255], seed: 3302
+    });
+    skinFaceRect(buf, S.END_CRYSTAL, [0, 26, 8, 8, 8], 'front', 2, 2, 4, 4, [252, 212, 255], 12, 3303);
+
+    // 34: SHIELD (oak plank shield plate with heavy iron border & central iron boss + handle)
+    skinBox(buf, S.SHIELD, [0, 0, 12, 22, 1], [166, 126, 72], {
+      noise: 16, borderCol: [176, 182, 192], seed: 3401
+    });
+    skinFaceRect(buf, S.SHIELD, [0, 0, 12, 22, 1], 'front', 1, 1, 10, 1, [196, 202, 212], 8, 3402);
+    skinFaceRect(buf, S.SHIELD, [0, 0, 12, 22, 1], 'front', 1, 20, 10, 1, [132, 138, 148], 8, 3403);
+    skinFaceRect(buf, S.SHIELD, [0, 0, 12, 22, 1], 'front', 4, 8, 4, 4, [188, 194, 204], 10, 3404);
+    skinBox(buf, S.SHIELD, [28, 0, 2, 6, 6], [116, 82, 44], { noise: 12, seed: 3405 });
+
+    // 35: ENCHANT_BOOK (crimson leather cover with gold filigree + cream parchment pages)
+    skinBox(buf, S.ENCHANT_BOOK, [0, 0, 6, 10, 1], [148, 32, 38], {
+      noise: 14, borderCol: [232, 190, 56], seed: 3501
+    });
+    skinBox(buf, S.ENCHANT_BOOK, [14, 0, 2, 10, 1], [126, 26, 32], {
+      noise: 10, borderCol: [224, 180, 52], seed: 3502
+    });
+    skinBox(buf, S.ENCHANT_BOOK, [20, 0, 5, 8, 2], [238, 226, 194], {
+      noise: 12, borderCol: [204, 188, 152], seed: 3503
+    });
+    skinFaceRect(buf, S.ENCHANT_BOOK, [20, 0, 5, 8, 2], 'front', 1, 2, 3, 1, [96, 78, 58], 0, 3504);
+    skinFaceRect(buf, S.ENCHANT_BOOK, [20, 0, 5, 8, 2], 'front', 1, 4, 3, 1, [96, 78, 58], 0, 3505);
+
+    // =========================================================================
+    // Wave 2 Skins (36..43) — OpenVoxel v3 Expansion
+    // =========================================================================
+
+    // 36: WITHER_SKELETON (charred charcoal-black skeleton, same humanoid UV layout as SKELETON)
+    var wBone = [46, 46, 52];
+    paintBipedBase(buf, S.WITHER_SKELETON, {
+      skin: wBone,
+      shirt: [34, 34, 40],
+      sleeve: wBone,
+      pants: wBone,
+      shoes: [28, 28, 34],
+      sleeveH: 0,
+      shoeH: 1,
+      faceArt: [
+        '........',
+        '........',
+        '.LLLLLL.',
+        '.KK..KK.',
+        '.KE..EK.',
+        '...KK...',
+        '.KDKDKD.',
+        '........'
+      ],
+      facePal: { K: [14, 14, 18], E: [76, 78, 88], D: [28, 28, 34], L: [64, 64, 72] },
+      torsoArt: [
+        'BBBBBBBB',
+        'BKKBBKKB',
+        'BBBBBBBB',
+        'BKKBBKKB',
+        'BBBBBBBB',
+        'BKKBBKKB',
+        'BBBBBBBB',
+        '..KBBK..',
+        '..KBBK..',
+        'BBBBBBBB',
+        '..BBBB..',
+        '........'
+      ],
+      torsoPal: { B: wBone, K: [16, 16, 20] }
+    });
+    skinBox(buf, S.WITHER_SKELETON, [0, 16, 2, 12, 2], wBone, { noise: 12, seed: 3611 });
+    skinBox(buf, S.WITHER_SKELETON, [40, 16, 2, 12, 2], wBone, { noise: 12, seed: 3612 });
+
+    // 37: WITHER (3-headed obsidian boss: Center Head, Side Heads, Upper Spine, Ribcage Spine, Rib Bars, Tail)
+    var witherDark = [34, 34, 40];
+    var witherBone = [56, 56, 66];
+    // Center Head [0, 0, 8, 8, 8]
+    skinBox(buf, S.WITHER, [0, 0, 8, 8, 8], witherDark, { noise: 14, borderCol: [22, 22, 28], seed: 3701 });
+    skinFacePattern(buf, S.WITHER, [0, 0, 8, 8, 8], 'front', [
+      '........',
+      '.BBBBBB.',
+      '.K....K.',
+      '.GE..EG.',
+      '...KK...',
+      '.KBBBBK.',
+      '.BKBKBK.',
+      '..KKKK..'
+    ], { B: witherBone, K: [14, 14, 18], G: [164, 212, 244], E: [236, 250, 255] });
+    // Side Heads [32, 0, 6, 6, 6]
+    skinBox(buf, S.WITHER, [32, 0, 6, 6, 6], witherDark, { noise: 14, borderCol: [22, 22, 28], seed: 3702 });
+    skinFacePattern(buf, S.WITHER, [32, 0, 6, 6, 6], 'front', [
+      '.BBBB.',
+      '.K..K.',
+      '.E..E.',
+      '..KK..',
+      '.KBKK.',
+      '.KKKK.'
+    ], { B: witherBone, K: [14, 14, 18], E: [224, 244, 255] });
+    // Upper Spine [0, 16, 20, 3, 3]
+    skinBox(buf, S.WITHER, [0, 16, 20, 3, 3], witherBone, { noise: 14, borderCol: [22, 22, 28], seed: 3703 });
+    // Ribcage Spine [0, 22, 3, 10, 3]
+    skinBox(buf, S.WITHER, [0, 22, 3, 10, 3], witherDark, { noise: 12, borderCol: [58, 58, 68], seed: 3704 });
+    // Rib Bars [24, 22, 11, 2, 2]
+    skinBox(buf, S.WITHER, [24, 22, 11, 2, 2], witherBone, { noise: 12, borderCol: [26, 26, 32], seed: 3705 });
+    // Tail [12, 22, 3, 6, 3]
+    skinBox(buf, S.WITHER, [12, 22, 3, 6, 3], [44, 44, 52], { noise: 12, borderCol: [20, 20, 26], seed: 3706 });
+
+    // 38: WITHER_ARMOR (translucent scrolling electric blue-white arcane energy shell)
+    for (var way = 0; way < SKIN_SIZE; way++) {
+      for (var wax = 0; wax < SKIN_SIZE; wax++) {
+        var diag1 = Math.sin((wax * 0.42 + way * 0.36) + Math.sin(way * 0.24) * 1.8);
+        var diag2 = Math.cos((wax * 0.28 - way * 0.52) + Math.cos(wax * 0.22) * 1.5);
+        var arc = Math.abs(diag1 + diag2 * 0.65);
+        var n38 = hash2D(wax, way, 3801);
+        if (arc < 0.24) {
+          skinPx(buf, S.WITHER_ARMOR, wax, way, 228, 248, 255, 208);
+        } else if (arc < 0.52) {
+          skinPx(buf, S.WITHER_ARMOR, wax, way, 104, 194, 255, 138);
+        } else if (n38 > 0.86) {
+          skinPx(buf, S.WITHER_ARMOR, wax, way, 168, 228, 255, 112);
+        } else {
+          skinPx(buf, S.WITHER_ARMOR, wax, way, 62, 128, 218, 42);
+        }
+      }
+    }
+
+    // 39: WITHER_SKULL (Black Skull [0,0,6,6,6] & Blue Charged Skull [24,0,6,6,6])
+    skinBox(buf, S.WITHER_SKULL, [0, 0, 6, 6, 6], [34, 34, 40], { noise: 14, borderCol: [18, 18, 24], seed: 3901 });
+    skinFacePattern(buf, S.WITHER_SKULL, [0, 0, 6, 6, 6], 'front', [
+      '.BBBB.',
+      '.K..K.',
+      '.E..E.',
+      '..KK..',
+      '.KBBK.',
+      '.KKKK.'
+    ], { B: [62, 62, 72], K: [12, 12, 16], E: [224, 240, 255] });
+    skinBox(buf, S.WITHER_SKULL, [24, 0, 6, 6, 6], [64, 146, 228], { noise: 18, borderCol: [148, 224, 255], seed: 3902 });
+    skinFacePattern(buf, S.WITHER_SKULL, [24, 0, 6, 6, 6], 'front', [
+      '.LLLL.',
+      '.D..D.',
+      '.W..W.',
+      '..DD..',
+      '.DLLD.',
+      '.DDDD.'
+    ], { L: [168, 234, 255], D: [24, 62, 124], W: [244, 252, 255] });
+
+    // 40: MINECART (Bottom [0,10,20,16,2], Long Side [0,0,20,8,2], Short Side [0,28,16,8,2], Interior Floor [44,10,16,16,2])
+    var cartIron = [118, 122, 130];
+    var cartDark = [54, 58, 64];
+    var cartRim = [178, 184, 194];
+    // Bottom [0, 10, 20, 16, 2]
+    skinBox(buf, S.MINECART, [0, 10, 20, 16, 2], [92, 96, 104], { noise: 14, borderCol: cartDark, seed: 4001 });
+    // Long Side [0, 0, 20, 8, 2]
+    skinBox(buf, S.MINECART, [0, 0, 20, 8, 2], cartIron, { noise: 14, borderCol: cartDark, topCol: cartRim, seed: 4002 });
+    skinFaceRect(buf, S.MINECART, [0, 0, 20, 8, 2], 'front', 1, 1, 18, 1, cartRim, 6, 4003);
+    skinFaceRect(buf, S.MINECART, [0, 0, 20, 8, 2], 'front', 2, 5, 2, 1, cartDark, 0, 4004);
+    skinFaceRect(buf, S.MINECART, [0, 0, 20, 8, 2], 'front', 16, 5, 2, 1, cartDark, 0, 4005);
+    skinFaceRect(buf, S.MINECART, [0, 0, 20, 8, 2], 'back', 1, 1, 18, 1, cartRim, 6, 4006);
+    // Short Side [0, 28, 16, 8, 2]
+    skinBox(buf, S.MINECART, [0, 28, 16, 8, 2], cartIron, { noise: 14, borderCol: cartDark, topCol: cartRim, seed: 4007 });
+    skinFaceRect(buf, S.MINECART, [0, 28, 16, 8, 2], 'front', 1, 1, 14, 1, cartRim, 6, 4008);
+    skinFaceRect(buf, S.MINECART, [0, 28, 16, 8, 2], 'back', 1, 1, 14, 1, cartRim, 6, 4009);
+    // Interior Floor [24, 38, 16, 16, 2]
+    skinBox(buf, S.MINECART, [24, 38, 16, 16, 2], [68, 72, 78], { noise: 12, borderCol: [42, 44, 50], seed: 4010 });
+    skinFaceRect(buf, S.MINECART, [24, 38, 16, 16, 2], 'front', 2, 2, 12, 12, [58, 62, 68], 10, 4011);
+
+    // 41: ELYTRA (Wing [22, 0, 10, 20, 2] mirrored left/right on player's back)
+    var elytraUv = [22, 0, 10, 20, 2];
+    skinBox(buf, S.ELYTRA, elytraUv, [138, 140, 160], {
+      noise: 12, borderCol: [74, 76, 94], topCol: [188, 190, 212], seed: 4101
+    });
+    var elytraFaceArt = [
+      'OOLLLLLLOO',
+      'OLLLLMMMDO',
+      'OLLMMMMMDO',
+      'OLMMMMMMDO',
+      'OLMMLLMMDO',
+      'OLMMLMMMDO',
+      'OLMMMMMMDO',
+      'OLMMDDDDDO',
+      'OLMMMMMMDO',
+      'OLMMMMMMDO',
+      'ODMMMMMMDO',
+      'ODMMDDDDDO',
+      'ODMMMMMMDO',
+      'ODMMMMMMDO',
+      '.ODMMMMDO.',
+      '.ODMMMMDO.',
+      '..ODMMDO..',
+      '..ODMMDO..',
+      '...ODDO...',
+      '....OO....'
+    ];
+    var elytraFacePal = {
+      O: [54, 56, 72], D: [92, 94, 114], M: [142, 144, 166], L: [194, 196, 218]
+    };
+    // Clear corners to transparent on front/back wing faces for tapered glider wing shape
+    var eFaces = ['front', 'back'];
+    for (var efi = 0; efi < eFaces.length; efi++) {
+      var efOrig = boxFaceOrigin(elytraUv, eFaces[efi]);
+      for (var ey = 0; ey < 20; ey++) {
+        for (var ex = 0; ex < 10; ex++) {
+          var ech = elytraFaceArt[ey].charAt(ex);
+          if (ech === '.') {
+            skinPx(buf, S.ELYTRA, efOrig[0] + ex, efOrig[1] + ey, 0, 0, 0, 0);
+          } else {
+            var ec = elytraFacePal[ech];
+            var en = (hash2D(ex, ey, 4111 + efi * 17) - 0.5) * 10;
+            skinPx(buf, S.ELYTRA, efOrig[0] + ex, efOrig[1] + ey, ec[0] + en, ec[1] + en, ec[2] + en, 255);
+          }
+        }
+      }
+    }
+
+    // 42: BOBBER (Red/White fishing bobber [0,0,4,4,4], Hook [16,0,2,3,1])
+    var bobUv = [0, 0, 4, 4, 4];
+    skinBox(buf, S.BOBBER, bobUv, [242, 242, 246], { noise: 8, topCol: [224, 40, 40], bottomCol: [220, 224, 230], seed: 4201 });
+    skinAllSidesBand(buf, S.BOBBER, bobUv, 0, 2, [218, 36, 38], 10, 4202);
+    skinFaceRect(buf, S.BOBBER, bobUv, 'front', 1, 0, 1, 1, [255, 134, 134], 0, 4203);
+    skinBox(buf, S.BOBBER, [16, 0, 2, 3, 1], [174, 180, 190], { noise: 8, borderCol: [88, 94, 104], seed: 4204 });
+
+    // 43: EYE_OF_ENDER_ENTITY (Glowing teal-gold orb [0,0,6,6,6])
+    var eyeUv = [0, 0, 6, 6, 6];
+    skinBox(buf, S.EYE_OF_ENDER_ENTITY, eyeUv, [42, 168, 144], {
+      noise: 16, borderCol: [18, 92, 82], topCol: [96, 224, 192], seed: 4301
+    });
+    var eyePattern = [
+      '.GGGG.',
+      'GLLHGG',
+      'GLKKLG',
+      'GLKKLG',
+      'GGLLGG',
+      '.GGGG.'
+    ];
+    var eyePal = {
+      G: [34, 142, 124], L: [112, 242, 206], H: [248, 236, 134], K: [14, 28, 28]
+    };
+    skinFacePattern(buf, S.EYE_OF_ENDER_ENTITY, eyeUv, 'front', eyePattern, eyePal);
+    skinFacePattern(buf, S.EYE_OF_ENDER_ENTITY, eyeUv, 'back', eyePattern, eyePal);
+
+    cachedSkinAtlas = buf;
+    return buf;
+  }
+
+  function getSkinPixels(skinId) {
+    var atlas = generateSkinAtlas();
+    var idx = resolveSkinIndex(skinId);
+    var start = idx * SKIN_LAYER_BYTES;
+    return new Uint8ClampedArray(atlas.buffer, atlas.byteOffset + start, SKIN_LAYER_BYTES);
+  }
+
+  function getSkinCanvas(layer) {
+    if (typeof document === 'undefined') return null;
+    var idx = resolveSkinIndex(layer);
+    if (!cachedSkinCanvases) cachedSkinCanvases = {};
+    if (cachedSkinCanvases[idx]) return cachedSkinCanvases[idx];
+    var canvas = document.createElement('canvas');
+    canvas.width = SKIN_SIZE;
+    canvas.height = SKIN_SIZE;
+    var ctx = canvas.getContext('2d');
+    var img = ctx.createImageData(SKIN_SIZE, SKIN_SIZE);
+    img.data.set(getSkinPixels(idx));
+    ctx.putImageData(img, 0, 0);
+    cachedSkinCanvases[idx] = canvas;
+    return canvas;
+  }
+
+  function buildSkinAtlas(gl) {
+    var data = generateSkinAtlas();
+    var tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage3D(
+      gl.TEXTURE_2D_ARRAY,
+      0,
+      gl.RGBA8,
+      SKIN_SIZE,
+      SKIN_SIZE,
+      SKIN_COUNT,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      data
+    );
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    return tex;
+  }
+
   function generateIcons() {
     if (cachedIcons) return cachedIcons;
     if (typeof document === 'undefined') return {};
@@ -2081,16 +6516,22 @@
     var ctx = canvas.getContext('2d');
     var icons = {};
 
-    // Blocks 1..54
-    for (var id = 1; id <= 54; id++) {
+    // Blocks (Wave 1: 1..73, Wave 2: 74..99 & 190..237)
+    for (var id = 1; id <= 254; id++) {
+      if (!isBlockId(id)) continue;
       var faces = getBlockFaceLayers(id);
       var specialPx = getSpecialBlockIconPixels(id);
       if (specialPx) {
         icons[id] = rgba32ToDataURL(canvas, ctx, scale16To32(specialPx));
+      } else if (isCarpetBlock(id)) {
+        icons[id] = rgba32ToDataURL(canvas, ctx, renderIsoCarpetIcon(atlas, faces[0], faces[4]));
       } else if (isSpriteBlock(id)) {
         var spriteLayer = faces[4] !== undefined ? faces[4] : faces[0];
         var sub = atlas.subarray(spriteLayer * LAYER_BYTES, (spriteLayer + 1) * LAYER_BYTES);
         icons[id] = rgba32ToDataURL(canvas, ctx, scale16To32(sub));
+      } else if (isStairsBlock(id)) {
+        var stLayer = faces[0];
+        icons[id] = rgba32ToDataURL(canvas, ctx, renderIsoStairsIcon(atlas, stLayer));
       } else if (isSlabBlock(id)) {
         var sTop = faces[0];
         var sLeft = faces[4];
@@ -2101,11 +6542,14 @@
         var topL = faces[0];
         var leftL = faces[4];
         var rightL = faces[2];
-        icons[id] = rgba32ToDataURL(canvas, ctx, renderIsoBlockIcon(atlas, topL, leftL, rightL));
+        var isoPx = renderIsoBlockIcon(atlas, topL, leftL, rightL);
+        if (id === 192) isoPx = tintRgba32(isoPx, 0.28, 0.78, 0.16); // Jungle Leaves biome tint for UI icon
+        else if (id === 196) isoPx = tintRgba32(isoPx, 0.68, 0.62, 0.24); // Acacia Leaves biome tint for UI icon
+        icons[id] = rgba32ToDataURL(canvas, ctx, isoPx);
       }
     }
 
-    // Items 100..155
+    // Items (Wave 1: 100..188, Wave 2: 300..347)
     var itemKeys = Object.keys(items);
     for (var k = 0; k < itemKeys.length; k++) {
       var itemId = Number(itemKeys[k]);
@@ -2116,9 +6560,18 @@
     return icons;
   }
 
+  function getItemIcon(id) {
+    var icons = generateIcons();
+    return icons[id] || null;
+  }
+
   MC.Textures = {
     TEX_SIZE: SIZE,
+    TEX_COUNT: LAYERS,
     LAYER_COUNT: LAYERS,
+    SKIN_SIZE: SKIN_SIZE,
+    SKIN_COUNT: SKIN_COUNT,
+    SKIN_LAYERS: getSkinMap(),
     getAtlasPixels: generateAtlas,
     getLayerPixels: function (layer) {
       var atlas = generateAtlas();
@@ -2129,9 +6582,17 @@
       var items = generateItemSprites();
       return items[itemId] || null;
     },
+    getSkinAtlasPixels: generateSkinAtlas,
+    getSkinPixels: getSkinPixels,
+    getSkinCanvas: getSkinCanvas,
+    buildSkinAtlas: buildSkinAtlas,
     getBlockFaceLayers: getBlockFaceLayers,
     isSpriteBlock: isSpriteBlock,
     buildTextureArray: buildTextureArray,
-    generateIcons: generateIcons
+    generateIcons: generateIcons,
+    getItemIcon: getItemIcon,
+    get itemIcons() {
+      return generateIcons();
+    }
   };
 })(window.MC = window.MC || {});

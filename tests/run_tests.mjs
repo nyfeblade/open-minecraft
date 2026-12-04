@@ -78,6 +78,35 @@ function loadCoreModules() {
     parseFloat,
     setTimeout,
     clearTimeout,
+    setInterval,
+    clearInterval,
+    btoa: (s) => Buffer.from(String(s), 'binary').toString('base64'),
+    atob: (s) => Buffer.from(String(s), 'base64').toString('binary'),
+    BroadcastChannel: (() => {
+      const bus = new Map();
+      return class MockBroadcastChannel {
+        constructor(name) {
+          this.name = String(name);
+          this.onmessage = null;
+          if (!bus.has(this.name)) bus.set(this.name, new Set());
+          bus.get(this.name).add(this);
+        }
+        postMessage(data) {
+          const msg = JSON.parse(JSON.stringify(data));
+          const peers = bus.get(this.name);
+          if (!peers) return;
+          for (const p of peers) {
+            if (p !== this && typeof p.onmessage === 'function') {
+              p.onmessage({ data: msg });
+            }
+          }
+        }
+        close() {
+          const peers = bus.get(this.name);
+          if (peers) peers.delete(this);
+        }
+      };
+    })(),
     performance: { now: () => Date.now() },
     localStorage,
     indexedDB: undefined, // Force localStorage fallback in Node tests
@@ -97,9 +126,11 @@ function loadCoreModules() {
     'world.js',
     'mesher.js',
     'inventory.js',
+    'advancements.js',
     'entities.js',
     'player.js',
     'storage.js',
+    'multiplayer.js',
   ];
 
   for (const file of files) {
@@ -143,6 +174,7 @@ function makeFlatWorld(groundY = 40, seed = 42, chunkRadius = 1) {
   for (let cz = -chunkRadius; cz <= chunkRadius; cz++) {
     for (let cx = -chunkRadius; cx <= chunkRadius; cx++) {
       const blocks = new Uint8Array(16 * 128 * 16);
+      const meta = new Uint8Array(16 * 128 * 16);
       const light = new Uint8Array(16 * 128 * 16);
       const biomes = new Uint8Array(16 * 16);
       for (let z = 0; z < 16; z++) {
@@ -161,6 +193,7 @@ function makeFlatWorld(groundY = 40, seed = 42, chunkRadius = 1) {
         cz,
         key,
         blocks,
+        meta,
         light,
         biomes,
         generated: true,
@@ -181,30 +214,46 @@ function makeFlatWorld(groundY = 40, seed = 42, chunkRadius = 1) {
 // ===========================================================================
 suite('1. Registry');
 
-await test('counts: 55 blocks, 49 items, 80 textures, 10 biomes', () => {
+await test('counts: 148 blocks, 128 items, 204 textures (256 atlas), 19 biomes, 167 recipes & Registry.isBlock', () => {
   const R = MC.Registry;
-  assert.equal(Object.keys(MC.BLOCKS).length, 55, 'Expected 55 blocks');
-  assert.equal(Object.keys(MC.ITEMS).length, 49, 'Expected 49 items');
-  assert.equal(Object.keys(MC.TEX).length, 80, 'Expected 80 textures');
-  assert.equal(Object.keys(MC.BIOMES).length, 10, 'Expected 10 biomes');
+  assert.equal(Object.keys(MC.BLOCKS).length, 148, 'Expected 148 blocks');
+  assert.equal(Object.keys(MC.ITEMS).length, 128, 'Expected 128 items');
+  assert.equal(Object.keys(MC.TEX).length, 204, 'Expected 204 textures');
+  assert.equal(MC.CONST.TEX_COUNT, 256, 'Expected TEX_COUNT = 256');
+  assert.equal(Object.keys(MC.BIOMES).length, 19, 'Expected 19 biomes');
+  assert.equal(MC.RECIPES.length, 167, 'Expected 167 recipes');
+  assert.equal(Object.keys(MC.CREATIVE_TABS).length, 7, 'Expected 7 creative tabs');
 
-  // Verify every block ID 0..54 has valid block info and 6 valid texture indices 0..79
+  // Canonical MC.Registry.isBlock check across Wave 1 + Wave 2 ID ranges
+  assert.equal(R.isBlock(0), false, 'AIR is not a placeable block');
+  assert.equal(R.isBlock(MC.BLOCKS.STONE), true);
+  assert.equal(R.isBlock(MC.BLOCKS.ANVIL), true);
+  assert.equal(R.isBlock(MC.BLOCKS.SOUL_FIRE), true);
+  assert.equal(R.isBlock(MC.ITEMS.COAL), false);
+  assert.equal(R.isBlock(MC.BLOCKS.JUNGLE_LOG), true);
+  assert.equal(R.isBlock(MC.BLOCKS.CARPET_CYAN), true);
+  assert.equal(R.isBlock(MC.ITEMS.NETHER_WART_ITEM), false);
+  assert.equal(R.isBlock(MC.ITEMS.DISC_PIGSTEP), false);
+
+  // Verify every block ID has valid block info and 6 valid texture indices 0..255
   for (const id of Object.values(MC.BLOCKS)) {
     const info = R.getBlockInfo(id);
     assert.ok(info, `Block ${id} missing info`);
     assert.equal(info.id, id);
     if (id > 0) {
+      assert.equal(R.isBlock(id), true, `Expected isBlock(${id}) === true`);
       for (let f = 0; f < 6; f++) {
         const tex = R.getFaceTex(id, f);
-        assert.ok(tex >= 0 && tex < 80, `Block ${id} face ${f} invalid tex ${tex}`);
+        assert.ok(tex >= 0 && tex < MC.CONST.TEX_COUNT, `Block ${id} face ${f} invalid tex ${tex}`);
       }
     }
   }
-  // Verify every item ID has valid item info
+  // Verify every item ID has valid item info and isBlock(item) === false
   for (const id of Object.values(MC.ITEMS)) {
     const info = R.getItemInfo(id);
     assert.ok(info, `Item ${id} missing info`);
     assert.equal(info.id, id);
+    assert.equal(R.isBlock(id), false, `Expected isBlock(${id}) === false`);
   }
   // Obsidian requires Diamond Pickaxe (tier 4) & has high blastResist
   assert.equal(R.canHarvest(MC.BLOCKS.OBSIDIAN, MC.ITEMS.IRON_PICKAXE), false);
@@ -379,9 +428,15 @@ await test('bedrock, caves, ore depth bands, trees, flora, and sea level', () =>
             if (id === BLK.AIR && y >= 8 && y <= 40) caveAirCount++;
             else if (id === BLK.COAL_ORE) coalCount++;
             else if (id === BLK.IRON_ORE) ironCount++;
-            else if (id === BLK.GOLD_ORE) { goldCount++; if (y > goldMaxY) goldMaxY = y; }
+            else if (id === BLK.GOLD_ORE) {
+              goldCount++;
+              if (ch.biomes[base] !== MC.BIOMES.BADLANDS && y > goldMaxY) goldMaxY = y;
+            }
             else if (id === BLK.DIAMOND_ORE) { diamondCount++; if (y > diamondMaxY) diamondMaxY = y; }
-            else if (id === BLK.OAK_LOG || id === BLK.BIRCH_LOG || id === BLK.SPRUCE_LOG) treeLogCount++;
+            else if (
+              id === BLK.OAK_LOG || id === BLK.BIRCH_LOG || id === BLK.SPRUCE_LOG ||
+              id === BLK.JUNGLE_LOG || id === BLK.ACACIA_LOG || id === BLK.CHERRY_LOG
+            ) treeLogCount++;
             else if (id === BLK.TALL_GRASS || id === BLK.POPPY || id === BLK.DANDELION || id === BLK.CACTUS || id === BLK.SUGAR_CANE || id === BLK.DEAD_BUSH) floraCount++;
             else if (id === BLK.WATER && y <= 62) waterCount++;
           }
@@ -1181,19 +1236,20 @@ await test('Nether worldgen and Overworld <-> Nether dimension switch & v2 persi
   assert.equal(world.dimension, 'nether');
   assert.ok(netherSpawn && typeof netherSpawn.y === 'number');
 
-  // Inspect generated Nether chunks for bedrock floor/roof, netherrack, lava <= 32, glowstone, NETHER biome
+  // Inspect generated Nether chunks for bedrock floor/roof, netherrack/nylium/soul_sand, lava <= 32, glowstone, Nether biomes
+  const netherBiomes = new Set([MC.BIOMES.NETHER, MC.BIOMES.CRIMSON_FOREST, MC.BIOMES.WARPED_FOREST, MC.BIOMES.SOUL_SAND_VALLEY]);
   let netherrack = 0, lava = 0, glowstone = 0, floorBedrock = 0, roofBedrock = 0;
   for (let cz = -2; cz <= 2; cz++) {
     for (let cx = -2; cx <= 2; cx++) {
       const ch = world._ensureChunkGenerated(cx, cz);
-      assert.equal(ch.biomes[0], MC.BIOMES.NETHER);
+      assert.ok(netherBiomes.has(ch.biomes[0]), `Unexpected Nether biome ${ch.biomes[0]}`);
       if (ch.blocks[0] === B.BEDROCK) floorBedrock++;
       if (ch.blocks[(127 << 8)] === B.BEDROCK) roofBedrock++;
       for (let i = 0; i < ch.blocks.length; i++) {
         const id = ch.blocks[i];
-        if (id === B.NETHERRACK) netherrack++;
+        if (id === B.NETHERRACK || id === B.CRIMSON_NYLIUM || id === B.WARPED_NYLIUM || id === B.SOUL_SAND || id === B.BASALT) netherrack++;
         else if (id === B.LAVA) lava++;
-        else if (id === B.GLOWSTONE) glowstone++;
+        else if (id === B.GLOWSTONE || id === B.SHROOMLIGHT) glowstone++;
       }
     }
   }
@@ -1210,9 +1266,9 @@ await test('Nether worldgen and Overworld <-> Nether dimension switch & v2 persi
   world._ensureChunkGenerated(0, 0);
   assert.equal(world.getBlock(4, 80, 4), B.DIAMOND_ORE, 'Overworld edits must survive Nether round-trip');
 
-  // Export v2 modifications & import into a fresh World -> both dimensions preserved!
+  // Export v4 modifications & import into a fresh World -> both dimensions preserved!
   const exported = world.exportModifications();
-  assert.equal(exported.version, 2);
+  assert.equal(exported.version, 4);
   const worldClone = new MC.World(424242);
   worldClone.importModifications(exported);
   worldClone._ensureChunkGenerated(0, 0);
@@ -1260,13 +1316,418 @@ await test('Custom 3D mesher geometry (slabs, doors, fences, bed, fire, portal) 
   assert.equal(seamSideTris, 0, `Expected 0 vertical water seam triangles at x=16 boundary, found ${seamSideTris}`);
 });
 
+// ===========================================================================
+// 13. OPENVOXEL V3 — ANVIL, BREWING & STATUS EFFECTS
+// ===========================================================================
+suite('13. OpenVoxel v3 — Anvil, Brewing & Status Effects');
+
+await test('MC.Anvil: material repair, enchant book merge/level-up, custom rename & XP cost', () => {
+  const I = MC.ITEMS;
+  const A = MC.Anvil;
+
+  // 1. Rename a Name Tag
+  const renameRes = A.computeResult({ id: I.NAME_TAG, count: 1 }, null, 'Dinnerbone');
+  assert.ok(renameRes && renameRes.canApply && renameRes.resultSlot, 'Anvil should rename Name Tag');
+  assert.equal(renameRes.resultSlot.customName, 'Dinnerbone');
+  assert.ok(renameRes.xpCost >= 1);
+
+  // 2. Repair damaged Diamond Sword with Diamond
+  const dmgSword = { id: I.DIAMOND_SWORD, count: 1, durability: 200 };
+  const repRes = A.computeResult(dmgSword, { id: I.DIAMOND, count: 1 }, '');
+  assert.ok(repRes && repRes.canApply && repRes.resultSlot.durability > 200, 'Diamond should repair Diamond Sword');
+
+  // 3. Merge two Sharpness II Enchanted Books / Sword + Enchanted Book -> Sharpness III
+  const sharpSword = { id: I.DIAMOND_SWORD, count: 1, durability: 1561, enchants: { sharpness: 2 } };
+  const sharpBook = { id: I.ENCHANTED_BOOK, count: 1, enchants: { sharpness: 2 } };
+  const mergeRes = A.computeResult(sharpSword, sharpBook, 'Excalibur');
+  assert.ok(mergeRes && mergeRes.canApply, 'Anvil should merge sword + enchanted book');
+  assert.equal(mergeRes.resultSlot.enchants.sharpness, 3, 'Sharpness II + II should upgrade to Sharpness III');
+  assert.equal(mergeRes.resultSlot.customName, 'Excalibur');
+});
+
+await test('MC.Brewing: recipes, fuel charges, 10s brew cycle, bottle mask & serialization', () => {
+  const I = MC.ITEMS;
+  const Br = MC.Brewing;
+
+  // Verify core recipe table
+  assert.equal(Br.getOutput(I.WATER_BOTTLE, I.NETHER_WART_ITEM), I.POTION_AWKWARD);
+  assert.equal(Br.getOutput(I.POTION_AWKWARD, I.SUGAR), I.POTION_SWIFTNESS);
+  assert.equal(Br.getOutput(I.POTION_AWKWARD, I.GLISTERING_MELON), I.POTION_HEALING);
+  assert.equal(Br.getOutput(I.POTION_AWKWARD, I.BLAZE_POWDER), I.POTION_STRENGTH);
+  assert.equal(Br.getOutput(I.POTION_AWKWARD, I.MAGMA_CREAM), I.POTION_FIRE_RES);
+  assert.equal(Br.getOutput(I.POTION_AWKWARD, I.GOLDEN_CARROT), I.POTION_NIGHT_VISION);
+  assert.equal(Br.getOutput(I.POTION_AWKWARD, I.GHAST_TEAR), I.POTION_REGEN);
+  assert.equal(Br.getOutput(I.POTION_NIGHT_VISION, I.FERMENTED_SPIDER_EYE), I.POTION_INVISIBILITY);
+  assert.equal(Br.getOutput(I.POTION_HEALING, I.FERMENTED_SPIDER_EYE), I.POTION_HARMING);
+
+  // Full brew cycle: Water Bottle -> Awkward -> Swiftness
+  const stand = Br.create();
+  stand.fuel = { id: I.BLAZE_POWDER, count: 1 };
+  stand.ingredient = { id: I.NETHER_WART_ITEM, count: 1 };
+  stand.bottles[0] = { id: I.WATER_BOTTLE, count: 1 };
+  stand.bottles[2] = { id: I.WATER_BOTTLE, count: 1 };
+  assert.equal(Br.getBottleMask(stand), 0b101);
+  assert.equal(Br.canBrew(stand), true);
+
+  for (let i = 0; i < 120; i++) Br.tickBrewing(stand, 0.1);
+  assert.equal(stand.bottles[0].id, I.POTION_AWKWARD, 'Bottle 0 must brew to Awkward Potion');
+  assert.equal(stand.bottles[2].id, I.POTION_AWKWARD, 'Bottle 2 must brew to Awkward Potion');
+  assert.ok(stand.fuelCharges >= 18, 'Blaze powder must grant 20 fuel charges minus 1 used');
+
+  // Round-trip serialization
+  const ser = Br.serialize(stand);
+  const deser = Br.deserialize(ser);
+  assert.equal(deser.bottles[0].id, I.POTION_AWKWARD);
+  assert.equal(deser.fuelCharges, stand.fuelCharges);
+});
+
+await test('Active Status Effects (speed, fire_resistance, regeneration, wither) & clearEffects', () => {
+  const world = makeFlatWorld(40, 42, 1);
+  const inv = new MC.Inventory();
+  const player = new MC.Player({ x: 8.5, y: 41.0, z: 8.5, gameMode: 'survival', inventory: inv });
+
+  player.applyEffect('speed', 30, 2);
+  player.applyEffect('fire_resistance', 30, 1);
+  player.applyEffect('night_vision', 30, 1);
+  assert.equal(player.hasEffect('speed'), true);
+  assert.equal(player.getEffectLevel('speed'), 2);
+  assert.equal(player.hasEffect('fire_resistance'), true);
+
+  // Fire Resistance blocks fire/lava damage
+  const hp0 = player.health;
+  player.takeDamage(5, 'lava', null, null);
+  assert.equal(player.health, hp0, 'Fire Resistance must block lava damage');
+
+  // Clear effects (like drinking Milk Bucket)
+  player.clearEffects();
+  assert.equal(player.hasEffect('speed'), false);
+  assert.equal(player.hasEffect('fire_resistance'), false);
+});
+
+// ===========================================================================
+// 14. OPENVOXEL V3 — ADVANCEMENTS (30 across 5 tabs)
+// ===========================================================================
+suite('14. OpenVoxel v3 — Advancements');
+
+await test('30 advancements, semantic emit(), toast queue, and exportState/importState round-trip', () => {
+  const Adv = MC.Advancements;
+  Adv.reset();
+  assert.equal(Adv.LIST.length, 30, 'Expected 30 advancements');
+  assert.equal(Adv.getProgress().unlocked, 0);
+
+  // Unlock via semantic event and direct unlock
+  Adv.emit('open_inventory');
+  assert.equal(Adv.isUnlocked('root'), true, 'open_inventory should unlock root');
+  const toast1 = Adv.popToast();
+  assert.ok(toast1 && toast1.id === 'root', 'Unlocking must enqueue toast');
+
+  assert.equal(Adv.unlock('mine_diamond'), true);
+  assert.equal(Adv.unlock('mine_diamond'), false, 'Duplicate unlock returns false');
+  assert.equal(Adv.isUnlocked('mine_diamond'), true);
+
+  // Export & restore
+  const state = Adv.exportState();
+  Adv.reset();
+  assert.equal(Adv.getProgress().unlocked, 0);
+  Adv.importState(state);
+  assert.equal(Adv.isUnlocked('root'), true);
+  assert.equal(Adv.isUnlocked('mine_diamond'), true);
+});
+
+// ===========================================================================
+// 15. OPENVOXEL V3 — MECHANISMS (PISTONS, REPEATERS, RAILS, MINECARTS, MUSIC)
+// ===========================================================================
+suite('15. OpenVoxel v3 — Pistons, Repeaters, Rails, Minecarts & Music');
+
+await test('Piston push, Obsidian refusal, Sticky Piston pull, and Repeater delayed signal refresh', () => {
+  const B = MC.BLOCKS;
+  const world = makeFlatWorld(40, 42, 1);
+
+  // Place Sticky Piston at (6,41,6) facing +X (3) with Stone at (7,41,6)
+  world.setBlock(6, 41, 6, B.STICKY_PISTON, 3);
+  world.setBlock(7, 41, 6, B.STONE);
+  // Power piston via Redstone Block / Torch at (6,41,7)
+  world.setBlock(6, 41, 7, B.REDSTONE_TORCH);
+  world.updateRedstone(6, 41, 7);
+  for (let i = 0; i < 6; i++) world.tick(0.05, { x: 8, y: 41, z: 8 }, null);
+
+  assert.equal(world.getBlock(7, 41, 6), B.PISTON_HEAD, 'Powered piston must extend PISTON_HEAD');
+  assert.equal(world.getBlock(8, 41, 6), B.STONE, 'Piston must push Stone forward to x=8');
+  assert.ok((world.getMeta(6, 41, 6) & 8) !== 0, 'Extended piston must have bit 3 set');
+
+  // Unpower sticky piston -> retracts and pulls Stone back to x=7
+  world.setBlock(6, 41, 7, B.AIR);
+  world.updateRedstone(6, 41, 7);
+  for (let i = 0; i < 6; i++) world.tick(0.05, { x: 8, y: 41, z: 8 }, null);
+  assert.equal(world.getBlock(7, 41, 6), B.STONE, 'Sticky Piston must pull Stone back to x=7');
+  assert.equal(world.getBlock(8, 41, 6), B.AIR);
+
+  // Unpushable Obsidian check
+  world.setBlock(7, 41, 6, B.OBSIDIAN);
+  world.setBlock(6, 41, 7, B.REDSTONE_TORCH);
+  world.updateRedstone(6, 41, 7);
+  for (let i = 0; i < 6; i++) world.tick(0.05, { x: 8, y: 41, z: 8 }, null);
+  assert.equal(world.getBlock(7, 41, 6), B.OBSIDIAN, 'Piston must refuse to push Obsidian');
+
+  // Redstone Repeater: input at (2,41,10) -> Repeater at (3,41,10) facing +X (3) -> Wire at (4,41,10)
+  world.setBlock(2, 41, 10, B.REDSTONE_TORCH);
+  world.setBlock(3, 41, 10, B.REPEATER, 3 | (1 << 2)); // +X, delay=2 ticks (0.2s)
+  world.setBlock(4, 41, 10, B.REDSTONE_WIRE);
+  world.updateRedstone(2, 41, 10);
+  for (let i = 0; i < 10; i++) world.tick(0.05, { x: 8, y: 41, z: 8 }, null);
+  assert.ok((world.getMeta(3, 41, 10) & 16) !== 0, 'Repeater must turn powered after delay');
+  assert.ok(world.getMeta(4, 41, 10) >= 14, `Repeater must emit full power 15 to output wire (got ${world.getMeta(4, 41, 10)})`);
+});
+
+await test('Rails, Powered Rails, Minecart riding & acceleration, Jukebox, Note Block & Sign', () => {
+  const B = MC.BLOCKS;
+  const I = MC.ITEMS;
+  const world = makeFlatWorld(40, 42, 1);
+  const em = new MC.EntityManager(world);
+  const inv = new MC.Inventory();
+  const player = new MC.Player({ x: 4.5, y: 41.0, z: 8.5, gameMode: 'survival', inventory: inv });
+
+  // Lay straight Powered Rail track along +X from x=4..12 at z=8, powered by Redstone Torch
+  for (let x = 4; x <= 12; x++) {
+    world.setBlock(x, 41, 8, B.POWERED_RAIL);
+    world.updateRailShape(x, 41, 8);
+  }
+  world.setBlock(4, 41, 9, B.REDSTONE_TORCH);
+  world.updateRedstone(4, 41, 9);
+  assert.ok((world.getMeta(5, 41, 8) & 8) !== 0, 'Powered rail must receive redstone power along track');
+
+  // Spawn Minecart and accelerate along track
+  const cart = em.spawnMinecart(4.5, 41.05, 8.5, 0);
+  assert.ok(cart, 'spawnMinecart must create minecart entity');
+  cart.vx = 2.0;
+  for (let i = 0; i < 30; i++) em.update(0.05, world, player, null, 0.25);
+  assert.ok(cart.x > 6.5, `Minecart must glide & accelerate along Powered Rail (x=${cart.x})`);
+
+  // Jukebox play/eject & Note Block pitch/instrument
+  world.setBlock(2, 41, 2, B.JUKEBOX);
+  const played = world.playJukeboxDisc(2, 41, 2, I.DISC_PIGSTEP);
+  assert.ok(played, 'playJukeboxDisc must accept Music Disc');
+  assert.equal(world.getMeta(2, 41, 2) & 1, 1);
+  const ejected = world.ejectJukeboxDisc(2, 41, 2);
+  assert.equal(ejected, I.DISC_PIGSTEP);
+  assert.equal(world.getMeta(2, 41, 2) & 1, 0);
+
+  world.setBlock(3, 40, 2, B.GOLD_BLOCK);
+  world.setBlock(3, 41, 2, B.NOTE_BLOCK);
+  assert.equal(world.getNoteBlockInstrument(B.GOLD_BLOCK), 'bell');
+  assert.equal(world.getNoteBlockInstrument(B.IRON_BLOCK), 'xylophone');
+  const noteRes = world.tuneNoteBlock(3, 41, 2);
+  assert.ok(noteRes && noteRes.pitch === 1 && noteRes.instrument === 'bell');
+
+  // Sign text storage
+  world.setBlock(4, 41, 2, B.OAK_SIGN);
+  world.setSignLines(4, 41, 2, ['OpenVoxel', 'v3 Wave 2', '', 'Welcome!']);
+  assert.deepEqual(Array.from(world.getSignLines(4, 41, 2)), ['OpenVoxel', 'v3 Wave 2', '', 'Welcome!']);
+});
+
+// ===========================================================================
+// 16. OPENVOXEL V3 — WITHER BOSS, WITHER SKELETON, STRONGHOLD & FORTRESS
+// ===========================================================================
+suite('16. OpenVoxel v3 — Wither, Stronghold, Fortress & 19 Biomes');
+
+await test('Wither T-pattern summon, 300 HP, Wither Armor, Nether Star drop, and Eye of Ender homing', () => {
+  const B = MC.BLOCKS;
+  const I = MC.ITEMS;
+  const world = makeFlatWorld(40, 42, 1);
+  const em = new MC.EntityManager(world);
+
+  // Build 4 Soul Sand T + 3 Wither Skulls along X at z=8
+  world.setBlock(8, 41, 8, B.SOUL_SAND);
+  world.setBlock(7, 42, 8, B.SOUL_SAND);
+  world.setBlock(8, 42, 8, B.SOUL_SAND);
+  world.setBlock(9, 42, 8, B.SOUL_SAND);
+  world.setBlock(7, 43, 8, B.WITHER_SKULL_BLOCK);
+  world.setBlock(8, 43, 8, B.WITHER_SKULL_BLOCK);
+  world.setBlock(9, 43, 8, B.WITHER_SKULL_BLOCK);
+
+  const summoned = world.checkWitherSummon(9, 43, 8, em);
+  assert.ok(summoned, '4 Soul Sand T + 3 Wither Skulls must summon Wither Boss');
+  assert.equal(world.getBlock(8, 41, 8), B.AIR, 'Summoning Wither must clear Soul Sand T');
+  const wither = em.mobs.find((m) => m.type === 'wither');
+  assert.ok(wither && wither.maxHp === 300, 'Wither Boss must spawn with 300 maxHp');
+
+  const boss = em.getActiveBoss({ x: 8.5, y: 41, z: 8.5 });
+  assert.ok(boss && boss.type === 'wither', 'getActiveBoss must return active Wither');
+
+  // Wither blocks damage during invulnerable charging phase, then activates Wither Armor at <=50% HP and drops NETHER_STAR
+  assert.equal(em.damageMob(wither, 50, [0, 0, 0], null), false, 'Wither must be invulnerable while charging');
+  wither.chargeTimer = 0;
+  wither.invulnerable = false;
+  wither.hurtCooldown = 0;
+  assert.equal(em.damageMob(wither, 160, [0, 0, 0], null), true);
+  assert.equal(wither.witherArmor, true, 'Wither must activate Wither Armor at <= 50% HP');
+  wither.hurtCooldown = 0;
+  em.damageMob(wither, 200, [0, 0, 0], null);
+  assert.equal(wither.alive, false);
+  assert.ok(em.drops.some((d) => d.itemId === I.NETHER_STAR), 'Defeating Wither must drop NETHER_STAR');
+
+  // Wither Skeleton spawns
+  const ws = em.spawnMob('wither_skeleton', 5, 41.05, 5);
+  assert.ok(ws && ws.type === 'wither_skeleton');
+
+  // Stronghold deterministic coordinates + Thrown Eye of Ender homing
+  const shCoords = MC.WorldGen.getStrongholdCoords(42);
+  assert.equal(shCoords.length, 3, 'Expected 3 ring-1 Strongholds');
+  const nearest = world.findNearestStronghold(0, 0);
+  assert.ok(nearest && typeof nearest.x === 'number' && typeof nearest.z === 'number');
+  const eye = em.spawnThrownEye(8.5, 42.5, 8.5, nearest.x, nearest.z);
+  assert.ok(eye, 'spawnThrownEye must spawn homing Eye of Ender entity');
+});
+
+await test('all 19 biomes reachable (14 Overworld + 4 Nether + 1 End) and Stronghold/Fortress worldgen', () => {
+  const wg = new MC.WorldGen(1337);
+  const seenOverworld = new Set();
+  for (let z = -4800; z <= 4800; z += 48) {
+    for (let x = -4800; x <= 4800; x += 48) {
+      seenOverworld.add(wg.sampleColumn(x, z).biome);
+      if (seenOverworld.size === 14) break;
+    }
+    if (seenOverworld.size === 14) break;
+  }
+  assert.equal(seenOverworld.size, 14, `Expected all 14 Overworld biomes, found ${seenOverworld.size}: ${Array.from(seenOverworld).join(',')}`);
+
+  // All 4 Nether biomes reachable
+  const seenNether = new Set();
+  for (let cz = -32; cz <= 32 && seenNether.size < 4; cz += 2) {
+    for (let cx = -32; cx <= 32 && seenNether.size < 4; cx += 2) {
+      const ch = { cx, cz, blocks: new Uint8Array(32768), meta: new Uint8Array(32768), biomes: new Uint8Array(256) };
+      wg.generateNetherChunk(ch);
+      seenNether.add(ch.biomes[0]);
+    }
+  }
+  assert.equal(seenNether.size, 4, `Expected all 4 Nether biomes, found ${seenNether.size}: ${Array.from(seenNether).join(',')}`);
+
+  // Stronghold center chunk generates Stone Bricks + End Portal Frame
+  const sh = wg.findNearestStronghold(0, 0);
+  const shCx = Math.floor(sh.x / 16);
+  const shCz = Math.floor(sh.z / 16);
+  let foundStoneBricks = false;
+  let foundPortalFrame = false;
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const ch = { cx: shCx + dx, cz: shCz + dz, blocks: new Uint8Array(32768), meta: new Uint8Array(32768), biomes: new Uint8Array(256) };
+      wg.generateChunk(ch);
+      for (let i = 0; i < ch.blocks.length; i++) {
+        if (ch.blocks[i] === MC.BLOCKS.STONE_BRICKS) foundStoneBricks = true;
+        if (ch.blocks[i] === MC.BLOCKS.END_PORTAL_FRAME) foundPortalFrame = true;
+      }
+    }
+  }
+  assert.ok(foundStoneBricks, 'Stronghold must generate STONE_BRICKS');
+  assert.ok(foundPortalFrame, 'Stronghold must generate END_PORTAL_FRAME');
+
+  // Nether Fortress locator + Nether Brick generation
+  const fort = wg.findNearestStructure('fortress', 0, 0, 24);
+  assert.ok(fort, 'Should locate a Nether Fortress');
+  let foundNetherBrick = false;
+  for (let dz = -1; dz <= 1 && !foundNetherBrick; dz++) {
+    for (let dx = -1; dx <= 1 && !foundNetherBrick; dx++) {
+      const ch = { cx: fort.cx + dx, cz: fort.cz + dz, blocks: new Uint8Array(32768), meta: new Uint8Array(32768), biomes: new Uint8Array(256) };
+      wg.generateNetherChunk(ch);
+      for (let i = 0; i < ch.blocks.length; i++) {
+        if (ch.blocks[i] === MC.BLOCKS.NETHER_BRICK) { foundNetherBrick = true; break; }
+      }
+    }
+  }
+  assert.ok(foundNetherBrick, 'Nether Fortress must generate NETHER_BRICK');
+});
+
+// ===========================================================================
+// 17. OPENVOXEL V3 — STORAGE V4 & MULTIPLAYER
+// ===========================================================================
+suite('17. OpenVoxel v3 — Save v4 Round-Trip & Multiplayer');
+
+await test('v4 save/load round-trip preserves enderChest, advancements, signs & meta', async () => {
+  localStorage.clear();
+  const B = MC.BLOCKS;
+  const I = MC.ITEMS;
+  const world = new MC.World(9001);
+  world._ensureChunkGenerated(0, 0);
+  world.setBlock(4, 80, 4, B.OAK_SIGN, 2, { recordMod: true });
+  world.setSignLines(4, 80, 4, ['Hello', 'OpenVoxel v3', 'Line 3', 'Line 4']);
+  world.enderChest[0] = { id: I.NETHER_STAR, count: 2 };
+
+  MC.Advancements.reset();
+  MC.Advancements.unlock('root');
+  MC.Advancements.unlock('kill_wither');
+
+  const meta = await MC.Storage.createWorld({ name: 'V4 Roundtrip', seed: '9001', gameMode: 'survival' });
+  await MC.Storage.saveWorld({
+    id: meta.id,
+    name: meta.name,
+    seed: meta.seed,
+    gameMode: meta.gameMode,
+    dayTime: 0.3,
+    weather: 'clear',
+    player: { x: 4, y: 81, z: 4, hp: 20 },
+    inventory: { selectedHotbar: 0, slots: [] },
+    modifications: world.exportModifications(),
+    enderChest: world.enderChest,
+    advancements: MC.Advancements.exportState(),
+  });
+
+  const loaded = await MC.Storage.loadWorld(meta.id);
+  assert.equal(loaded.modifications.version, 4);
+  assert.equal(loaded.enderChest[0].id, I.NETHER_STAR);
+  assert.equal(loaded.enderChest[0].count, 2);
+
+  const world2 = new MC.World(9001);
+  world2.importModifications(loaded.modifications);
+  world2._ensureChunkGenerated(0, 0);
+  assert.equal(world2.getBlock(4, 80, 4), B.OAK_SIGN);
+  assert.equal(world2.getMeta(4, 80, 4), 2);
+  assert.deepEqual(Array.from(world2.getSignLines(4, 80, 4)), ['Hello', 'OpenVoxel v3', 'Line 3', 'Line 4']);
+
+  MC.Advancements.reset();
+  MC.Advancements.importState(loaded.advancements);
+  assert.equal(MC.Advancements.isUnlocked('kill_wither'), true);
+});
+
+await test('MC.Multiplayer: BroadcastChannel local room host/join, block edits, chat & peer state', () => {
+  const MP = MC.Multiplayer;
+  assert.ok(MP && typeof MP.createSession === 'function');
+
+  const host = MP.createSession();
+  const guest = MP.createSession();
+
+  let gotWelcome = null;
+  let gotEdit = null;
+  let gotChat = null;
+  guest.onWelcome((w) => { gotWelcome = w; });
+  guest.onBlockEdit((e) => { gotEdit = e; });
+  guest.onChat((c) => { gotChat = c; });
+
+  host.hostLocal('test-room', 'HostSteve', () => ({ seed: 777, dimension: 'overworld', dayTime: 0.25 }));
+  guest.joinLocal('test-room', 'GuestAlex');
+
+  assert.equal(host.isConnected(), true);
+  assert.equal(guest.isConnected(), true);
+  assert.ok(gotWelcome && gotWelcome.seed === 777, 'Guest must receive welcome with host seed');
+
+  host.sendBlockEdit('overworld', 10, 42, 10, MC.BLOCKS.DIAMOND_BLOCK, 0);
+  assert.ok(gotEdit && gotEdit.id === MC.BLOCKS.DIAMOND_BLOCK && gotEdit.x === 10);
+
+  host.sendChat('Hello multiplayer!');
+  assert.ok(gotChat && gotChat.text === 'Hello multiplayer!');
+
+  host.disconnect();
+  guest.disconnect();
+  assert.equal(host.isConnected(), false);
+  assert.equal(guest.isConnected(), false);
+});
+
 // ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------
 const passed = results.filter((r) => r.ok).length;
 const failed = results.filter((r) => !r.ok).length;
 process.stdout.write(`\n========================================\n`);
-process.stdout.write(`Open Minecraft Test Suite: ${passed}/${results.length} passed, ${failed} failed\n`);
+process.stdout.write(`OpenVoxel v3 Test Suite: ${passed}/${results.length} passed, ${failed} failed\n`);
 process.stdout.write(`========================================\n`);
 
 if (failed > 0) {
