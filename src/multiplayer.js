@@ -115,11 +115,15 @@
     return VALID_DIMS[d] ? d : 'overworld';
   }
 
+  function isCustomSkinPayload(trimmed) {
+    return typeof trimmed === 'string' && (/^data:/i.test(trimmed) || trimmed.charAt(0) === '{');
+  }
+
   function normalizeSkin(skin) {
     if (typeof skin !== 'string') return 'steve';
     var trimmed = skin.trim();
     if (!trimmed) return 'steve';
-    if (/^data:/i.test(trimmed)) return trimmed;
+    if (isCustomSkinPayload(trimmed)) return trimmed;
     return trimmed.toLowerCase() || 'steve';
   }
 
@@ -127,7 +131,7 @@
     if (typeof skin !== 'string') return 'steve';
     var trimmed = skin.trim();
     if (!trimmed) return 'steve';
-    if (/^data:/i.test(trimmed)) return 'custom';
+    if (isCustomSkinPayload(trimmed)) return 'custom';
     return trimmed.toLowerCase().slice(0, 32) || 'steve';
   }
 
@@ -574,6 +578,7 @@
     // Event listener registries (preserved across reconnects)
     this._blockListeners = [];
     this._chatListeners = [];
+    this._dmListeners = [];
     this._peerListeners = [];
     this._welcomeListeners = [];
     this._remoteAudioListeners = [];
@@ -620,6 +625,10 @@
 
   MultiplayerSession.prototype.onChat = function (cb) {
     return this._addListener(this._chatListeners, cb);
+  };
+
+  MultiplayerSession.prototype.onDirectMessage = function (cb) {
+    return this._addListener(this._dmListeners, cb);
   };
 
   MultiplayerSession.prototype.onPeerChange = function (cb) {
@@ -672,6 +681,45 @@
         }
       } catch (_) {}
     }
+  };
+
+  MultiplayerSession.prototype._emitDirectMessage = function (msg) {
+    var list = this._dmListeners.slice();
+    for (var i = 0; i < list.length; i++) {
+      var cb = list[i];
+      try {
+        if (cb.length >= 2) {
+          cb(msg.from, msg.body, msg.peerId, msg);
+        } else {
+          cb(msg);
+        }
+      } catch (_) {}
+    }
+  };
+
+  MultiplayerSession.prototype.filterChat = function (text) {
+    if (MC.ChatFilter && typeof MC.ChatFilter.filter === 'function') {
+      return MC.ChatFilter.filter(text);
+    }
+    var cleaned = String(text == null ? '' : text).trim().slice(0, MAX_CHAT_LEN);
+    return { text: cleaned, filtered: false, blocked: false, reason: null };
+  };
+
+  MultiplayerSession.prototype.findPeerByName = function (nameOrPeerId) {
+    if (!nameOrPeerId) return null;
+    var raw = String(nameOrPeerId).trim();
+    if (!raw) return null;
+    if (this._peers.has(raw)) {
+      return clonePeerSummary(this._peers.get(raw));
+    }
+    var lower = raw.toLowerCase();
+    var found = null;
+    this._peers.forEach(function (p) {
+      if (!found && p && p.name && p.name.toLowerCase() === lower) {
+        found = clonePeerSummary(p);
+      }
+    });
+    return found;
   };
 
   MultiplayerSession.prototype._emitPeerChange = function (eventType, peerSummary) {
@@ -2841,8 +2889,8 @@
       if (name) existing.name = normalizePlayerName(name);
       if (skin) {
         var nextSkin = normalizeSkin(skin);
-        var hasCustomDataSkin = typeof existing.skin === 'string' && /^data:/i.test(existing.skin);
-        if (!hasCustomDataSkin || /^data:/i.test(nextSkin)) {
+        var hasCustomDataSkin = isCustomSkinPayload(existing.skin);
+        if (!hasCustomDataSkin || isCustomSkinPayload(nextSkin)) {
           existing.skin = nextSkin;
         }
       }
@@ -2941,7 +2989,25 @@
     if (this._mode === 'none') return;
     if (msg.from === this._peerId) return;
     if (this._mode === 'local' && msg.room !== this._room) return;
-    if (msg.to && msg.to !== this._peerId) return;
+    if (msg.to && msg.to !== this._peerId) {
+      // Host privately routes peer-to-peer DMs between two guests in star-topology WebRTC rooms
+      if (msg.type === 'dm' && this._role === 'host' && (this._mode === 'webrtc' || this._mode === 'online')) {
+        var targetId = String(msg.to);
+        if (this._peers.has(targetId)) {
+          var fwdSent = false;
+          var self = this;
+          this._rtcLinks.forEach(function (link) {
+            if (link !== sourceLink && link.remotePeerId === targetId && link.open && link.dc && link.dc.readyState === 'open') {
+              fwdSent = self._sendOverDataChannel(link.dc, msg) || fwdSent;
+            }
+          });
+          if (!fwdSent && this._mode === 'online' && this._onlineRoom && (this._relayActive || this._relayPeers.has(targetId))) {
+            this._enqueueRelayPacket(msg, targetId);
+          }
+        }
+      }
+      return;
+    }
 
     var from = typeof msg.from === 'string' ? msg.from : null;
     if (!from) return;
@@ -3114,20 +3180,54 @@
         cPeer.ageSec = 0;
         cPeer.lastSeenAt = nowMs();
       }
-      var text = String(msg.text == null ? '' : msg.text).trim().slice(0, MAX_CHAT_LEN);
-      if (!text) return;
+      var rawChat = String(msg.text == null ? '' : msg.text).trim().slice(0, MAX_CHAT_LEN);
+      if (!rawChat) return;
+      var chatFilter = this.filterChat(rawChat);
+      if (chatFilter.blocked || !chatFilter.text) return;
       var senderName = normalizePlayerName(msg.name || (cPeer && cPeer.name) || 'Player');
       var chatEvt = {
         peerId: from,
         name: senderName,
         sender: senderName,
-        text: text,
-        message: text,
+        text: chatFilter.text,
+        message: chatFilter.text,
+        filtered: Boolean(msg.filtered || chatFilter.filtered),
         ts: finiteOr(msg.ts, nowMs()),
         system: false
       };
       this._emitChat(chatEvt);
       this._relayWebRTCIfHost(msg, sourceLink);
+      return;
+    }
+
+    if (type === 'dm') {
+      var dPeer = this._peers.get(from);
+      if (dPeer) {
+        dPeer.ageSec = 0;
+        dPeer.lastSeenAt = nowMs();
+      }
+      var rawDm = String(msg.text == null ? (msg.body == null ? '' : msg.body) : msg.text).trim().slice(0, 280);
+      if (!rawDm) return;
+      var dmFilter = this.filterChat(rawDm);
+      if (dmFilter.blocked || !dmFilter.text) return;
+      var dmSender = normalizePlayerName(msg.name || (dPeer && dPeer.name) || 'Player');
+      var dmTs = finiteOr(msg.ts, nowMs());
+      var dmEvt = {
+        id: msg.id || ('p2p_' + from + '_' + dmTs),
+        peerId: from,
+        from: dmSender,
+        sender: dmSender,
+        name: dmSender,
+        to: this._playerName,
+        toPeerId: this._peerId,
+        body: dmFilter.text,
+        text: dmFilter.text,
+        filtered: Boolean(msg.filtered || dmFilter.filtered),
+        transport: 'p2p',
+        room: this._room,
+        ts: dmTs
+      };
+      this._emitDirectMessage(dmEvt);
       return;
     }
 
@@ -3440,14 +3540,71 @@
 
   MultiplayerSession.prototype.sendChat = function (text) {
     if (!this.isConnected()) return false;
-    var cleaned = String(text == null ? '' : text).trim().slice(0, MAX_CHAT_LEN);
+    var fRes = this.filterChat(text);
+    if (fRes.blocked) return false;
+    var cleaned = String(fRes.text || '').trim().slice(0, MAX_CHAT_LEN);
     if (!cleaned) return false;
     return this._broadcast({
       type: 'chat',
       name: this._playerName,
       text: cleaned,
+      filtered: Boolean(fRes.filtered),
       ts: nowMs()
     });
+  };
+
+  MultiplayerSession.prototype.sendDirectMessage = function (targetPeerIdOrName, text) {
+    if (!this.isConnected()) {
+      return { ok: false, delivered: false, reason: 'not_connected' };
+    }
+    var peer = this.findPeerByName(targetPeerIdOrName);
+    if (!peer) {
+      return { ok: false, delivered: false, reason: 'peer_not_in_room' };
+    }
+    var fRes = this.filterChat(text);
+    if (fRes.blocked) {
+      return { ok: false, delivered: false, blocked: true, reason: fRes.reason || 'blocked' };
+    }
+    var cleaned = String(fRes.text || '').trim().slice(0, 280);
+    if (!cleaned) {
+      return { ok: false, delivered: false, reason: 'empty' };
+    }
+    var ts = nowMs();
+    var dmId = 'p2p_' + this._peerId + '_' + ts + '_' + Math.floor(Math.random() * 10000);
+    var fields = {
+      type: 'dm',
+      id: dmId,
+      name: this._playerName,
+      toName: peer.name,
+      text: cleaned,
+      filtered: Boolean(fRes.filtered),
+      ts: ts
+    };
+
+    var sent = this._sendToPeer(peer.peerId, fields);
+    // In star-topology WebRTC rooms where guest has no direct link to another guest, route privately through host
+    if (!sent && this._role === 'guest' && this._hostId && (this._mode === 'webrtc' || this._mode === 'online')) {
+      var pkt = this._wrapPacket(fields);
+      pkt.to = peer.peerId;
+      var self = this;
+      this._rtcLinks.forEach(function (link) {
+        if (!sent && link.remotePeerId === self._hostId && link.open && link.dc && link.dc.readyState === 'open') {
+          sent = self._sendOverDataChannel(link.dc, pkt);
+        }
+      });
+    }
+
+    return {
+      ok: Boolean(sent),
+      delivered: Boolean(sent),
+      transport: 'p2p',
+      id: dmId,
+      peerId: peer.peerId,
+      targetName: peer.name,
+      text: cleaned,
+      filtered: Boolean(fRes.filtered),
+      ts: ts
+    };
   };
 
   MultiplayerSession.prototype.broadcastCosmetics = function (skinDataUrlOrId, cosmeticsObj) {
@@ -3628,6 +3785,15 @@
       sendChat: function (text) {
         return session.sendChat(text);
       },
+      sendDirectMessage: function (targetPeerIdOrName, text) {
+        return session.sendDirectMessage(targetPeerIdOrName, text);
+      },
+      filterChat: function (text) {
+        return session.filterChat(text);
+      },
+      findPeerByName: function (nameOrPeerId) {
+        return session.findPeerByName(nameOrPeerId);
+      },
       getRemotePlayers: function (dimension) {
         return session.getRemotePlayers(dimension);
       },
@@ -3636,6 +3802,9 @@
       },
       onChat: function (cb) {
         return session.onChat(cb);
+      },
+      onDirectMessage: function (cb) {
+        return session.onDirectMessage(cb);
       },
       onPeerChange: function (cb) {
         return session.onPeerChange(cb);

@@ -646,6 +646,7 @@
     'uniform float uUnderwater;',
     'uniform float uIsNether;',
     'uniform float uIsEnd;',
+    'uniform float uDrawCelestials;',
     '',
     'float hash31(vec3 p) {',
     '  vec3 q = fract(p * 0.1031);',
@@ -706,7 +707,7 @@
     '',
     '  vec3 sunDir = normalize(uSunDir + vec3(0.0, 1e-6, 0.0));',
     '  float sunDot = dot(dir, sunDir);',
-    '  float clearSky = 1.0 - uRain * 0.85;',
+    '  float clearSky = clamp(1.0 - uRain, 0.0, 1.0);',
     '',
     '  // Warm sunrise / sunset horizon glow around sun',
     '  float horizonMask = exp(-abs(up) * 5.2);',
@@ -714,71 +715,70 @@
     '  vec3 glowCol = mix(vec3(1.0, 0.92, 0.72), vec3(1.0, 0.44, 0.18), uTwilight);',
     '  skyCol += glowCol * (sunAzimuth * horizonMask * (0.28 + 0.62 * uTwilight) * clearSky);',
     '',
-    '  // Tangent frame for crisp square Minecraft sun & moon',
-    '  vec3 refAxis = abs(sunDir.z) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);',
-    '  vec3 sunRight = normalize(cross(refAxis, sunDir));',
-    '  vec3 sunUp = cross(sunDir, sunRight);',
+    '  // Fallback Sun, Moon & Stars (disabled when MC.Atmosphere renders celestials so only ONE sun & ONE moon exist)',
+    '  if (uDrawCelestials > 0.5) {',
+    '    vec3 refAxis = abs(sunDir.z) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);',
+    '    vec3 sunRight = normalize(cross(refAxis, sunDir));',
+    '    vec3 sunUp = cross(sunDir, sunRight);',
     '',
-    '  // Sun disc + soft bloom',
-    '  if (sunDot > 0.0 && up > -0.15) {',
-    '    float su = dot(dir, sunRight) / max(sunDot, 0.001);',
-    '    float sv = dot(dir, sunUp) / max(sunDot, 0.001);',
-    '    float boxDist = max(abs(su), abs(sv));',
-    '    float horizonFade = smoothstep(-0.08, 0.04, up) * clearSky;',
-    '    float sunHalo = exp(-boxDist * 6.5) * 0.42 * horizonFade;',
-    '    skyCol += mix(vec3(1.0, 0.96, 0.82), vec3(1.0, 0.60, 0.25), uTwilight) * sunHalo;',
-    '    if (boxDist < 0.082) {',
-    '      vec3 sunCore = mix(vec3(1.0, 0.98, 0.86), vec3(1.0, 0.82, 0.52), uTwilight);',
-    '      float edge = smoothstep(0.082, 0.072, boxDist);',
-    '      skyCol = mix(skyCol, sunCore * 1.18, edge * horizonFade);',
+    '    if (sunDot > 0.0 && up > -0.15) {',
+    '      float su = dot(dir, sunRight) / max(sunDot, 0.001);',
+    '      float sv = dot(dir, sunUp) / max(sunDot, 0.001);',
+    '      float boxDist = max(abs(su), abs(sv));',
+    '      float horizonFade = smoothstep(-0.08, 0.04, up) * clearSky;',
+    '      float sunHalo = exp(-boxDist * 6.5) * 0.42 * horizonFade;',
+    '      skyCol += mix(vec3(1.0, 0.96, 0.82), vec3(1.0, 0.60, 0.25), uTwilight) * sunHalo;',
+    '      if (boxDist < 0.082) {',
+    '        vec3 sunCore = mix(vec3(1.0, 0.98, 0.86), vec3(1.0, 0.82, 0.52), uTwilight);',
+    '        float edge = smoothstep(0.082, 0.072, boxDist);',
+    '        skyCol = mix(skyCol, sunCore * 1.18, edge * horizonFade);',
+    '      }',
     '    }',
-    '  }',
     '',
-    '  // Moon disc opposite the sun',
-    '  vec3 moonDir = -sunDir;',
-    '  float moonDot = dot(dir, moonDir);',
-    '  if (moonDot > 0.0 && up > -0.15) {',
-    '    float mu = dot(dir, sunRight) / max(moonDot, 0.001);',
-    '    float mv = dot(dir, sunUp) / max(moonDot, 0.001);',
-    '    float mBox = max(abs(mu), abs(mv));',
-    '    float mFade = smoothstep(-0.08, 0.04, up) * (1.0 - uDayFactor * 0.88) * clearSky;',
-    '    float mHalo = exp(-mBox * 9.0) * 0.22 * mFade;',
-    '    skyCol += vec3(0.68, 0.78, 1.0) * mHalo;',
-    '    if (mBox < 0.064) {',
-    '      vec2 mGrid = floor((vec2(mu, mv) / 0.064 + 1.0) * 4.0);',
-    '      float crater = hash31(vec3(mGrid, 7.0));',
-    '      vec3 moonCol = mix(vec3(0.82, 0.86, 0.94), vec3(0.98, 0.99, 1.0), smoothstep(0.25, 0.75, crater));',
-    '      float edge = smoothstep(0.064, 0.056, mBox);',
-    '      skyCol = mix(skyCol, moonCol, edge * mFade);',
+    '    vec3 moonDir = -sunDir;',
+    '    float moonDot = dot(dir, moonDir);',
+    '    if (moonDot > 0.0 && up > -0.15) {',
+    '      float mu = dot(dir, sunRight) / max(moonDot, 0.001);',
+    '      float mv = dot(dir, sunUp) / max(moonDot, 0.001);',
+    '      float mBox = max(abs(mu), abs(mv));',
+    '      float mFade = smoothstep(-0.08, 0.04, up) * (1.0 - uDayFactor * 0.88) * clearSky;',
+    '      float mHalo = exp(-mBox * 9.0) * 0.22 * mFade;',
+    '      skyCol += vec3(0.68, 0.78, 1.0) * mHalo;',
+    '      if (mBox < 0.064) {',
+    '        vec2 mGrid = floor((vec2(mu, mv) / 0.064 + 1.0) * 4.0);',
+    '        float crater = hash31(vec3(mGrid, 7.0));',
+    '        vec3 moonCol = mix(vec3(0.82, 0.86, 0.94), vec3(0.98, 0.99, 1.0), smoothstep(0.25, 0.75, crater));',
+    '        float edge = smoothstep(0.064, 0.056, mBox);',
+    '        skyCol = mix(skyCol, moonCol, edge * mFade);',
+    '      }',
     '    }',
-    '  }',
     '',
-    '  // Twinkling square Minecraft stars at night (2D cube-face projection avoids polar distortion)',
-    '  float starVis = (1.0 - smoothstep(-0.08, 0.16, sunDir.y)) * smoothstep(0.02, 0.20, up) * (1.0 - uRain);',
-    '  if (starVis > 0.01) {',
-    '    vec3 ad = abs(dir);',
-    '    vec2 faceUV;',
-    '    float faceId;',
-    '    if (ad.x >= ad.y && ad.x >= ad.z) {',
-    '      faceUV = dir.yz / max(ad.x, 0.001);',
-    '      faceId = dir.x > 0.0 ? 1.0 : 2.0;',
-    '    } else if (ad.y >= ad.x && ad.y >= ad.z) {',
-    '      faceUV = dir.xz / max(ad.y, 0.001);',
-    '      faceId = dir.y > 0.0 ? 3.0 : 4.0;',
-    '    } else {',
-    '      faceUV = dir.xy / max(ad.z, 0.001);',
-    '      faceId = dir.z > 0.0 ? 5.0 : 6.0;',
-    '    }',
-    '    vec2 cell2 = floor(faceUV * 52.0);',
-    '    vec2 local2 = fract(faceUV * 52.0) - 0.5;',
-    '    float rnd = hash31(vec3(cell2, faceId));',
-    '    if (rnd > 0.980) {',
-    '      float sqDist = max(abs(local2.x), abs(local2.y));',
-    '      if (sqDist < 0.24) {',
-    '        float twinkle = 0.70 + 0.30 * sin(uTime * (2.2 + fract(rnd * 37.0) * 3.0) + rnd * 120.0);',
-    '        float bright = (rnd - 0.980) / 0.020;',
-    '        vec3 starTint = mix(vec3(0.80, 0.90, 1.0), vec3(1.0, 0.96, 0.86), fract(rnd * 91.0));',
-    '        skyCol += starTint * (0.55 + 0.65 * bright) * twinkle * starVis;',
+    '    float starVis = (1.0 - smoothstep(-0.08, 0.16, sunDir.y)) * smoothstep(0.02, 0.20, up) * clearSky;',
+    '    if (starVis > 0.01) {',
+    '      vec3 ad = abs(dir);',
+    '      vec2 faceUV;',
+    '      float faceId;',
+    '      if (ad.x >= ad.y && ad.x >= ad.z) {',
+    '        faceUV = dir.yz / max(ad.x, 0.001);',
+    '        faceId = dir.x > 0.0 ? 1.0 : 2.0;',
+    '      } else if (ad.y >= ad.x && ad.y >= ad.z) {',
+    '        faceUV = dir.xz / max(ad.y, 0.001);',
+    '        faceId = dir.y > 0.0 ? 3.0 : 4.0;',
+    '      } else {',
+    '        faceUV = dir.xy / max(ad.z, 0.001);',
+    '        faceId = dir.z > 0.0 ? 5.0 : 6.0;',
+    '      }',
+    '      vec2 cell2 = floor(faceUV * 52.0);',
+    '      vec2 local2 = fract(faceUV * 52.0) - 0.5;',
+    '      float rnd = hash31(vec3(cell2, faceId));',
+    '      if (rnd > 0.980) {',
+    '        float sqDist = max(abs(local2.x), abs(local2.y));',
+    '        if (sqDist < 0.24) {',
+    '          float twinkle = 0.70 + 0.30 * sin(uTime * (2.2 + fract(rnd * 37.0) * 3.0) + rnd * 120.0);',
+    '          float bright = (rnd - 0.980) / 0.020;',
+    '          vec3 starTint = mix(vec3(0.80, 0.90, 1.0), vec3(1.0, 0.96, 0.86), fract(rnd * 91.0));',
+    '          skyCol += starTint * (0.55 + 0.65 * bright) * twinkle * starVis;',
+    '        }',
     '      }',
     '    }',
     '  }',
@@ -848,15 +848,17 @@
     'out vec3 vTint;',
     'out vec3 vWorldPos;',
     'out float vUpFactor;',
+    'out float vSubmerged;',
     'void main() {',
     '  gl_Position = uViewProj * vec4(aPos, 1.0);',
     '  vWorldPos = aPos;',
     '  vUV = aUV;',
     '  vTexLayer = aTexLayer;',
     '  vAO = mix(1.0, clamp(aAO, 0.4, 1.0), uSmoothLight);',
-    '  int packed = int(floor(aLight + 0.5));',
+    '  int packed = int(round(aLight));',
     '  vSky = clamp(float((packed >> 4) & 15) / 15.0, 0.0, 1.0);',
     '  vBlk = clamp(float(packed & 15) / 15.0, 0.0, 1.0);',
+    '  vSubmerged = float((packed >> 23) & 1);',
     '  int tint15 = (packed >> 8) & 32767;',
     '  if (tint15 > 0) {',
     '    vTint = vec3(',
@@ -895,6 +897,7 @@
     'in vec3 vTint;',
     'in vec3 vWorldPos;',
     'in float vUpFactor;',
+    'in float vSubmerged;',
     'out vec4 fragColor;',
     'uniform highp sampler2DArray uTexArray;',
     'uniform float uAlphaTest;',
@@ -968,13 +971,15 @@
     '      lightCol = max(lightCol, dynL) + min(lightCol, dynL) * 0.16;',
     '    }',
     '  }',
-    '  if (uWaterCaustics > 0.5 && !isFire && !isSoulFire && vWorldPos.y < uWaterLevel && vSky > 0.04 && uDayFactor > 0.04) {',
-    '    float depth = uWaterLevel - vWorldPos.y;',
+    '  if (uWaterCaustics > 0.5 && vSubmerged > 0.5 && !isFire && !isSoulFire && vSky > 0.04 && uDayFactor > 0.04) {',
+    '    float depth = (vWorldPos.y < uWaterLevel + 0.20)',
+    '      ? max(0.0, uWaterLevel - vWorldPos.y)',
+    '      : max(0.6, (1.0 - vSky) * 7.5);',
     '    float skyWaterMask = (uUnderwater > 0.5)',
     '      ? smoothstep(0.03, 0.18, vSky)',
-    '      : (smoothstep(0.04, 0.20, vSky) * smoothstep(0.98, 0.89, vSky));',
+    '      : smoothstep(0.04, 0.22, vSky);',
     '    float depthFade = smoothstep(0.0, 0.35, depth) * exp(-depth * 0.055);',
-    '    float cStrength = skyWaterMask * depthFade * uDayFactor * vUpFactor;',
+    '    float cStrength = vSubmerged * skyWaterMask * depthFade * uDayFactor * vUpFactor;',
     '    if (cStrength > 0.005) {',
     '      vec2 cuv = vWorldPos.xz * 0.52 + vec2(vWorldPos.y * 0.14, -vWorldPos.y * 0.11);',
     '      float vRidge = causticVoronoi(cuv + vec2(uTime * 0.16, uTime * 0.11), uTime);',
@@ -2170,14 +2175,17 @@
 
   function Renderer(canvas) {
     this.canvas = canvas;
-    var gl = canvas.getContext('webgl2', {
-      antialias: true,
-      alpha: false,
-      depth: true,
-      stencil: false,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: true
-    });
+    var ctxAttrs = (MC.PerfHighFPS && typeof MC.PerfHighFPS.getRecommendedContextAttributes === 'function')
+      ? MC.PerfHighFPS.getRecommendedContextAttributes(true)
+      : {
+          antialias: true,
+          alpha: false,
+          depth: true,
+          stencil: false,
+          powerPreference: 'high-performance',
+          preserveDrawingBuffer: false
+        };
+    var gl = canvas.getContext('webgl2', ctxAttrs);
     if (!gl) {
       throw new Error('WebGL2 is required for Open Minecraft');
     }
@@ -2205,7 +2213,8 @@
     this.skyProg = createProgram(gl, SKY_VS, SKY_FS, [
       'uCamForward', 'uCamRight', 'uCamUp', 'uTanHalfFov', 'uAspect',
       'uSunDir', 'uZenithCol', 'uHorizonCol', 'uGroundCol', 'uFogCol',
-      'uTime', 'uDayFactor', 'uTwilight', 'uRain', 'uUnderwater', 'uIsNether', 'uIsEnd'
+      'uTime', 'uDayFactor', 'uTwilight', 'uRain', 'uUnderwater', 'uIsNether', 'uIsEnd',
+      'uDrawCelestials'
     ]);
 
     this.cloudProg = createProgram(gl, CLOUD_VS, CLOUD_FS, [
@@ -2361,6 +2370,17 @@
     this._mvp = new Float32Array(16);
     this._beamMat = new Float32Array(16);
     this._frustum = new Float32Array(24);
+    this._frustumCuller = (MC.PerfHighFPS && typeof MC.PerfHighFPS.FrustumCuller === 'function')
+      ? new MC.PerfHighFPS.FrustumCuller()
+      : null;
+    this._chunkSorter = (MC.PerfHighFPS && typeof MC.PerfHighFPS.ChunkSorter === 'function')
+      ? new MC.PerfHighFPS.ChunkSorter(512)
+      : null;
+    this._dprScaler = (MC.PerfHighFPS && typeof MC.PerfHighFPS.DprScaler === 'function')
+      ? new MC.PerfHighFPS.DprScaler()
+      : null;
+    this.lastChunkStats = { visible: 0, culled: 0, total: 0 };
+    this._lastRenderState = null;
 
     this._lastLighting = {
       skyLightCol: [1.0, 0.99, 0.96],
@@ -2674,6 +2694,7 @@
     if (entry) {
       layer = entry.layer;
       entry.lastUsed = ++this._remoteSkinUseSeq;
+      entry.pixels = pixels;
     } else {
       var used = {};
       this._remoteSkinLayers.forEach(function (v) { used[v.layer] = true; });
@@ -2699,7 +2720,7 @@
           layer = MIN_LAYER;
         }
       }
-      this._remoteSkinLayers.set(key, { layer: layer, lastUsed: ++this._remoteSkinUseSeq });
+      this._remoteSkinLayers.set(key, { layer: layer, lastUsed: ++this._remoteSkinUseSeq, pixels: pixels });
     }
 
     if (!this._uploadSkinLayer(layer, pixels)) {
@@ -2817,8 +2838,65 @@
     }
   };
 
+  function hasOverlayPixelsInRegion(pixels, u, v, w, h, d) {
+    if (!pixels || pixels.length < 64 * 64 * 4) return false;
+    var x0 = Math.max(0, u);
+    var y0 = Math.max(0, v);
+    var x1 = Math.min(64, u + 2 * d + 2 * w);
+    var y1 = Math.min(64, v + d + h);
+    for (var y = y0; y < y1; y++) {
+      var rowOff = y * 64;
+      for (var x = x0; x < x1; x++) {
+        if (pixels[(rowOff + x) * 4 + 3] > 16) return true;
+      }
+    }
+    return false;
+  }
+
+  Renderer.prototype._appendSkinOverlayParts = function (parts, skinPixels, skinLayer) {
+    if (!parts || parts.length === 0 || !skinPixels || skinPixels.length < 64 * 64 * 4) return;
+    var baseLen = parts.length;
+    for (var i = 0; i < baseLen; i++) {
+      var pt = parts[i];
+      if (!pt || !pt.uvBox || !pt.mat) continue;
+      if (typeof pt.skinLayer !== 'number') continue;
+      if (pt.skinLayer !== skinLayer && (pt.skinLayer < 0 || pt.skinLayer > 3)) continue;
+      var ub = pt.uvBox;
+      var ov = null;
+      var sx = 1.09, sy = 1.045, sz = 1.11;
+      if (ub[0] === 16 && ub[1] === 16 && ub[2] === 8 && ub[3] === 12) {
+        ov = [16, 32, 8, 12, 4]; // jacket overlay
+        sx = 1.065; sy = 1.045; sz = 1.12;
+      } else if (ub[0] === 40 && ub[1] === 16 && ub[3] === 12) {
+        ov = [40, 32, 4, 12, 4]; // right sleeve overlay
+      } else if (ub[0] === 32 && ub[1] === 48 && ub[3] === 12) {
+        ov = [48, 48, 4, 12, 4]; // left sleeve overlay
+      } else if (ub[0] === 0 && ub[1] === 16 && ub[3] === 12) {
+        ov = [0, 32, 4, 12, 4]; // right pants overlay
+      } else if (ub[0] === 16 && ub[1] === 48 && ub[3] === 12) {
+        ov = [0, 48, 4, 12, 4]; // left pants overlay
+      }
+      if (!ov) continue;
+      if (!hasOverlayPixelsInRegion(skinPixels, ov[0], ov[1], ov[2], ov[3], ov[4])) continue;
+      var m = new Float32Array(pt.mat);
+      m[0] *= sx; m[1] *= sx; m[2] *= sx;
+      m[4] *= sy; m[5] *= sy; m[6] *= sy;
+      m[8] *= sz; m[9] *= sz; m[10] *= sz;
+      parts.push({
+        mat: m,
+        skinLayer: pt.skinLayer,
+        uvBox: ov,
+        tint: pt.tint || [1, 1, 1, 1],
+        light: pt.light || [15, 0],
+        flash: pt.flash || 0,
+        flashColor: pt.flashColor,
+        translucent: true
+      });
+    }
+  };
+
   Renderer.prototype._preparePlayerEmote = function (playerObj, timeSec) {
-    var rawEmote = (playerObj && (playerObj.emote || (playerObj.activeEmote && playerObj.activeEmote.id))) || null;
+    var rawEmote = (playerObj && (playerObj.emote || (typeof playerObj.activeEmote === 'string' ? playerObj.activeEmote : (playerObj.activeEmote && playerObj.activeEmote.id)))) || null;
     var emoteKey = normalizeEmoteKey(rawEmote);
     if (!emoteKey) {
       return { animPlayer: playerObj, emoteKey: null, dy: 0, flipRx: 0, pivotY: 0.9 };
@@ -2837,29 +2915,33 @@
     var pivotY = 0.92;
 
     if (emoteKey === 'wave') {
-      animPlayer.attackAnim = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(timeSec * 12.0));
+      animPlayer.attackAnim = 0.45 + 0.50 * (0.5 + 0.5 * Math.sin(timeSec * 14.0));
       animPlayer.swingProgress = animPlayer.attackAnim;
+      animPlayer.pitch = -0.14 + Math.sin(timeSec * 5.0) * 0.08;
     } else if (emoteKey === 'dance') {
-      dy = Math.abs(Math.sin(timeSec * 8.0)) * 0.14;
-      animPlayer.bodyYaw = (animPlayer.bodyYaw !== undefined ? animPlayer.bodyYaw : (animPlayer.yaw || 0)) + Math.sin(timeSec * 6.0) * 0.38;
-      animPlayer.attackAnim = 0.5 + 0.4 * Math.sin(timeSec * 8.0);
+      dy = Math.abs(Math.sin(timeSec * 8.5)) * 0.18;
+      animPlayer.bodyYaw = (animPlayer.bodyYaw !== undefined ? animPlayer.bodyYaw : (animPlayer.yaw || 0)) + Math.sin(timeSec * 6.5) * 0.48;
+      animPlayer.attackAnim = 0.5 + 0.45 * Math.sin(timeSec * 9.0);
       animPlayer.swingProgress = animPlayer.attackAnim;
-      animPlayer.walkDist = (animPlayer.walkDist || 0) + Math.sin(timeSec * 8.0) * 0.35;
+      animPlayer.walkDist = (animPlayer.walkDist || 0) + Math.sin(timeSec * 8.5) * 0.55;
+      animPlayer.vx = 1.6;
     } else if (emoteKey === 'cheer') {
-      dy = Math.abs(Math.sin(timeSec * 7.5)) * 0.34;
-      animPlayer.attackAnim = 0.65 + 0.3 * Math.sin(timeSec * 14.0);
+      dy = Math.abs(Math.sin(timeSec * 8.0)) * 0.42;
+      animPlayer.attackAnim = 0.72 + 0.26 * Math.sin(timeSec * 16.0);
       animPlayer.swingProgress = animPlayer.attackAnim;
+      animPlayer.pitch = -0.22;
     } else if (emoteKey === 'sit') {
-      animPlayer.sneaking = true;
-      animPlayer.crouching = true;
-      dy = -0.32;
+      animPlayer.ridingBoat = true;
+      animPlayer.sneaking = false;
+      animPlayer.crouching = false;
+      dy = -0.52;
     } else if (emoteKey === 'backflip') {
       var u = (elapsed % duration) / duration;
-      dy = Math.sin(u * Math.PI) * 0.95;
+      dy = Math.sin(u * Math.PI) * 1.05;
       flipRx = -u * Math.PI * 2.0;
     } else if (emoteKey === 'salute') {
-      animPlayer.attackAnim = 0.52;
-      animPlayer.swingProgress = 0.52;
+      animPlayer.isBlocking = true;
+      animPlayer.pitch = -0.06;
     }
 
     return {
@@ -2956,52 +3038,115 @@
       this._cosmeticTrailState.set(tKey, prevTr);
     }
 
-    // 1. 3D Cape quad behind torso with walking sway
+    // 1. 3D Cape quad behind torso with pattern-specific voxel motifs + walking/falling sway
     var capeSpec = resolveCosmeticSpec(cos.cape);
     if (capeSpec) {
       var cPrim = parseCosmeticHexColor(capeSpec.primaryColor || '#b91c1c', 1.0);
       var cAcc = parseCosmeticHexColor(capeSpec.accentColor || '#fbbf24', 1.0);
+      var cDark = [cPrim[0] * 0.55, cPrim[1] * 0.55, cPrim[2] * 0.55, 1.0];
+      var vy = playerObj.vy || 0;
+      var fallLift = vy < -0.8 ? Math.min(0.65, (-vy - 0.8) * 0.06) : (vy > 1.2 ? Math.min(0.24, vy * 0.03) : 0);
       var sway = Math.sin((timeSec || 0) * (3.2 + Math.min(5.0, speed * 1.2))) * (0.045 + Math.min(0.08, speed * 0.015));
-      var capePitch = 0.12 + (crouching ? 0.35 : 0.0) + Math.min(0.62, speed * 0.095) + sway;
+      var capePitch = 0.14 + (crouching ? 0.35 : 0.0) + Math.min(0.62, speed * 0.095) + fallLift + sway;
 
       // Anchor shoulder top at local (0, 1.38 - crouchDrop, -0.155)
       var shX = px + (-0.155) * sinB;
       var shY = py + 1.38 - crouchDrop;
       var shZ = pz + (-0.155) * cosB;
+      var capeLen = 0.96;
 
-      // Main cloak body hanging down from shoulder pivot
-      var capeLen = 0.94;
-      var capePos = [shX, shY - capeLen * 0.5, shZ];
-      var capePivot = [0, capeLen * 0.5, 0];
-      out.push(makeBoxPart(capePos, [0.56, capeLen, 0.05], capePitch, bodyRotY, 0, capePivot, cPrim, lightPair, 0));
+      // Helper placing a local voxel plate on the cape frame (lx right, ly down from shoulder, lz back)
+      var addCapeBox = function (lx, lyDown, lzBack, sx, sy, sz, col, em) {
+        var mSh = new Float32Array(16);
+        mat4BoxModel(mSh, [shX, shY, shZ], [1, 1, 1], capePitch, bodyRotY, 0, null);
+        var mLoc = new Float32Array(16);
+        mat4BoxModel(mLoc, [lx, -lyDown, -lzBack], [sx, sy, sz], 0, 0, 0, null);
+        var mOut = new Float32Array(16);
+        mat4Multiply(mOut, mSh, mLoc);
+        var pt = { mat: mOut, skinLayer: -1, tint: col, light: lightPair || [15, 0] };
+        if (em && em > 0) pt.emissive = em;
+        out.push(pt);
+      };
 
-      // Shoulder clasp strip in accent color
-      var claspPos = [shX, shY - 0.04, shZ];
-      out.push(makeBoxPart(claspPos, [0.60, 0.09, 0.07], capePitch, bodyRotY, 0, [0, 0.04, 0], cAcc, lightPair, 0));
+      // Main cloak body + shoulder clasp + bottom hem
+      addCapeBox(0, capeLen * 0.5, 0, 0.58, capeLen, 0.05, cPrim, 0);
+      addCapeBox(0, 0.04, 0, 0.62, 0.09, 0.075, cAcc, 0.15);
+      addCapeBox(0, capeLen - 0.045, 0.012, 0.58, 0.07, 0.04, cAcc, 0.12);
 
-      // Emblem / bottom trim accent on back of cape
-      var trimPos = [shX, shY - capeLen * 0.5, shZ];
-      var embOffsetZ = -0.032;
-      var embX = shX + embOffsetZ * sinB;
-      var embZ = shZ + embOffsetZ * cosB;
-      out.push(makeBoxPart([embX, shY - capeLen * 0.48, embZ], [0.28, 0.28, 0.025], capePitch, bodyRotY, 0, [0, capeLen * 0.48, 0], cAcc, lightPair, 0.15));
-      out.push(makeBoxPart([embX, shY - capeLen + 0.06, embZ], [0.56, 0.08, 0.025], capePitch, bodyRotY, 0, [0, capeLen - 0.06, 0], cAcc, lightPair, 0));
+      var pat = capeSpec.pattern || 'heraldic';
+      if (pat === 'heraldic') {
+        // Royal Crimson: golden 3-prong crown emblem + vertical royal border stripes
+        addCapeBox(-0.24, capeLen * 0.5, 0.022, 0.06, capeLen - 0.14, 0.02, cAcc, 0.12);
+        addCapeBox(0.24, capeLen * 0.5, 0.022, 0.06, capeLen - 0.14, 0.02, cAcc, 0.12);
+        addCapeBox(0, 0.50, 0.028, 0.30, 0.10, 0.024, cAcc, 0.25);
+        addCapeBox(-0.11, 0.40, 0.028, 0.07, 0.14, 0.024, cAcc, 0.25);
+        addCapeBox(0, 0.38, 0.028, 0.08, 0.18, 0.024, cAcc, 0.30);
+        addCapeBox(0.11, 0.40, 0.028, 0.07, 0.14, 0.024, cAcc, 0.25);
+      } else if (pat === 'starfield') {
+        // Starlight Galaxy: glowing central 4-point star + scattered cosmic stars
+        var starWhite = [1.0, 0.98, 0.85, 1.0];
+        addCapeBox(0, 0.46, 0.028, 0.08, 0.30, 0.024, cAcc, 0.75);
+        addCapeBox(0, 0.46, 0.028, 0.28, 0.08, 0.024, cAcc, 0.75);
+        addCapeBox(0, 0.46, 0.032, 0.10, 0.10, 0.02, starWhite, 0.95);
+        addCapeBox(-0.16, 0.22, 0.028, 0.06, 0.06, 0.02, starWhite, 0.85);
+        addCapeBox(0.17, 0.28, 0.028, 0.05, 0.05, 0.02, cAcc, 0.80);
+        addCapeBox(-0.14, 0.70, 0.028, 0.06, 0.06, 0.02, cAcc, 0.80);
+        addCapeBox(0.15, 0.68, 0.028, 0.05, 0.05, 0.02, starWhite, 0.90);
+      } else if (pat === 'dragon_scales') {
+        // Ender Dragon: glowing violet eyes + jagged wing chevrons
+        addCapeBox(-0.11, 0.34, 0.028, 0.12, 0.07, 0.024, cAcc, 0.90);
+        addCapeBox(0.11, 0.34, 0.028, 0.12, 0.07, 0.024, cAcc, 0.90);
+        addCapeBox(0, 0.54, 0.026, 0.36, 0.06, 0.02, cAcc, 0.55);
+        addCapeBox(-0.16, 0.64, 0.026, 0.14, 0.07, 0.02, cAcc, 0.50);
+        addCapeBox(0.16, 0.64, 0.026, 0.14, 0.07, 0.02, cAcc, 0.50);
+        addCapeBox(0, 0.76, 0.026, 0.20, 0.07, 0.02, cAcc, 0.60);
+      } else if (pat === 'creeper_grid') {
+        // Creeper Emerald: iconic Creeper face pixels on back
+        var crDark = [0.06, 0.14, 0.07, 1.0];
+        addCapeBox(-0.11, 0.34, 0.028, 0.12, 0.12, 0.024, crDark, 0);
+        addCapeBox(0.11, 0.34, 0.028, 0.12, 0.12, 0.024, crDark, 0);
+        addCapeBox(0, 0.48, 0.028, 0.12, 0.14, 0.024, crDark, 0);
+        addCapeBox(-0.10, 0.56, 0.028, 0.09, 0.16, 0.024, crDark, 0);
+        addCapeBox(0.10, 0.56, 0.028, 0.09, 0.16, 0.024, crDark, 0);
+        addCapeBox(0, 0.20, 0.024, 0.44, 0.05, 0.02, cAcc, 0.25);
+      } else if (pat === 'flame_gradient') {
+        // Sunset Flame: blazing amber/gold flame tiers + radiant solar disc
+        var midFlame = [0.96, 0.48, 0.08, 1.0];
+        addCapeBox(0, 0.32, 0.026, 0.22, 0.22, 0.024, cAcc, 0.75);
+        addCapeBox(0, 0.58, 0.024, 0.52, 0.18, 0.02, midFlame, 0.45);
+        addCapeBox(-0.16, 0.74, 0.026, 0.14, 0.22, 0.022, cAcc, 0.65);
+        addCapeBox(0, 0.72, 0.026, 0.16, 0.26, 0.022, cAcc, 0.80);
+        addCapeBox(0.16, 0.74, 0.026, 0.14, 0.22, 0.022, cAcc, 0.65);
+      } else if (pat === 'sculk_veins') {
+        // Deep Dark Sculk: glowing bioluminescent cyan core + Warden rib veins
+        addCapeBox(0, 0.46, 0.028, 0.18, 0.24, 0.024, cAcc, 0.90);
+        addCapeBox(0, 0.46, 0.032, 0.08, 0.12, 0.02, cDark, 0);
+        addCapeBox(-0.17, 0.30, 0.026, 0.14, 0.05, 0.02, cAcc, 0.75);
+        addCapeBox(0.17, 0.30, 0.026, 0.14, 0.05, 0.02, cAcc, 0.75);
+        addCapeBox(-0.17, 0.62, 0.026, 0.14, 0.05, 0.02, cAcc, 0.75);
+        addCapeBox(0.17, 0.62, 0.026, 0.14, 0.05, 0.02, cAcc, 0.75);
+      } else {
+        addCapeBox(0, 0.46, 0.026, 0.28, 0.28, 0.024, cAcc, 0.2);
+      }
     }
 
-    // 2. 3D Hat voxel geometry on top of head
+    // 2. 3D Hat voxel geometry on top of head (tracks yaw, pitch, and crouch forward offset)
     var hatSpec = resolveCosmeticSpec(cos.hat);
     if (hatSpec) {
       var hPrim = parseCosmeticHexColor(hatSpec.primaryColor || '#facc15', 1.0);
       var hAcc = parseCosmeticHexColor(hatSpec.accentColor || '#ef4444', 1.0);
       var hEmissive = hatSpec.glowColor ? 0.55 : 0.0;
       var gType = hatSpec.geometryType || 'crown';
-      var neckY = py + 1.406 - crouchDrop;
+      var neckY = py + (crouching ? 1.22 : 1.406);
+      var crouchFwd = crouching ? 0.21 : 0.0;
+      var neckX = px + crouchFwd * sinB;
+      var neckZ = pz + crouchFwd * cosB;
       var hPitch = -pitch;
 
       // Helper to attach a local-head-space voxel box (lx, ly, lz from neck pivot)
       var addHeadBox = function (lx, ly, lz, sx, sy, sz, col, em) {
         var mNeck = new Float32Array(16);
-        mat4BoxModel(mNeck, [px, neckY, pz], [1, 1, 1], hPitch, headRotY, 0, null);
+        mat4BoxModel(mNeck, [neckX, neckY, neckZ], [1, 1, 1], hPitch, headRotY, 0, null);
         var mLocal = new Float32Array(16);
         mat4BoxModel(mLocal, [lx, ly, lz], [sx, sy, sz], 0, 0, 0, null);
         var mOut = new Float32Array(16);
@@ -3060,42 +3205,97 @@
       }
     }
 
-    // 3. Subtle Trail particles behind moving players
-    var trailSpec = resolveCosmeticSpec(cos.trail);
-    if (trailSpec && dt > 0 && (speed > 0.35 || movedDist > 0.015)) {
-      var rate = typeof trailSpec.rate === 'number' ? clamp(trailSpec.rate, 4, 22) : 12;
-      prevTr.acc = (prevTr.acc || 0) + dt * rate;
-      var emitCount = Math.min(3, Math.floor(prevTr.acc));
-      if (emitCount > 0) {
-        prevTr.acc -= emitCount;
-        var cols = (Array.isArray(trailSpec.colors) && trailSpec.colors.length > 0)
-          ? trailSpec.colors
-          : ['#fde047', '#ffffff'];
-        var pSize = typeof trailSpec.size === 'number' ? clamp(trailSpec.size * 0.85, 0.06, 0.20) : 0.12;
-        var pGrav = typeof trailSpec.gravity === 'number' ? trailSpec.gravity : -0.15;
-        var styleId = trailSpec.style === 'music_note' ? 'music_note' : 'sparkle';
-
-        for (var ti = 0; ti < emitCount; ti++) {
-          var hexCol = cols[Math.floor(Math.random() * cols.length)];
-          var rgbaCol = parseCosmeticHexColor(hexCol, 0.92);
-          var backDist = 0.28 + Math.random() * 0.24;
-          var ex = px - sinB * backDist + (Math.random() - 0.5) * 0.42;
-          var ey = py + 0.22 + Math.random() * 0.85;
-          var ez = pz - cosB * backDist + (Math.random() - 0.5) * 0.42;
-          this.spawnParticle(styleId, ex, ey, ez, {
-            vx: (Math.random() - 0.5) * 0.35,
-            vy: 0.25 + Math.random() * 0.35 - pGrav * 0.4,
-            vz: (Math.random() - 0.5) * 0.35,
-            size: pSize,
-            maxAge: 0.65 + Math.random() * 0.45,
-            color: rgbaCol,
-            fullBright: true
-          });
-        }
-      }
-    }
+    // 3. Emit Cosmetic Trail & Aura Particles
+    this._emitCosmeticTrail(playerObj, timeSec, dt, trailKey, false);
 
     return out;
+  };
+
+  Renderer.prototype._emitCosmeticTrail = function (playerObj, timeSec, dt, trailKey, isFirstPerson) {
+    if (!playerObj || !dt || dt <= 0) return;
+    var cos = playerObj.cosmetics;
+    if (!cos || typeof cos !== 'object') return;
+    var trailSpec = resolveCosmeticSpec(cos.trail);
+    if (!trailSpec) return;
+
+    var px = playerObj.x || 0;
+    var py = playerObj.y || 0;
+    var pz = playerObj.z || 0;
+    var bodyYaw = playerObj.bodyYaw !== undefined ? playerObj.bodyYaw : (playerObj.yaw || 0);
+    var bodyRotY = Math.PI - bodyYaw;
+    var cosB = Math.cos(bodyRotY);
+    var sinB = Math.sin(bodyRotY);
+
+    var vx = playerObj.vx || 0;
+    var vz = playerObj.vz || 0;
+    var speed = Math.sqrt(vx * vx + vz * vz);
+
+    var tKey = trailKey || playerObj.peerId || playerObj.id || 'local';
+    var prevTr = this._cosmeticTrailState.get(tKey);
+    var movedDist = 0;
+    if (prevTr) {
+      var mdx = px - prevTr.x;
+      var mdy = py - prevTr.y;
+      var mdz = pz - prevTr.z;
+      movedDist = Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz);
+      if (speed < 0.05 && dt > 0.001) speed = Math.min(10.0, movedDist / dt);
+      prevTr.x = px;
+      prevTr.y = py;
+      prevTr.z = pz;
+    } else {
+      prevTr = { x: px, y: py, z: pz, acc: 0 };
+      this._cosmeticTrailState.set(tKey, prevTr);
+    }
+
+    var isMoving = (speed > 0.30 || movedDist > 0.012);
+    var baseRate = typeof trailSpec.rate === 'number' ? clamp(trailSpec.rate, 6, 22) : 12;
+    var rate = isMoving ? baseRate : (isFirstPerson ? baseRate * 0.25 : baseRate * 0.42);
+    prevTr.acc = (prevTr.acc || 0) + dt * rate;
+    var emitCount = Math.min(4, Math.floor(prevTr.acc));
+    if (emitCount <= 0) return;
+    prevTr.acc -= emitCount;
+
+    var cols = (Array.isArray(trailSpec.colors) && trailSpec.colors.length > 0)
+      ? trailSpec.colors
+      : ['#fde047', '#ffffff'];
+    var pSize = typeof trailSpec.size === 'number' ? clamp(trailSpec.size * 0.95, 0.08, 0.22) : 0.13;
+    var pGrav = typeof trailSpec.gravity === 'number' ? trailSpec.gravity : -0.15;
+    var styleId = trailSpec.style || 'sparkle';
+
+    for (var ti = 0; ti < emitCount; ti++) {
+      var hexCol = cols[Math.floor(Math.random() * cols.length)];
+      var rgbaCol = parseCosmeticHexColor(hexCol, 0.95);
+      var ex, ey, ez;
+      if (isFirstPerson) {
+        // Spawn behind/around feet so subtle trail motes appear when moving or looking down without obstructing crosshair
+        var fpBack = isMoving ? (0.45 + Math.random() * 0.35) : (0.55 + Math.random() * 0.35);
+        var fpSide = (Math.random() - 0.5) * 0.85;
+        ex = px - sinB * fpBack + cosB * fpSide;
+        ey = py + 0.12 + Math.random() * 0.52;
+        ez = pz - cosB * fpBack - sinB * fpSide;
+      } else if (isMoving) {
+        var backDist = 0.26 + Math.random() * 0.28;
+        ex = px - sinB * backDist + (Math.random() - 0.5) * 0.50;
+        ey = py + 0.18 + Math.random() * 0.95;
+        ez = pz - cosB * backDist + (Math.random() - 0.5) * 0.50;
+      } else {
+        // Gentle ambient aura ring around player when standing still
+        var ang = ((timeSec || 0) * 2.2) + Math.random() * Math.PI * 2;
+        var rad = 0.48 + Math.random() * 0.26;
+        ex = px + Math.cos(ang) * rad;
+        ey = py + 0.18 + Math.random() * 1.15;
+        ez = pz + Math.sin(ang) * rad;
+      }
+      this.spawnParticle(styleId, ex, ey, ez, {
+        vx: (Math.random() - 0.5) * 0.35,
+        vy: 0.22 + Math.random() * 0.35 - pGrav * 0.45,
+        vz: (Math.random() - 0.5) * 0.35,
+        size: pSize,
+        maxAge: 0.75 + Math.random() * 0.55,
+        color: rgbaCol,
+        fullBright: true
+      });
+    }
   };
 
   Renderer.prototype._ensureOverlayCanvas = function () {
@@ -3121,35 +3321,60 @@
     return this._overlayCtx;
   };
 
-  Renderer.prototype.resize = function () {
+  Renderer.prototype.resize = function (rollingFps) {
     var gl = this.gl;
     var canvas = this.canvas;
     var cfg = this._graphicsConfig;
-    var scale;
-    if (cfg && typeof cfg.renderScale === 'number' && cfg.renderScale > 0) {
-      scale = (cfg.preset === 'high' && typeof window !== 'undefined')
-        ? Math.min(window.devicePixelRatio || 1, 2)
-        : cfg.renderScale;
-    } else {
-      scale = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
-    }
     if (canvas.clientWidth > 0 && canvas.clientHeight > 0) {
       this._baseCanvasWidth = canvas.clientWidth;
       this._baseCanvasHeight = canvas.clientHeight;
     }
     var cssW = this._baseCanvasWidth || 1280;
     var cssH = this._baseCanvasHeight || 720;
-    var w = Math.max(1, Math.round(cssW * scale));
-    var h = Math.max(1, Math.round(cssH * scale));
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
+    var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    var w, h;
+
+    if (this._dprScaler && MC.PerfHighFPS) {
+      var perfCfg = (typeof MC.PerfHighFPS.getSettings === 'function')
+        ? MC.PerfHighFPS.getSettings()
+        : null;
+      var renderScale = perfCfg ? perfCfg.renderScale : 'auto';
+      if (renderScale === 'auto' && cfg && cfg.preset !== 'high' && typeof cfg.renderScale === 'number' && cfg.renderScale > 0 && cfg.renderScale < 1.0) {
+        renderScale = cfg.renderScale;
+      }
+      var target = this._dprScaler.applyToCanvas(canvas, cssW, cssH, dpr, renderScale, rollingFps);
+      w = target.width;
+      h = target.height;
+    } else {
+      var scale;
+      if (cfg && typeof cfg.renderScale === 'number' && cfg.renderScale > 0) {
+        scale = (cfg.preset === 'high')
+          ? Math.min(dpr, 2)
+          : cfg.renderScale;
+      } else {
+        scale = Math.min(dpr, 2);
+      }
+      w = Math.max(1, Math.round(cssW * scale));
+      h = Math.max(1, Math.round(cssH * scale));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
     }
     if (this._overlayCanvas && (this._overlayCanvas.width !== w || this._overlayCanvas.height !== h)) {
       this._overlayCanvas.width = w;
       this._overlayCanvas.height = h;
     }
     gl.viewport(0, 0, w, h);
+  };
+
+  Renderer.prototype.renderFreshForCapture = function () {
+    if (!this._lastRenderState) return false;
+    this.render(this._lastRenderState);
+    if (this.gl && typeof this.gl.finish === 'function') {
+      try { this.gl.finish(); } catch (_) {}
+    }
+    return true;
   };
 
   Renderer.prototype._uploadSubMesh = function (verts, indices, isTranslucent) {
@@ -3359,10 +3584,11 @@
     }
 
     // 0: sunrise (+X), 0.25: noon (+Y), 0.5: sunset (-X), 0.75: midnight (-Y)
+    // Matches MC.Atmosphere.getCelestialState sun/moon orbit identically
     var angle = dayTime * Math.PI * 2.0;
     var sx = Math.cos(angle);
     var sy = Math.sin(angle);
-    var sz = -0.18;
+    var sz = Math.cos(angle) * 0.22;
     var sLen = Math.hypot(sx, sy, sz) || 1.0;
     var sunDir = [sx / sLen, sy / sLen, sz / sLen];
     var sunElev = sunDir[1];
@@ -4114,13 +4340,17 @@
 
     if (style === 'cherry_petal' || style === 'cherry_petals' || style === 'petal') {
       p.style = 'cherry_petal';
-      var pinkMix = Math.random();
-      p.color = [
-        mix(0.99, 1.00, pinkMix),
-        mix(0.68, 0.84, pinkMix),
-        mix(0.80, 0.92, pinkMix),
-        0.95
-      ];
+      if (cfg.color) {
+        p.color = cfg.color.slice();
+      } else {
+        var pinkMix = Math.random();
+        p.color = [
+          mix(0.99, 1.00, pinkMix),
+          mix(0.68, 0.84, pinkMix),
+          mix(0.80, 0.92, pinkMix),
+          0.95
+        ];
+      }
       p.size = cfg.size || (0.09 + Math.random() * 0.06);
       p.sizeYScale = 0.22;
       p.sizeZScale = 0.72;
@@ -4133,6 +4363,62 @@
       p.spinY = (Math.random() - 0.5) * 4.2;
       p.spinZ = (Math.random() - 0.5) * 3.4;
       p.maxAge = cfg.maxAge || (4.2 + Math.random() * 2.4);
+    } else if (style === 'sparkle') {
+      p.style = 'sparkle';
+      p.color = cfg.color ? cfg.color.slice() : [0.99, 0.88, 0.28, 0.96];
+      p.size = cfg.size || (0.10 + Math.random() * 0.05);
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.4;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (0.35 + Math.random() * 0.35);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.4;
+      p.swayAmp = 0.28;
+      p.swayFreq = 3.8;
+      p.spinX = 4.2;
+      p.spinY = 5.4;
+      p.spinZ = 3.6;
+      p.fullBright = true;
+      p.maxAge = cfg.maxAge || (0.75 + Math.random() * 0.45);
+    } else if (style === 'ember') {
+      p.style = 'ember';
+      p.color = cfg.color ? cfg.color.slice() : [0.98, 0.45, 0.09, 0.98];
+      p.size = cfg.size || (0.11 + Math.random() * 0.05);
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.48;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (0.75 + Math.random() * 0.65);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.48;
+      p.gravity = 0.35;
+      p.swayAmp = 0.32;
+      p.swayFreq = 5.0;
+      p.spinX = 5.5;
+      p.spinY = 6.0;
+      p.fullBright = true;
+      p.maxAge = cfg.maxAge || (0.7 + Math.random() * 0.45);
+    } else if (style === 'void_orb') {
+      p.style = 'void_orb';
+      p.color = cfg.color ? cfg.color.slice() : [0.75, 0.32, 0.98, 0.94];
+      p.size = cfg.size || (0.12 + Math.random() * 0.06);
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.55;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : (0.15 + Math.random() * 0.35);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.55;
+      p.swayAmp = 0.55;
+      p.swayFreq = 4.2;
+      p.spinX = 3.2;
+      p.spinY = 4.8;
+      p.fullBright = true;
+      p.maxAge = cfg.maxAge || (0.95 + Math.random() * 0.55);
+    } else if (style === 'snowflake') {
+      p.style = 'snowflake';
+      p.color = cfg.color ? cfg.color.slice() : [0.88, 0.95, 1.0, 0.94];
+      p.size = cfg.size || (0.11 + Math.random() * 0.05);
+      p.sizeYScale = 0.32;
+      p.vx = typeof cfg.vx === 'number' ? cfg.vx : (Math.random() - 0.5) * 0.30;
+      p.vy = typeof cfg.vy === 'number' ? cfg.vy : -(0.22 + Math.random() * 0.25);
+      p.vz = typeof cfg.vz === 'number' ? cfg.vz : (Math.random() - 0.5) * 0.30;
+      p.swayAmp = 0.52;
+      p.swayFreq = 2.4;
+      p.spinX = 1.8;
+      p.spinY = 3.6;
+      p.spinZ = 2.2;
+      p.fullBright = true;
+      p.maxAge = cfg.maxAge || (1.2 + Math.random() * 0.6);
     } else if (style === 'campfire_smoke' || style === 'smoke_campfire') {
       p.style = 'campfire_smoke';
       var gShade = 0.42 + Math.random() * 0.16;
@@ -4584,6 +4870,15 @@
             try { rSpeaking = !!MC.Voice.isPeerSpeaking(vPeerKey); } catch (_) {}
           }
         }
+        var rpTitle = '';
+        if (rp.title) {
+          rpTitle = String(rp.title).trim();
+        } else if (rp.cosmetics && MC.Shop && typeof MC.Shop.getItem === 'function') {
+          var rpHatItem = rp.cosmetics.hat ? MC.Shop.getItem(typeof rp.cosmetics.hat === 'string' ? rp.cosmetics.hat : rp.cosmetics.hat.id) : null;
+          var rpCapeItem = rp.cosmetics.cape ? MC.Shop.getItem(typeof rp.cosmetics.cape === 'string' ? rp.cosmetics.cape : rp.cosmetics.cape.id) : null;
+          if (rpHatItem && rpHatItem.rarity === 'legendary') rpTitle = '[' + rpHatItem.name + '] ';
+          else if (rpCapeItem && rpCapeItem.rarity === 'legendary') rpTitle = '[' + rpCapeItem.name + '] ';
+        }
         drawItems.push({
           kind: 'nametag',
           x: rProj.x,
@@ -4591,7 +4886,7 @@
           depth: rProj.w,
           dist: rDist,
           alpha: rAlpha,
-          text: label,
+          text: rpTitle + label,
           speaking: rSpeaking
         });
       }
@@ -4804,6 +5099,493 @@
     }
   };
 
+  function classifyFirstPersonItem(id) {
+    if (!id || id <= 0) return 'empty';
+    var I = MC.ITEMS || {};
+    var B = MC.BLOCKS || {};
+    var shieldId = I.SHIELD !== undefined ? I.SHIELD : 187;
+    var bowId = I.BOW !== undefined ? I.BOW : 136;
+    if (id === shieldId) return 'shield';
+    if (id === bowId) return 'bow';
+    if (id === (B.TORCH || 32) || id === (B.REDSTONE_TORCH || 67)) return 'torch';
+    if (id === (I.FISHING_ROD || 327)) return 'tool';
+    if (id === (I.GOLD_SWORD || 182) || (id >= 110 && id <= 125) || (id >= 183 && id <= 186)) return 'tool';
+    var info = (MC.ITEM_DATA && MC.ITEM_DATA[id]) || (MC.BLOCK_DATA && MC.BLOCK_DATA[id]) || null;
+    var tt = info && (info.toolType || info.tool);
+    if (tt === 'sword' || tt === 'pickaxe' || tt === 'axe' || tt === 'shovel' || tt === 'hoe' || tt === 'fishing_rod') {
+      return 'tool';
+    }
+    if (isBlockId(id) && !(MC.Textures && typeof MC.Textures.isSpriteBlock === 'function' && MC.Textures.isSpriteBlock(id))) {
+      return 'block';
+    }
+    return 'item';
+  }
+
+  // Computes Java-Edition-authentic 1st-person transform (pos, size, rotX, rotY, rotZ, pivot)
+  // Camera space: +X right, +Y up, -Z forward.
+  // Diagonal tool sprites have handle at (-0.34, -0.34, 0) and tip/blade at (+0.34, +0.34, 0),
+  // with axe/hoe cutting blades on the (-X, +Y) side of the shaft diagonal.
+  function computeFirstPersonItemTransform(id, opts) {
+    opts = opts || {};
+    var kind = classifyFirstPersonItem(id);
+    var side = opts.side === -1 ? -1 : 1; // +1 right hand, -1 left/offhand
+    var swing = clamp(opts.swing || 0, 0, 1);
+    var swingSin = Math.sin(swing * Math.PI);
+    var swingSqrt = Math.sin(Math.sqrt(swing) * Math.PI);
+    var bobX = opts.bobX || 0;
+    var bobY = opts.bobY || 0;
+    var equipDrop = opts.equipDrop || 0;
+    var bowPull = clamp(opts.bowPull || 0, 0, 1);
+    var timeSec = opts.timeSec || 0;
+    var isEating = !!opts.isEating;
+    var blkMix = clamp(opts.blkMix || 0, 0, 1);
+
+    if (kind === 'shield') {
+      var shPos = [
+        side * mix(0.56, 0.22, blkMix) + bobX * 0.04 - side * swingSqrt * 0.12,
+        mix(-0.50, -0.22, blkMix) - equipDrop + bobY * 0.04,
+        mix(-0.96, -0.74, blkMix) - swingSin * 0.08
+      ];
+      return {
+        kind: 'shield',
+        pos: shPos,
+        size: [0.44, 0.80, 0.06],
+        rotX: mix(0.06, -0.05, blkMix) - swingSqrt * 0.28,
+        rotY: side * mix(-0.48, -0.16, blkMix),
+        rotZ: side * mix(0.05, 0.18, blkMix),
+        pivot: null
+      };
+    }
+
+    if (kind === 'tool') {
+      // Grip at bottom wooden handle (-0.34, -0.34) in bottom-right foreground;
+      // Rz(+1.05) stands the 45-deg diagonal upright & leans forward, Ry(-1.36) aligns -X -> -Z forward
+      // so sword/pickaxe/axe/shovel/hoe blades point forward & up, swinging down from the grip pivot!
+      var scale = 0.68;
+      var piv = [-0.34 * scale, -0.34 * scale, 0];
+      var gripX = side * (0.50 - swingSqrt * 0.16) + bobX * 0.06;
+      var gripY = -0.46 - equipDrop + bobY * 0.06 + swingSin * 0.08 - swingSqrt * 0.06;
+      var gripZ = -0.78 - swingSin * 0.16;
+      return {
+        kind: 'tool',
+        pos: [gripX - piv[0], gripY - piv[1], gripZ],
+        size: [scale, scale, scale],
+        rotX: -0.10 - swingSqrt * 0.22,
+        rotY: side > 0 ? (-1.36 + swingSin * 0.28) : (1.36 - swingSin * 0.28),
+        rotZ: side > 0 ? (1.05 + swingSqrt * 1.15) : (1.05 - swingSqrt * 0.85),
+        pivot: piv
+      };
+    }
+
+    if (kind === 'bow') {
+      // Bow sprite has wooden arc on -X and string on +X; Ry(-1.38) aims -X straight forward (-Z)
+      var bowShake = (bowPull > 0.8) ? Math.sin(timeSec * 48.0) * 0.0045 * bowPull : 0.0;
+      return {
+        kind: 'bow',
+        pos: [
+          side * mix(0.50, 0.26, bowPull) + bobX * 0.05 + bowShake,
+          mix(-0.36, -0.14, bowPull) - equipDrop + bobY * 0.05,
+          mix(-0.88, -0.70, bowPull)
+        ],
+        size: [0.64 + bowPull * 0.08, 0.64, 0.64],
+        rotX: -0.06 - bowPull * 0.08,
+        rotY: side * mix(-1.32, -1.48, bowPull),
+        rotZ: side * mix(0.06, 0.02, bowPull),
+        pivot: null
+      };
+    }
+
+    if (kind === 'torch') {
+      var tScale = 0.56;
+      var tPiv = [0, -0.36 * tScale, 0];
+      var tGripX = side * (0.50 - swingSqrt * 0.18) + bobX * 0.06;
+      var tGripY = -0.46 - equipDrop + bobY * 0.06 + swingSin * 0.10;
+      var tGripZ = -0.84 - swingSin * 0.18;
+      return {
+        kind: 'torch',
+        pos: [tGripX - tPiv[0], tGripY - tPiv[1], tGripZ],
+        size: [tScale, tScale, tScale],
+        rotX: -0.14 - swingSqrt * 0.72,
+        rotY: side * (-0.42 + swingSin * 0.25),
+        rotZ: side * (0.10 - swingSqrt * 0.18),
+        pivot: tPiv
+      };
+    }
+
+    // Food / generic flat item
+    var eatX = 0, eatY = 0, eatZ = 0, eatRotX = 0, eatRotY = 0;
+    if (isEating) {
+      var crunch = Math.sin(timeSec * 26.0);
+      eatX = -side * 0.32 + crunch * 0.025;
+      eatY = 0.20 + Math.abs(crunch) * 0.065;
+      eatZ = 0.24;
+      eatRotX = 0.35 + crunch * 0.14;
+      eatRotY = side * 0.65;
+    }
+    return {
+      kind: 'item',
+      pos: [
+        side * (0.52 - swingSqrt * 0.24) + bobX * 0.06 + eatX,
+        -0.44 - equipDrop + bobY * 0.06 + swingSin * 0.12 - swingSqrt * 0.10 + eatY,
+        -0.90 - swingSin * 0.20 + eatZ
+      ],
+      size: [0.54, 0.54, 0.54],
+      rotX: -0.12 - swingSqrt * 0.85 + eatRotX,
+      rotY: side * (-0.52 + swingSin * 0.35) + eatRotY,
+      rotZ: side * (0.06 - swingSqrt * 0.22),
+      pivot: null
+    };
+  }
+
+  Renderer.classifyFirstPersonItem = classifyFirstPersonItem;
+  Renderer.computeFirstPersonItemTransform = computeFirstPersonItemTransform;
+
+  Renderer.prototype._renderFirstPersonShield = function (side, blkMix, swing, bobX, bobY, equipDrop, light, hasGlint, atmo, timeSec) {
+    var gl = this.gl;
+    var nvVal = this._nightVision || 0.0;
+    var xform = computeFirstPersonItemTransform(
+      (MC.ITEMS && MC.ITEMS.SHIELD !== undefined) ? MC.ITEMS.SHIELD : 187,
+      { side: side, blkMix: blkMix, swing: swing, bobX: bobX, bobY: bobY, equipDrop: equipDrop, timeSec: timeSec }
+    );
+    mat4BoxModel(this._model, xform.pos, xform.size, xform.rotX, xform.rotY, xform.rotZ, xform.pivot);
+
+    if (this.skinAtlas && MC.SKINS && MC.SKINS.SHIELD !== undefined) {
+      this.renderModelParts([{
+        mat: new Float32Array(this._model),
+        skinLayer: MC.SKINS.SHIELD,
+        uvBox: [0, 0, 12, 22, 1],
+        tint: [1, 1, 1, 1],
+        glint: hasGlint,
+        light: [(light >> 4) & 15, light & 15]
+      }], this._handProj, {
+        skyLightCol: atmo.skyLightCol,
+        ambientCol: atmo.ambientCol,
+        blockFlicker: atmo.blockFlicker,
+        nightVision: nvVal,
+        camPos: [0, 0, 0],
+        fogCol: atmo.fogCol,
+        fogStart: 1000,
+        fogEnd: 2000
+      }, false, timeSec || 0, null);
+      return;
+    }
+
+    // Fallback blocky wooden shield when skinAtlas is unavailable
+    mat4Multiply(this._mvp, this._handProj, this._model);
+    var bp = this.boxProg;
+    var u = bp.u;
+    gl.useProgram(bp.program);
+    gl.bindVertexArray(this.unitCube.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
+    gl.uniform1i(u.uTexArray, 0);
+    gl.uniformMatrix4fv(u.uModel, false, this._model);
+    gl.uniformMatrix4fv(u.uMVP, false, this._mvp);
+    gl.uniform4f(u.uFaceLayersA, 63, 63, 63, 63);
+    gl.uniform2f(u.uFaceLayersB, 63, 63);
+    gl.uniform4f(u.uColor, 0.62, 0.45, 0.25, 1.0);
+    gl.uniform3fv(u.uSkyLightCol, atmo.skyLightCol);
+    gl.uniform3fv(u.uAmbientCol, atmo.ambientCol);
+    gl.uniform1f(u.uLight, light);
+    gl.uniform1f(u.uBlockFlicker, atmo.blockFlicker);
+    gl.uniform1f(u.uNightVision, nvVal);
+    gl.uniform1f(u.uFlash, 0.0);
+    gl.uniform1f(u.uIsCrack, 0.0);
+    gl.uniform1f(u.uSharpTex, 1.0);
+    gl.uniform1f(u.uApplyFog, 0.0);
+    gl.uniform1f(u.uTime, timeSec || 0.0);
+    gl.uniform3fv(u.uDynLightPos, this._activeDynLightPos);
+    gl.uniform3fv(u.uDynLightColor, this._activeDynLightColor);
+    gl.uniform1f(u.uDynLightRadius, 0.0);
+    gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
+    gl.bindVertexArray(null);
+  };
+
+  Renderer.prototype._renderOffhandHand = function (offhandItem, aspect, atmo, timeSec, player) {
+    if (!offhandItem || !offhandItem.id) return;
+    var gl = this.gl;
+    var id = offhandItem.id;
+    var nvVal = this._nightVision || 0.0;
+    var bobX = typeof offhandItem.bobX === 'number' ? offhandItem.bobX : (player && player.bobX ? player.bobX : 0);
+    var bobY = typeof offhandItem.bobY === 'number' ? offhandItem.bobY : (player && player.bobY ? player.bobY : 0);
+    var light = typeof offhandItem.light === 'number' ? offhandItem.light : 240;
+    var hasGlint = !!(
+      offhandItem.glint || offhandItem.enchanted ||
+      (offhandItem.enchants && Object.keys(offhandItem.enchants).length > 0)
+    );
+    var shieldId = (MC.ITEMS && MC.ITEMS.SHIELD !== undefined) ? MC.ITEMS.SHIELD : 187;
+    var isBlockingOff = !!(
+      offhandItem.blocking || offhandItem.isBlocking ||
+      (player && player.isBlocking && player.blockingHand !== 'main' && id === shieldId)
+    );
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.enable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    mat4Perspective(this._handProj, (68 * Math.PI) / 180, aspect, 0.03, 10.0);
+
+    if (id === shieldId) {
+      var blkMix = (player && player.combatPolish && typeof player.combatPolish.shieldRaise === 'number')
+        ? clamp(player.combatPolish.shieldRaise, 0, 1)
+        : (isBlockingOff ? 1.0 : 0.0);
+      this._renderFirstPersonShield(-1, blkMix, 0, bobX, bobY, 0, light, hasGlint, atmo, timeSec);
+      return;
+    }
+
+    var isBlockCube = isBlockId(id) && !(MC.Textures && typeof MC.Textures.isSpriteBlock === 'function' && MC.Textures.isSpriteBlock(id));
+    if (isBlockCube) {
+      var faces = MC.Textures.getBlockFaceLayers(id);
+      var isSlab = (MC.Registry && typeof MC.Registry.isSlab === 'function')
+        ? MC.Registry.isSlab(id)
+        : (id === 50 || id === 51);
+      mat4BoxModel(
+        this._model,
+        [-0.56 + bobX * 0.06, (isSlab ? -0.54 : -0.48) + bobY * 0.06, -1.02],
+        [0.40, isSlab ? 0.20 : 0.40, 0.40],
+        0.18,
+        0.78,
+        -0.08,
+        null
+      );
+      mat4Multiply(this._mvp, this._handProj, this._model);
+      var bp2 = this.boxProg;
+      var u2 = bp2.u;
+      gl.useProgram(bp2.program);
+      gl.bindVertexArray(this.unitCube.vao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
+      if (this.sharpSampler && gl.bindSampler) gl.bindSampler(0, this.sharpSampler);
+      gl.uniform1i(u2.uTexArray, 0);
+      gl.uniformMatrix4fv(u2.uModel, false, this._model);
+      gl.uniformMatrix4fv(u2.uMVP, false, this._mvp);
+      gl.uniform4f(u2.uFaceLayersA, faces[0], faces[1], faces[2], faces[3]);
+      gl.uniform2f(u2.uFaceLayersB, faces[4], faces[5]);
+      gl.uniform4f(u2.uColor, 1.0, 1.0, 1.0, 1.0);
+      gl.uniform3fv(u2.uSkyLightCol, atmo.skyLightCol);
+      gl.uniform3fv(u2.uAmbientCol, atmo.ambientCol);
+      gl.uniform1f(u2.uLight, light);
+      gl.uniform1f(u2.uBlockFlicker, atmo.blockFlicker);
+      gl.uniform1f(u2.uNightVision, nvVal);
+      gl.uniform1f(u2.uFlash, 0.0);
+      gl.uniform1f(u2.uIsCrack, 0.0);
+      gl.uniform1f(u2.uSharpTex, 1.0);
+      gl.uniform1f(u2.uApplyFog, 0.0);
+      gl.uniform1f(u2.uTime, timeSec || 0.0);
+      gl.uniform3fv(u2.uDynLightPos, this._activeDynLightPos);
+      gl.uniform3fv(u2.uDynLightColor, this._activeDynLightColor);
+      gl.uniform1f(u2.uDynLightRadius, 0.0);
+      gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
+      if (this.sharpSampler && gl.bindSampler) gl.bindSampler(0, null);
+      gl.bindVertexArray(null);
+      return;
+    }
+
+    var itemMesh = this._getItemMesh(id);
+    if (!itemMesh || itemMesh.count === 0) return;
+    var xform = computeFirstPersonItemTransform(id, {
+      side: -1,
+      swing: 0,
+      bobX: bobX,
+      bobY: bobY,
+      equipDrop: 0,
+      timeSec: timeSec || 0
+    });
+    mat4BoxModel(this._model, xform.pos, xform.size, xform.rotX, xform.rotY, xform.rotZ, xform.pivot);
+    mat4Multiply(this._mvp, this._handProj, this._model);
+    var ip = this.itemProg;
+    var ui = ip.u;
+    gl.useProgram(ip.program);
+    gl.bindVertexArray(itemMesh.vao);
+    gl.uniformMatrix4fv(ui.uModel, false, this._model);
+    gl.uniformMatrix4fv(ui.uMVP, false, this._mvp);
+    gl.uniform3fv(ui.uSkyLightCol, atmo.skyLightCol);
+    gl.uniform3fv(ui.uAmbientCol, atmo.ambientCol);
+    gl.uniform1f(ui.uLight, light);
+    gl.uniform1f(ui.uBlockFlicker, atmo.blockFlicker);
+    gl.uniform1f(ui.uNightVision, nvVal);
+    var emissive = (id === 32 || id === 46 || id === 54 || id === 67 || id === 75 || id === 88 || id === 91 || id === 92 || id === 99 || id === 169 || id === 170 || id === 171 || id === 206 || id === 320) ? 1.0 : 0.0;
+    gl.uniform1f(ui.uEmissive, emissive);
+    gl.uniform1f(ui.uGlint, hasGlint ? 1.0 : 0.0);
+    gl.uniform1f(ui.uTime, timeSec || 0);
+    gl.drawElements(gl.TRIANGLES, itemMesh.count, gl.UNSIGNED_SHORT, 0);
+    gl.bindVertexArray(null);
+  };
+
+  // Build 3rd-person left-hand offhand item parts (Shield with blocking raise, Torch, Block, Item)
+  Renderer.prototype._buildThirdPersonOffhandParts = function (playerObj, timeSec, lightPair, isSlim) {
+    if (!playerObj) return [];
+    var offSlot = null;
+    if (playerObj.offhandItem && playerObj.offhandItem.id) offSlot = playerObj.offhandItem;
+    else if (playerObj.offhand && playerObj.offhand.id) offSlot = playerObj.offhand;
+    else if (playerObj.inventory && typeof playerObj.inventory.getOffhand === 'function') offSlot = playerObj.inventory.getOffhand();
+    else if (playerObj.inventory && playerObj.inventory.offhand) offSlot = playerObj.inventory.offhand;
+    if (!offSlot || !offSlot.id) return [];
+
+    var id = offSlot.id;
+    var shieldId = (MC.ITEMS && MC.ITEMS.SHIELD !== undefined) ? MC.ITEMS.SHIELD : 187;
+    var isShield = (id === shieldId);
+    var hasGlint = !!(offSlot.glint || offSlot.enchanted || (offSlot.enchants && Object.keys(offSlot.enchants).length > 0));
+    var blockingOff = !!(isShield && playerObj.isBlocking && playerObj.blockingHand !== 'main');
+
+    var vx = playerObj.vx || 0, vz = playerObj.vz || 0;
+    var speed = Math.hypot(vx, vz);
+    var sprinting = !!playerObj.sprinting;
+    var crouching = !!(playerObj.sneaking || playerObj.crouching);
+    var riding = !!(playerObj.ridingBoat || playerObj.riding || playerObj.inBoat || playerObj.inMinecart);
+    var amp = clamp(speed * (sprinting ? 0.22 : 0.25), 0, sprinting ? 1.15 : 0.85);
+    var phase = playerObj.walkDist !== undefined ? playerObj.walkDist * 2.2 : (playerObj.bobPhase !== undefined ? playerObj.bobPhase : (timeSec || 0) * (sprinting ? 11 : 8));
+    var sw = Math.sin(phase) * amp;
+    var bodyYaw = playerObj.bodyYaw !== undefined ? playerObj.bodyYaw : (playerObj.yaw || 0);
+    var idleSway = Math.sin((timeSec || 0) * 2.4) * 0.04;
+
+    var lArmRx = sw * 0.8 - idleSway;
+    var lArmRy = 0;
+    var lArmRz = 0.04;
+    if (riding) {
+      lArmRx = -0.55;
+    } else if (blockingOff) {
+      lArmRx = -0.86;
+      lArmRy = -0.56;
+    } else if (isShield) {
+      lArmRx = lArmRx * 0.45 - 0.22;
+    } else {
+      lArmRx = lArmRx * 0.5 - 0.26;
+    }
+
+    // Match MC.Models emitBiped left-arm joint chain:
+    // root T(x,y,z) * Ry(PI - bodyYaw) * S(0.9375) * T(0, 12/16, crouch?-1.5/16:0) * Rx(torsoRx)
+    // * T(shoulderX/16, 10/16, 0) * R(lArm) * T(0, -9.5/16, 0)
+    var s = 0.9375;
+    var px = 1.0 / 16.0;
+    var armW = isSlim ? 3 : 4;
+    var shoulderX = (4 + armW * 0.5) * px;
+    var torsoRx = (crouching && !riding) ? 0.5 : (sprinting ? 0.14 : 0);
+
+    function mIdent() {
+      var m = new Float32Array(16);
+      m[0] = m[5] = m[10] = m[15] = 1;
+      return m;
+    }
+    function mTr(m, x, y, z) {
+      m[12] += m[0] * x + m[4] * y + m[8] * z;
+      m[13] += m[1] * x + m[5] * y + m[9] * z;
+      m[14] += m[2] * x + m[6] * y + m[10] * z;
+      return m;
+    }
+    function mSc(m, x, y, z) {
+      m[0] *= x; m[1] *= x; m[2] *= x;
+      m[4] *= y; m[5] *= y; m[6] *= y;
+      m[8] *= z; m[9] *= z; m[10] *= z;
+      return m;
+    }
+    function mRX(m, a) {
+      if (!a) return m;
+      var c = Math.cos(a), sn = Math.sin(a);
+      var a4 = m[4], a5 = m[5], a6 = m[6], a8 = m[8], a9 = m[9], a10 = m[10];
+      m[4] = a4 * c + a8 * sn; m[5] = a5 * c + a9 * sn; m[6] = a6 * c + a10 * sn;
+      m[8] = a8 * c - a4 * sn; m[9] = a9 * c - a5 * sn; m[10] = a10 * c - a6 * sn;
+      return m;
+    }
+    function mRY(m, a) {
+      if (!a) return m;
+      var c = Math.cos(a), sn = Math.sin(a);
+      var a0 = m[0], a1 = m[1], a2 = m[2], a8 = m[8], a9 = m[9], a10 = m[10];
+      m[0] = a0 * c - a8 * sn; m[1] = a1 * c - a9 * sn; m[2] = a2 * c - a10 * sn;
+      m[8] = a0 * sn + a8 * c; m[9] = a1 * sn + a9 * c; m[10] = a2 * sn + a10 * c;
+      return m;
+    }
+    function mRZ(m, a) {
+      if (!a) return m;
+      var c = Math.cos(a), sn = Math.sin(a);
+      var a0 = m[0], a1 = m[1], a2 = m[2], a4 = m[4], a5 = m[5], a6 = m[6];
+      m[0] = a0 * c + a4 * sn; m[1] = a1 * c + a5 * sn; m[2] = a2 * c + a6 * sn;
+      m[4] = a4 * c - a0 * sn; m[5] = a5 * c - a1 * sn; m[6] = a6 * c - a2 * sn;
+      return m;
+    }
+
+    var m = mIdent();
+    mTr(m, playerObj.x || 0, (playerObj.y || 0) + (riding ? 0.18 : 0), playerObj.z || 0);
+    mRY(m, Math.PI - bodyYaw);
+    mSc(m, s, s, s);
+    mTr(m, 0, 12 * px, (crouching && !riding) ? (-1.5 * px) : 0);
+    mRX(m, torsoRx);
+    mTr(m, shoulderX, 10 * px, 0);
+    mRY(m, lArmRy);
+    mRX(m, lArmRx);
+    mRZ(m, lArmRz);
+    mTr(m, 0, -9.5 * px, 0);
+
+    var outParts = [];
+    var shieldSkin = (MC.SKINS && MC.SKINS.SHIELD !== undefined) ? MC.SKINS.SHIELD : -1;
+    if (isShield) {
+      // Plate + handle anchored on outer-front of left forearm
+      mTr(m, 1.5 * px, -1.0 * px, 3.2 * px);
+      mRY(m, blockingOff ? -0.35 : 0.25);
+      mRX(m, blockingOff ? 0.12 : 0.18);
+      var plateMat = new Float32Array(m);
+      mSc(plateMat, 12 * px, 22 * px, 1 * px);
+      outParts.push({
+        mat: plateMat,
+        skinLayer: shieldSkin,
+        uvBox: [0, 0, 12, 22, 1],
+        tint: shieldSkin >= 0 ? [1, 1, 1, 1] : [0.64, 0.48, 0.28, 1],
+        glint: hasGlint,
+        light: lightPair
+      });
+      var handleMat = new Float32Array(m);
+      mTr(handleMat, 0, 0, -2.5 * px);
+      mSc(handleMat, 2 * px, 6 * px, 5 * px);
+      outParts.push({
+        mat: handleMat,
+        skinLayer: shieldSkin,
+        uvBox: [28, 0, 2, 6, 6],
+        tint: shieldSkin >= 0 ? [1, 1, 1, 1] : [0.46, 0.31, 0.16, 1],
+        glint: hasGlint,
+        light: lightPair
+      });
+      return outParts;
+    }
+
+    // Offhand Torch or generic item/block
+    var B = MC.BLOCKS || {};
+    if (id === (B.TORCH || 32) || id === (B.REDSTONE_TORCH || 67)) {
+      mTr(m, 0, 0, 3 * px);
+      mRX(m, -0.45);
+      var stickM = new Float32Array(m);
+      mTr(stickM, 0, 2 * px, 0);
+      mSc(stickM, 1.8 * px, 8 * px, 1.8 * px);
+      outParts.push({ mat: stickM, skinLayer: -1, uvBox: [0, 0, 2, 8, 2], tint: [0.46, 0.31, 0.16, 1], light: lightPair });
+      var flameM = new Float32Array(m);
+      mTr(flameM, 0, 6.8 * px, 0);
+      mSc(flameM, 2.2 * px, 2.2 * px, 2.2 * px);
+      outParts.push({
+        mat: flameM,
+        skinLayer: -1,
+        uvBox: [0, 0, 2, 2, 2],
+        tint: id === (B.REDSTONE_TORCH || 67) ? [1.0, 0.18, 0.12, 1] : [1.0, 0.82, 0.3, 1],
+        emissive: 1.0,
+        light: lightPair
+      });
+      return outParts;
+    }
+
+    mTr(m, 0, -1 * px, 3.2 * px);
+    mRX(m, 0.35);
+    mRY(m, -0.45);
+    var blkMat = new Float32Array(m);
+    mSc(blkMat, 5 * px, 5 * px, 5 * px);
+    outParts.push({
+      mat: blkMat,
+      skinLayer: -1,
+      uvBox: [0, 0, 6, 6, 6],
+      tint: [0.76, 0.72, 0.62, 1],
+      glint: hasGlint,
+      light: lightPair
+    });
+    return outParts;
+  };
+
   Renderer.prototype._renderHeldHand = function (heldItem, aspect, atmo, bowCharge, timeSec, player, skinName) {
     var gl = this.gl;
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -4857,7 +5639,10 @@
           vx: 0,
           vz: 0
         };
-        var rig = MC.Models.buildFirstPersonRig(fpPlayer, timeSec || 0, skinName || 'steve');
+        var activeArmModel = (player && player.armModel) ||
+          (MC.SkinStudio && typeof MC.SkinStudio.getArmModel === 'function' ? MC.SkinStudio.getArmModel() : 'classic');
+        var rigSkinKey = activeArmModel === 'slim' ? 'alex' : (skinName || 'steve');
+        var rig = MC.Models.buildFirstPersonRig(fpPlayer, timeSec || 0, rigSkinKey);
         if (rig && rig.armParts && rig.armParts.length > 0) {
           var armLt = {
             skyLightCol: atmo.skyLightCol,
@@ -4875,6 +5660,7 @@
           }
           if (this._hasCustomPlayerSkin) {
             this._remapPlayerSkinParts(rig.armParts, this._customPlayerSkinLayer);
+            this._appendSkinOverlayParts(rig.armParts, this._customPlayerSkinPixels, this._customPlayerSkinLayer);
           }
           this.renderModelParts(rig.armParts, this._handProj, armLt, false, timeSec || 0, null);
           return;
@@ -4953,41 +5739,13 @@
       return;
     }
 
-    // Held 3D Shield (with blocking raise stance)
+    // Held 3D Shield in Main Hand (with smooth blocking raise stance)
     var shieldId = (MC.ITEMS && MC.ITEMS.SHIELD !== undefined) ? MC.ITEMS.SHIELD : 187;
-    if (id === shieldId && this.skinAtlas && MC.SKINS && MC.SKINS.SHIELD !== undefined) {
-      var blkMix = isBlocking ? 1.0 : 0.0;
-      var shPos = [
-        mix(0.58, 0.18, blkMix) + bobX * 0.05 - swingSqrt * 0.16,
-        mix(-0.46, -0.22, blkMix) - equipDrop + bobY * 0.05,
-        mix(-0.98, -0.76, blkMix) - swingSin * 0.10
-      ];
-      mat4BoxModel(
-        this._model,
-        shPos,
-        [0.44, 0.80, 0.06],
-        mix(0.08, -0.06, blkMix) - swingSqrt * 0.35,
-        mix(-0.55, -0.18, blkMix),
-        mix(0.05, 0.22, blkMix),
-        null
-      );
-      this.renderModelParts([{
-        mat: new Float32Array(this._model),
-        skinLayer: MC.SKINS.SHIELD,
-        uvBox: [0, 0, 12, 22, 1],
-        tint: [1, 1, 1, 1],
-        glint: hasGlint,
-        light: [(light >> 4) & 15, light & 15]
-      }], this._handProj, {
-        skyLightCol: atmo.skyLightCol,
-        ambientCol: atmo.ambientCol,
-        blockFlicker: atmo.blockFlicker,
-        nightVision: nvVal,
-        camPos: [0, 0, 0],
-        fogCol: atmo.fogCol,
-        fogStart: 1000,
-        fogEnd: 2000
-      }, false, timeSec || 0, null);
+    if (id === shieldId) {
+      var mainBlkMix = (player && player.combatPolish && typeof player.combatPolish.shieldRaise === 'number')
+        ? clamp(player.combatPolish.shieldRaise, 0, 1)
+        : (isBlocking ? 1.0 : 0.0);
+      this._renderFirstPersonShield(1, mainBlkMix, swing, bobX, bobY, equipDrop, light, hasGlint, atmo, timeSec);
       return;
     }
 
@@ -5061,35 +5819,25 @@
     var bowId = (MC.ITEMS && MC.ITEMS.BOW !== undefined) ? MC.ITEMS.BOW : 136;
     var isBow = (id === bowId);
     var bowPull = isBow ? charge : 0.0;
-    var bowShake = (bowPull > 0.8) ? Math.sin((timeSec || 0) * 48.0) * 0.0045 * bowPull : 0.0;
-
-    // Eating food animation: raise toward mouth + rapid munching bob
-    var eatX = 0, eatY = 0, eatZ = 0, eatRotX = 0, eatRotY = 0;
-    if (isEating) {
-      var crunch = Math.sin((timeSec || 0) * 26.0);
-      eatX = -0.34 + crunch * 0.025;
-      eatY = 0.20 + Math.abs(crunch) * 0.065;
-      eatZ = 0.24;
-      eatRotX = 0.35 + crunch * 0.14;
-      eatRotY = 0.65;
-    }
-    var blockOffX = isBlocking ? -0.26 : 0;
-    var blockOffY = isBlocking ? 0.12 : 0;
-    var blockRotZ = isBlocking ? 0.65 : 0;
-
-    var itemPos = [
-      0.56 + bobX * 0.08 - swingSqrt * 0.34 - bowPull * 0.16 + bowShake + eatX + blockOffX,
-      -0.44 - equipDrop + bobY * 0.08 + swingSin * 0.14 - swingSqrt * 0.14 + bowPull * 0.06 + eatY + blockOffY,
-      -0.96 - swingSin * 0.24 + bowPull * 0.20 + eatZ
-    ];
+    var xform = computeFirstPersonItemTransform(id, {
+      side: 1,
+      swing: swing,
+      bobX: bobX,
+      bobY: bobY,
+      equipDrop: equipDrop,
+      bowPull: bowPull,
+      timeSec: timeSec || 0,
+      isEating: isEating,
+      blkMix: (isBlocking && (!player || player.blockingHand === 'main')) ? 1.0 : 0.0
+    });
     mat4BoxModel(
       this._model,
-      itemPos,
-      [0.62, 0.62 + bowPull * 0.06, 0.62],
-      -0.14 - swingSqrt * 1.15 - bowPull * 0.18 + eatRotX,
-      -1.12 + swingSin * 0.45 + bowPull * 0.34 + eatRotY,
-      -0.12 - swingSqrt * 0.32 + bowPull * 0.12 + blockRotZ,
-      null
+      xform.pos,
+      xform.size,
+      xform.rotX,
+      xform.rotY,
+      xform.rotZ,
+      xform.pivot
     );
     mat4Multiply(this._mvp, this._handProj, this._model);
 
@@ -5118,6 +5866,7 @@
     var w = this.canvas.width;
     var h = this.canvas.height;
     if (w <= 0 || h <= 0) return;
+    this._lastRenderState = state;
     var aspect = w / h;
 
     var eyePos = state.camPos || [0, 70, 0];
@@ -5143,8 +5892,12 @@
     var bowCharge = clamp(typeof state.bowCharge === 'number' ? state.bowCharge : 0, 0, 1);
     var portalAlpha = clamp(typeof state.portalAlpha === 'number' ? state.portalAlpha : 0, 0, 1);
     var damageTilt = typeof state.damageTilt === 'number' ? state.damageTilt : 0;
+    var combatPolish = state.player && state.player.combatPolish ? state.player.combatPolish : null;
 
-    var targetFovOffset = (state.sprinting ? 7.0 : 0.0) - (14.0 * bowCharge);
+    var effectiveBaseFov = (combatPolish && typeof combatPolish.getEffectiveFov === 'function')
+      ? combatPolish.getEffectiveFov(baseFov)
+      : baseFov;
+    var targetFovOffset = (state.sprinting ? 7.0 : 0.0) - (combatPolish ? 0.0 : (14.0 * bowCharge));
     if (dt === null || dt <= 0) {
       this._fovOffset = targetFovOffset;
     } else {
@@ -5171,7 +5924,7 @@
     }
 
     var portalFovWobble = portalAlpha > 0.001 ? Math.sin(timeSec * 3.4) * 5.5 * portalAlpha : 0.0;
-    var fovDeg = clamp(baseFov + this._fovOffset + portalFovWobble, 30.0, 115.0);
+    var fovDeg = clamp(effectiveBaseFov + this._fovOffset + portalFovWobble, 30.0, 115.0);
     var fovRad = (fovDeg * Math.PI) / 180;
 
     // F5 / V 3-mode camera (0: FP, 1: 3P Back w/ raycast clamp, 2: 3P Front w/ raycast clamp)
@@ -5181,8 +5934,17 @@
     var right = solvedCam.right;
     var up = solvedCam.up;
 
-    // Apply subtle Z-roll tilt on damage hits and gentle sway inside Nether Portals
-    var rollRad = (Math.abs(damageTilt) > 1e-5 ? 0.20 * Math.tanh(damageTilt * 1.4) : 0.0)
+    // Apply directional ±6° camera roll on damage hits (MC.CombatPolish) + Nether Portal sway
+    var damageRollRad = 0.0;
+    if (combatPolish && typeof combatPolish.getDamageCameraState === 'function') {
+      var camDmg = combatPolish.getDamageCameraState();
+      if (camDmg && typeof camDmg.tiltRad === 'number') {
+        damageRollRad = camDmg.tiltRad;
+      }
+    } else if (Math.abs(damageTilt) > 1e-5) {
+      damageRollRad = 0.20 * Math.tanh(damageTilt * 1.4);
+    }
+    var rollRad = damageRollRad
       + (portalAlpha > 0.001 ? Math.cos(timeSec * 2.7) * 0.035 * portalAlpha : 0.0);
     if (Math.abs(rollRad) > 1e-5) {
       var cr = Math.cos(rollRad), sr = Math.sin(rollRad);
@@ -5196,7 +5958,11 @@
     mat4Perspective(this._proj, fovRad, aspect, 0.08, farPlane);
     mat4ViewFromBasis(this._view, camPos, right, up, forward);
     mat4Multiply(this._viewProj, this._proj, this._view);
-    extractFrustumPlanes(this._frustum, this._viewProj);
+    if (this._frustumCuller) {
+      this._frustumCuller.extractFromViewProj(this._viewProj);
+    } else {
+      extractFrustumPlanes(this._frustum, this._viewProj);
+    }
 
     var atmo = this._computeAtmosphere(state);
     var gfxCfg = this._graphicsConfig || this._resolveGraphicsConfig('medium');
@@ -5320,9 +6086,11 @@
     };
 
     var activeDim = state.dimension || (state.world && state.world.dimension) || 'overworld';
-    var remotePlayers = (MC.Multiplayer && typeof MC.Multiplayer.getRemotePlayers === 'function')
-      ? MC.Multiplayer.getRemotePlayers(activeDim)
-      : null;
+    var remotePlayers = Array.isArray(state.remotePlayers)
+      ? state.remotePlayers
+      : ((MC.Multiplayer && typeof MC.Multiplayer.getRemotePlayers === 'function')
+        ? MC.Multiplayer.getRemotePlayers(activeDim)
+        : null);
 
     gl.viewport(0, 0, w, h);
     gl.depthMask(true);
@@ -5330,6 +6098,11 @@
 
     // ===================================================================
     // PASS 1: Sky Dome + Sun + Moon + Stars (or Nether / The End Void)
+    var hasAtmoSky = !!(MC.Atmosphere && typeof MC.Atmosphere.renderSkyAndClouds === 'function');
+    var useAtmoCelestials = hasAtmoSky && !atmo.isNether && !atmo.isEnd && atmo.underwater === 0;
+
+    // ===================================================================
+    // PASS 1: Sky Dome (gradient + horizon glow; celestials disabled when MC.Atmosphere draws them)
     // ===================================================================
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
@@ -5357,12 +6130,15 @@
       gl.uniform1f(su.uUnderwater, atmo.underwater > 0 ? 1.0 : 0.0);
       gl.uniform1f(su.uIsNether, atmo.isNether ? 1.0 : 0.0);
       gl.uniform1f(su.uIsEnd, atmo.isEnd ? 1.0 : 0.0);
+      if (su.uDrawCelestials !== undefined && su.uDrawCelestials !== null) {
+        gl.uniform1f(su.uDrawCelestials, useAtmoCelestials ? 0.0 : 1.0);
+      }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
     }
 
     // ===================================================================
-    // PASS 2: Volumetric 3D Blocky Clouds (Overworld only)
+    // PASS 2: Volumetric 3D Blocky Clouds & Single Celestial Pass (Overworld only)
     // ===================================================================
     var drawClouds = function (self) {
       gl.enable(gl.DEPTH_TEST);
@@ -5394,23 +6170,59 @@
     };
 
     var cloudsEnabled = !atmo.isNether && !atmo.isEnd && showClouds && atmo.underwater === 0;
-    var cloudsDeferred = cloudsEnabled && camPos[1] >= 114.0;
-    if (cloudsEnabled && !cloudsDeferred) {
+    var cloudsDeferred = !hasAtmoSky && cloudsEnabled && camPos[1] >= 114.0;
+    if (useAtmoCelestials) {
+      MC.Atmosphere.renderSkyAndClouds(
+        gl,
+        this._viewProj,
+        typeof state.dayTime === 'number' ? state.dayTime : 0.25,
+        typeof state.dayCount === 'number' ? state.dayCount : 1,
+        camPos,
+        atmo.rain,
+        timeSec,
+        { drawClouds: !!showClouds }
+      );
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindVertexArray(null);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    } else if (cloudsEnabled && !cloudsDeferred) {
       drawClouds(this);
     }
 
-    // Gather frustum-visible chunks and compute squared distance to camera
-    var visible = [];
+    // Gather frustum-visible chunks and sort front-to-back (zero-alloc via MC.PerfHighFPS)
     var camX = camPos[0], camZ = camPos[2];
-    this.chunks.forEach(function (ch) {
-      if (!isChunkInFrustum(this._frustum, ch.minX, ch.minZ)) return;
-      var dx = ch.centerX - camX;
-      var dz = ch.centerZ - camZ;
-      visible.push({ ch: ch, distSq: dx * dx + dz * dz });
-    }, this);
-
-    // Front-to-back sort for early-Z rejection on opaque/cutout passes
-    visible.sort(function (a, b) { return a.distSq - b.distSq; });
+    var visibleItems;
+    var visibleCount = 0;
+    if (this._chunkSorter && this._frustumCuller) {
+      var enableFrustum = !(MC.PerfHighFPS && typeof MC.PerfHighFPS.getSettings === 'function' && MC.PerfHighFPS.getSettings().frustumCulling === false);
+      var chunkStats = this._chunkSorter.collectAndSort(
+        this.chunks, camX, camZ, this._frustumCuller, enableFrustum, 256
+      );
+      visibleItems = this._chunkSorter.items;
+      visibleCount = this._chunkSorter.count;
+      this.lastChunkStats.visible = chunkStats.visible;
+      this.lastChunkStats.culled = chunkStats.culled;
+      this.lastChunkStats.total = chunkStats.total;
+    } else {
+      var visFallback = [];
+      var totalChunks = 0;
+      this.chunks.forEach(function (ch) {
+        totalChunks++;
+        if (!isChunkInFrustum(this._frustum, ch.minX, ch.minZ)) return;
+        var dx = ch.centerX - camX;
+        var dz = ch.centerZ - camZ;
+        visFallback.push({ ch: ch, distSq: dx * dx + dz * dz });
+      }, this);
+      visFallback.sort(function (a, b) { return a.distSq - b.distSq; });
+      visibleItems = visFallback.map(function (entry) { return entry.ch; });
+      visibleCount = visibleItems.length;
+      this.lastChunkStats.visible = visibleCount;
+      this.lastChunkStats.culled = totalChunks - visibleCount;
+      this.lastChunkStats.total = totalChunks;
+    }
 
     // ===================================================================
     // PASS 3: Opaque Terrain Pass
@@ -5447,8 +6259,8 @@
     gl.disable(gl.BLEND);
     gl.uniform1f(tu.uAlphaTest, 0.0);
 
-    for (var i = 0; i < visible.length; i++) {
-      var solid = visible[i].ch.solid;
+    for (var i = 0; i < visibleCount; i++) {
+      var solid = visibleItems[i].solid;
       if (!solid) continue;
       gl.bindVertexArray(solid.vao);
       gl.drawElements(gl.TRIANGLES, solid.count, solid.indexType, 0);
@@ -5459,8 +6271,8 @@
     // ===================================================================
     gl.disable(gl.CULL_FACE);
     gl.uniform1f(tu.uAlphaTest, 1.0);
-    for (var j = 0; j < visible.length; j++) {
-      var cutout = visible[j].ch.cutout;
+    for (var j = 0; j < visibleCount; j++) {
+      var cutout = visibleItems[j].cutout;
       if (!cutout) continue;
       gl.bindVertexArray(cutout.vao);
       gl.drawElements(gl.TRIANGLES, cutout.count, cutout.indexType, 0);
@@ -5487,50 +6299,59 @@
         : (state.world && typeof state.world.getMeta === 'function' ? state.world.getMeta(bx, by, bz) : 0);
       var selBoxes = targetId > 0 ? getBlockSelectionBoxes(targetId, targetMeta, state.world, bx, by, bz) : [[0, 0, 0, 1, 1, 1]];
 
-      // Block breaking crack overlay matching exact sub-boxes
+      // Block breaking crack overlay matching exact sub-boxes (10-stage 0..9 via MC.Atmosphere)
       if (typeof state.crackStage === 'number' && state.crackStage >= 0) {
-        var stage = clamp(Math.floor(state.crackStage), 0, 7);
-        var crackLayer = 55 + stage;
-        var bp = this.boxProg;
-        var bu = bp.u;
-        gl.useProgram(bp.program);
-        gl.bindVertexArray(this.unitCube.vao);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
-        gl.uniform1i(bu.uTexArray, 0);
-        gl.uniform4f(bu.uFaceLayersA, crackLayer, crackLayer, crackLayer, crackLayer);
-        gl.uniform2f(bu.uFaceLayersB, crackLayer, crackLayer);
-        gl.uniform4f(bu.uColor, 1.0, 1.0, 1.0, 0.92);
-        gl.uniform3fv(bu.uAmbientCol, atmo.ambientCol);
-        gl.uniform1f(bu.uNightVision, this._nightVision);
-        gl.uniform1f(bu.uIsCrack, 1.0);
-        gl.uniform1f(bu.uSharpTex, 1.0);
-        gl.uniform1f(bu.uApplyFog, 0.0);
-        gl.uniform1f(bu.uTime, timeSec);
-        gl.uniform3fv(bu.uDynLightPos, this._activeDynLightPos);
-        gl.uniform3fv(bu.uDynLightColor, this._activeDynLightColor);
-        gl.uniform1f(bu.uDynLightRadius, 0.0);
+        if (MC.Atmosphere && typeof MC.Atmosphere.renderBlockCrack === 'function') {
+          MC.Atmosphere.renderBlockCrack(gl, this._viewProj, bx, by, bz, clamp(Math.floor(state.crackStage), 0, 9), selBoxes);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
+          gl.bindVertexArray(null);
+          gl.depthMask(true);
+          gl.enable(gl.DEPTH_TEST);
+        } else {
+          var stage = clamp(Math.floor(state.crackStage), 0, 7);
+          var crackLayer = 55 + stage;
+          var bp = this.boxProg;
+          var bu = bp.u;
+          gl.useProgram(bp.program);
+          gl.bindVertexArray(this.unitCube.vao);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
+          gl.uniform1i(bu.uTexArray, 0);
+          gl.uniform4f(bu.uFaceLayersA, crackLayer, crackLayer, crackLayer, crackLayer);
+          gl.uniform2f(bu.uFaceLayersB, crackLayer, crackLayer);
+          gl.uniform4f(bu.uColor, 1.0, 1.0, 1.0, 0.92);
+          gl.uniform3fv(bu.uAmbientCol, atmo.ambientCol);
+          gl.uniform1f(bu.uNightVision, this._nightVision);
+          gl.uniform1f(bu.uIsCrack, 1.0);
+          gl.uniform1f(bu.uSharpTex, 1.0);
+          gl.uniform1f(bu.uApplyFog, 0.0);
+          gl.uniform1f(bu.uTime, timeSec);
+          gl.uniform3fv(bu.uDynLightPos, this._activeDynLightPos);
+          gl.uniform3fv(bu.uDynLightColor, this._activeDynLightColor);
+          gl.uniform1f(bu.uDynLightRadius, 0.0);
 
-        gl.enable(gl.DEPTH_TEST);
-        gl.depthMask(false);
-        gl.enable(gl.CULL_FACE);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        gl.enable(gl.POLYGON_OFFSET_FILL);
-        gl.polygonOffset(-1.0, -1.0);
+          gl.enable(gl.DEPTH_TEST);
+          gl.depthMask(false);
+          gl.enable(gl.CULL_FACE);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.enable(gl.POLYGON_OFFSET_FILL);
+          gl.polygonOffset(-1.0, -1.0);
 
-        for (var cbi = 0; cbi < selBoxes.length; cbi++) {
-          var cb = selBoxes[cbi];
-          var cCenter = [bx + (cb[0] + cb[3]) * 0.5, by + (cb[1] + cb[4]) * 0.5, bz + (cb[2] + cb[5]) * 0.5];
-          var cSize = [(cb[3] - cb[0]) + 0.004, (cb[4] - cb[1]) + 0.004, (cb[5] - cb[2]) + 0.004];
-          mat4BoxModel(this._model, cCenter, cSize, 0, 0, 0, null);
-          mat4Multiply(this._mvp, this._viewProj, this._model);
-          gl.uniformMatrix4fv(bu.uModel, false, this._model);
-          gl.uniformMatrix4fv(bu.uMVP, false, this._mvp);
-          gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
+          for (var cbi = 0; cbi < selBoxes.length; cbi++) {
+            var cb = selBoxes[cbi];
+            var cCenter = [bx + (cb[0] + cb[3]) * 0.5, by + (cb[1] + cb[4]) * 0.5, bz + (cb[2] + cb[5]) * 0.5];
+            var cSize = [(cb[3] - cb[0]) + 0.004, (cb[4] - cb[1]) + 0.004, (cb[5] - cb[2]) + 0.004];
+            mat4BoxModel(this._model, cCenter, cSize, 0, 0, 0, null);
+            mat4Multiply(this._mvp, this._viewProj, this._model);
+            gl.uniformMatrix4fv(bu.uModel, false, this._model);
+            gl.uniformMatrix4fv(bu.uMVP, false, this._mvp);
+            gl.drawElements(gl.TRIANGLES, this.unitCube.count, gl.UNSIGNED_SHORT, 0);
+          }
+          gl.disable(gl.POLYGON_OFFSET_FILL);
+          gl.bindVertexArray(null);
         }
-        gl.disable(gl.POLYGON_OFFSET_FILL);
-        gl.bindVertexArray(null);
       }
 
       // Crisp wireframe selection outline matching exact block bounding box(es)
@@ -5720,8 +6541,8 @@
     if (MC.Models && typeof MC.Models.buildEnchantBookParts === 'function') {
       var refPX = state.player ? state.player.x : eyePos[0];
       var refPZ = state.player ? state.player.z : eyePos[2];
-      for (var vi = 0; vi < visible.length; vi++) {
-        var ets = visible[vi].ch.enchantTables;
+      for (var vi = 0; vi < visibleCount; vi++) {
+        var ets = visibleItems[vi].enchantTables;
         if (!ets) continue;
         for (var ei = 0; ei < ets.length; ei++) {
           var et = ets[ei];
@@ -5747,17 +6568,27 @@
           rpObj = Object.assign({}, rp, { bobPhase: rp.walkPhase });
         }
         var rpEmote = this._preparePlayerEmote(rpObj, timeSec);
+        var rpAnimForModels = rpEmote.animPlayer;
+        var rpOffhand = rpObj.offhandItem || rpObj.offhand || null;
+        if (rpAnimForModels && rpAnimForModels.isBlocking && rpOffhand && rpOffhand.id === ((MC.ITEMS && MC.ITEMS.SHIELD) || 187) && rpObj.blockingHand !== 'main') {
+          rpAnimForModels = Object.assign({}, rpAnimForModels, { isBlocking: false });
+        }
         var rpParts = (MC.Models && typeof MC.Models.buildPlayerParts === 'function')
-          ? MC.Models.buildPlayerParts(rpEmote.animPlayer, timeSec, rpLight, rp.skin || 'steve')
-          : this._buildFallbackPlayerParts(rpEmote.animPlayer, timeSec, rpLight);
+          ? MC.Models.buildPlayerParts(rpAnimForModels, timeSec, rpLight, rp.skin || 'steve')
+          : this._buildFallbackPlayerParts(rpAnimForModels, timeSec, rpLight);
         var rpPeerKey = rp.peerId || rp.id || null;
         if (rpParts && rpPeerKey && this._remoteSkinLayers.has(String(rpPeerKey))) {
           var rpSkinSlot = this._remoteSkinLayers.get(String(rpPeerKey));
           rpSkinSlot.lastUsed = ++this._remoteSkinUseSeq;
           this._remapPlayerSkinParts(rpParts, rpSkinSlot.layer);
+          if (rpSkinSlot.pixels) {
+            this._appendSkinOverlayParts(rpParts, rpSkinSlot.pixels, rpSkinSlot.layer);
+          }
         }
         var rpCosParts = this._buildCosmeticParts(rpEmote.animPlayer, timeSec, rpLight, dt, rpPeerKey ? ('remote_' + rpPeerKey) : ('remote_' + rpi2));
+        var rpOffParts = this._buildThirdPersonOffhandParts(rpEmote.animPlayer, timeSec, rpLight, rp.armModel === 'slim' || rp.skin === 'alex');
         var rpCombined = rpParts ? rpParts.slice() : [];
+        for (var ropi = 0; ropi < rpOffParts.length; ropi++) rpCombined.push(rpOffParts[ropi]);
         for (var rcpi = 0; rcpi < rpCosParts.length; rcpi++) rpCombined.push(rpCosParts[rcpi]);
         this._applyEmoteTransformToParts(
           rpCombined,
@@ -5771,17 +6602,31 @@
       }
     }
 
+    // Emit local cosmetic trail particles in 1st-person too (subtle world-space motes around feet)
+    if (cameraMode === 0 && state.player && !hasPlayerEffect(state.player, 'invisibility')) {
+      this._emitCosmeticTrail(state.player, timeSec, dt, 'local_player', true);
+    }
+
     // Full 3D articulated Player + armor + held item + v4 Custom Skin, Cosmetics & Emotes in F5/V Modes 1 & 2
     // When Invisibility effect is active, hide body mesh parts while keeping armor/elytra/held item visible
     if ((cameraMode === 1 || cameraMode === 2) && state.player && !state.playerPartsIncluded) {
       var plInvisible = hasPlayerEffect(state.player, 'invisibility');
       var plLight = this._sampleLightPair(state.world, state.player.x, state.player.y + 1.0, state.player.z);
       var plEmote = this._preparePlayerEmote(state.player, timeSec);
+      var plArmModel = (state.player && state.player.armModel) ||
+        (MC.SkinStudio && typeof MC.SkinStudio.getArmModel === 'function' ? MC.SkinStudio.getArmModel() : 'classic');
+      var plBuildSkin = plArmModel === 'slim' ? 'alex' : skinName;
+      var plAnimForModels = plEmote.animPlayer;
+      if (plAnimForModels && plAnimForModels.isBlocking && plAnimForModels.blockingHand === 'offhand') {
+        // Keep right arm free to hold/swing sword while left arm raises the offhand shield!
+        plAnimForModels = Object.assign({}, plAnimForModels, { isBlocking: false });
+      }
       var pParts = (MC.Models && typeof MC.Models.buildPlayerParts === 'function')
-        ? MC.Models.buildPlayerParts(plEmote.animPlayer, timeSec, plLight, skinName)
-        : (plInvisible ? [] : this._buildFallbackPlayerParts(plEmote.animPlayer, timeSec, plLight));
+        ? MC.Models.buildPlayerParts(plAnimForModels, timeSec, plLight, plBuildSkin)
+        : (plInvisible ? [] : this._buildFallbackPlayerParts(plAnimForModels, timeSec, plLight));
       if (pParts && this._hasCustomPlayerSkin) {
         this._remapPlayerSkinParts(pParts, this._customPlayerSkinLayer);
+        this._appendSkinOverlayParts(pParts, this._customPlayerSkinPixels, this._customPlayerSkinLayer);
       }
       var plCombined = [];
       if (pParts) {
@@ -5794,6 +6639,8 @@
           plCombined.push(pPart);
         }
       }
+      var plOffParts = this._buildThirdPersonOffhandParts(plEmote.animPlayer, timeSec, plLight, plArmModel === 'slim');
+      for (var popi = 0; popi < plOffParts.length; popi++) plCombined.push(plOffParts[popi]);
       if (!plInvisible) {
         var plCosParts = this._buildCosmeticParts(plEmote.animPlayer, timeSec, plLight, dt, 'local_player');
         for (var pcpi = 0; pcpi < plCosParts.length; pcpi++) plCombined.push(plCosParts[pcpi]);
@@ -5846,6 +6693,20 @@
     }
     if (wave2ParticleBoxes.length > 0) {
       this.renderBoxes(wave2ParticleBoxes, this._viewProj, this._lastLighting);
+    }
+
+    // Living atmosphere particles + animated glowing XP orbs (instanced WebGL2 billboards)
+    if (state.particles !== false && MC.Atmosphere && MC.Atmosphere.particles && typeof MC.Atmosphere.particles.render === 'function') {
+      MC.Atmosphere.particles.render(gl, this._viewProj, right, up);
+      gl.bindVertexArray(null);
+      gl.depthMask(true);
+      gl.enable(gl.DEPTH_TEST);
+    }
+    if (MC.CombatPolish && MC.CombatPolish.xpOrbs && typeof MC.CombatPolish.xpOrbs.render === 'function') {
+      MC.CombatPolish.xpOrbs.render(gl, this._viewProj, right, up, timeSec);
+      gl.bindVertexArray(null);
+      gl.depthMask(true);
+      gl.enable(gl.DEPTH_TEST);
     }
 
     // 3D curved catenary fishing line(s) from rod tip to bobber
@@ -5920,8 +6781,8 @@
     gl.uniform1f(tru.uDynLightRadius, this._activeDynLightRadius);
 
     // Draw translucent chunks back-to-front
-    for (var t = visible.length - 1; t >= 0; t--) {
-      var trans = visible[t].ch.trans;
+    for (var t = visibleCount - 1; t >= 0; t--) {
+      var trans = visibleItems[t].trans;
       if (!trans) continue;
       gl.bindVertexArray(trans.vao);
       gl.drawElements(gl.TRIANGLES, trans.count, trans.indexType, 0);
@@ -5976,9 +6837,16 @@
       }
     }
 
-    // First-person held arm / block / extruded pixel item (Mode 0 only; omitted on title preview when null)
+    // First-person held arm / block / extruded pixel item + offhand item/shield (Mode 0 only)
     if (cameraMode === 0 && state.heldItem) {
       this._renderHeldHand(state.heldItem, aspect, atmo, bowCharge, timeSec, state.player, skinName);
+      var offhandItem = state.offhandItem || state.heldItem.offhand || null;
+      if (!offhandItem && state.player && typeof state.player.getOffhandItemState === 'function') {
+        offhandItem = state.player.getOffhandItemState(state.world);
+      }
+      if (offhandItem && offhandItem.id) {
+        this._renderOffhandHand(offhandItem, aspect, atmo, timeSec, state.player);
+      }
     }
 
     // Translucent swirling violet Nether Portal screen overlay when standing inside a portal

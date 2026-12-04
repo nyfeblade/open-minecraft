@@ -59,16 +59,16 @@
   };
 
   var EFFECT_META = {
-    speed:           { id: 'speed',           name: 'Speed',           glyph: '\u26A1', color: '#7cafc6' },
-    strength:        { id: 'strength',        name: 'Strength',        glyph: '\u2694', color: '#932423' },
-    regeneration:    { id: 'regeneration',    name: 'Regeneration',    glyph: '\u2764', color: '#cd5cab' },
-    fire_resistance: { id: 'fire_resistance', name: 'Fire Resistance', glyph: '\u2739', color: '#e49a3a' },
-    night_vision:    { id: 'night_vision',    name: 'Night Vision',    glyph: '\u25C9', color: '#3b82f6' },
-    invisibility:    { id: 'invisibility',    name: 'Invisibility',    glyph: '\u25CC', color: '#94a3b8' },
-    absorption:      { id: 'absorption',      name: 'Absorption',      glyph: '\u26E8', color: '#eab308' },
-    wither:          { id: 'wither',          name: 'Wither',          glyph: '\u2620', color: '#524949' },
-    instant_health:  { id: 'instant_health',  name: 'Instant Health',  glyph: '+',      color: '#f82423' },
-    instant_damage:  { id: 'instant_damage',  name: 'Instant Damage',  glyph: '\u2716', color: '#6b1210' }
+    speed:           { id: 'speed',           name: 'Speed',           glyph: 'SPD', color: '#7cafc6' },
+    strength:        { id: 'strength',        name: 'Strength',        glyph: 'STR', color: '#932423' },
+    regeneration:    { id: 'regeneration',    name: 'Regeneration',    glyph: 'REG', color: '#cd5cab' },
+    fire_resistance: { id: 'fire_resistance', name: 'Fire Resistance', glyph: 'FIR', color: '#e49a3a' },
+    night_vision:    { id: 'night_vision',    name: 'Night Vision',    glyph: 'NV',  color: '#5555ff' },
+    invisibility:    { id: 'invisibility',    name: 'Invisibility',    glyph: 'INV', color: '#aaaaaa' },
+    absorption:      { id: 'absorption',      name: 'Absorption',      glyph: 'ABS', color: '#ffaa00' },
+    wither:          { id: 'wither',          name: 'Wither',          glyph: 'WTH', color: '#555555' },
+    instant_health:  { id: 'instant_health',  name: 'Instant Health',  glyph: '+HP', color: '#ff5555' },
+    instant_damage:  { id: 'instant_damage',  name: 'Instant Damage',  glyph: 'DMG', color: '#aa0000' }
   };
 
   var CREATIVE_TAB_DEFS = [
@@ -82,16 +82,16 @@
   ];
 
   var SPLASHES = [
-    '100% Pure WebGL2 &middot; OpenVoxel v3!',
+    '100% Pure WebGL2!',
+    'OpenVoxel 4.0!',
     'Watch out for Chicken Jockeys!',
     'Slay the Ender Dragon &amp; Wither!',
     'Now with Redstone, Pistons &amp; Rails!',
-    'Press F5 or V for Third-Person!',
-    'Press L for 30 Classic Advancements!',
-    '6 Collectible Procedural Music Discs!',
-    'Glide with Elytra &amp; Fireworks!',
-    'Zero-Server P2P Multiplayer!',
-    'Try /help for Slash Commands!'
+    'Press F5 for Third-Person!',
+    'Press L for 30 Advancements!',
+    'Voxel-powered!',
+    'Zero External Assets!',
+    'Try /help for Commands!'
   ];
 
   function toRoman(n) {
@@ -823,16 +823,27 @@
       var entities = ctx.entities || (game && game.entities) || null;
 
       if (trimmed[0] !== '/') {
+        var chatText = trimmed;
+        if (MC.ChatFilter && typeof MC.ChatFilter.filter === 'function') {
+          var safeChat = MC.ChatFilter.filter(trimmed);
+          if (safeChat && safeChat.blocked) {
+            if (ui) ui.addChatMessage(safeChat.reason || 'Message blocked by chat filter.', 'err');
+            return { ok: false, message: safeChat.reason || 'Message blocked by chat filter.' };
+          }
+          if (safeChat && typeof safeChat.text === 'string') {
+            chatText = safeChat.text;
+          }
+        }
         var senderLabel = 'Player';
         if (MC.Multiplayer && typeof MC.Multiplayer.isConnected === 'function' && MC.Multiplayer.isConnected()) {
           var mpSt = typeof MC.Multiplayer.getStatus === 'function' ? MC.Multiplayer.getStatus() : null;
           if (mpSt && mpSt.playerName) senderLabel = mpSt.playerName;
           if (typeof MC.Multiplayer.sendChat === 'function') {
-            MC.Multiplayer.sendChat(trimmed);
+            MC.Multiplayer.sendChat(chatText);
           }
         }
-        if (ui) ui.addChatMessage('<' + senderLabel + '> ' + trimmed, 'normal');
-        return { ok: true, message: trimmed };
+        if (ui) ui.addChatMessage('<' + senderLabel + '> ' + chatText, 'normal');
+        return { ok: true, message: chatText };
       }
 
       var parts = trimmed.slice(1).trim().split(/\s+/);
@@ -1452,6 +1463,11 @@
         return reply(false, 'Blueprints panel unavailable.');
       }
 
+      if (MC.Messaging && typeof MC.Messaging.handleSlashCommand === 'function') {
+        var dmRes = MC.Messaging.handleSlashCommand(cmd, args, { game: game, ui: ui });
+        if (dmRes) return reply(dmRes.ok, dmRes.message);
+      }
+
       return reply(false, 'Unknown command: /' + cmd + ' (type /help)');
     }
   };
@@ -1571,10 +1587,14 @@
     this._mouseY = 0;
 
     // OpenVoxel v4 UI state
+    UI._instance = this;
     this.worldMode = 'default';
     this.graphicsPreset = (MC.Graphics && typeof MC.Graphics.getPreset === 'function')
       ? MC.Graphics.getPreset()
       : 'medium';
+    this._worlds = [];
+    this._selectedWorldId = null;
+    this._accountTab = 'signin';
     this._v4ModalActive = null;
     this._v4ModalReturnScreen = 'playing';
     this._hubController = null;
@@ -1595,8 +1615,9 @@
     this._bindEvents();
     this._bindMultiplayerHooks();
     this._syncSettingsUI();
+    this.refreshAccountBadge();
     if (this.el.btnRecipeFilter) {
-      this.el.btnRecipeFilter.textContent = this.recipeCraftableOnly ? 'Craftable: ON' : 'All Recipes';
+      this.el.btnRecipeFilter.textContent = this.recipeCraftableOnly ? 'Craftable: ON' : 'All';
     }
   }
 
@@ -1608,6 +1629,8 @@
       portal: $('portal-overlay'),
       sleep: $('sleep-overlay'),
       crosshair: $('crosshair'),
+      crosshairCooldown: $('crosshair-cooldown'),
+      crosshairCooldownFill: $('crosshair-cooldown-fill'),
       bowReticle: $('bow-reticle'),
       bowReticleArc: $('bow-reticle-arc'),
       bowTickT: $('bow-tick-t'),
@@ -1686,6 +1709,14 @@
       setViewBobbing: $('set-view-bobbing'),
       setClouds: $('set-clouds'),
       setParticles: $('set-particles'),
+      btnCycleFpsLimit: $('btn-cycle-fps-limit'),
+      btnCycleRenderScale: $('btn-cycle-render-scale'),
+      btnToggleFrustum: $('btn-toggle-frustum'),
+      btnToggleFpsCounter: $('btn-toggle-fps-counter'),
+      fpsCounterHud: $('fps-counter-hud'),
+      hudOffhandSlot: $('hud-offhand-slot'),
+      invOffhandSlot: $('inv-offhand-slot'),
+      deathScore: $('death-score'),
       valPlayerSkin: $('val-player-skin'),
       setSkinGroup: $('set-skin-group'),
 
@@ -1697,6 +1728,9 @@
       tabInvCreative: $('tab-inv-creative'),
       modalClose: $('modal-close'),
       playerInvSection: $('player-inv-section'),
+      mcRbHost: $('mc-rb-host'),
+      craft2RbSlot: $('craft2-rb-slot'),
+      craft3RbSlot: $('craft3-rb-slot'),
       recipePanel: $('recipe-book-panel'),
       btnRecipeFilter: $('btn-recipe-filter'),
       recipeSearch: $('recipe-search'),
@@ -1954,38 +1988,72 @@
     if (this.cb.onSettingsChange) this.cb.onSettingsChange(this.settings);
   };
 
+  function updateSliderKnob(inputEl) {
+    if (!inputEl || !inputEl.parentNode) return;
+    var min = parseFloat(inputEl.min);
+    var max = parseFloat(inputEl.max);
+    var val = parseFloat(inputEl.value);
+    if (!isFinite(min) || !isFinite(max) || max <= min) return;
+    var pct = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
+    inputEl.parentNode.style.setProperty('--pct', pct.toFixed(1) + '%');
+  }
+
   UI.prototype._syncSettingsUI = function () {
     var s = this.settings;
     if (this.el.setRenderDist) {
       this.el.setRenderDist.value = String(s.renderDist);
-      this.el.valRenderDist.textContent = s.renderDist + ' chunks';
+      if (this.el.valRenderDist) this.el.valRenderDist.textContent = s.renderDist + ' chunks';
+      updateSliderKnob(this.el.setRenderDist);
     }
     if (this.el.setFov) {
       this.el.setFov.value = String(s.fovDeg);
-      this.el.valFov.textContent = s.fovDeg + '\u00B0';
+      if (this.el.valFov) this.el.valFov.textContent = s.fovDeg + '\u00B0';
+      updateSliderKnob(this.el.setFov);
     }
     if (this.el.setSensitivity) {
       var sensMult = Math.max(0.2, Math.min(2.5, Math.round((s.sensitivity / 0.0022) * 10) / 10));
       this.el.setSensitivity.value = String(sensMult);
-      this.el.valSensitivity.textContent = sensMult.toFixed(1) + 'x';
+      if (this.el.valSensitivity) this.el.valSensitivity.textContent = sensMult.toFixed(1) + 'x';
+      updateSliderKnob(this.el.setSensitivity);
     }
     if (this.el.setVolume) {
       this.el.setVolume.value = String(Math.round(s.masterVolume * 100));
-      this.el.valVolume.textContent = Math.round(s.masterVolume * 100) + '%';
+      if (this.el.valVolume) this.el.valVolume.textContent = Math.round(s.masterVolume * 100) + '%';
+      updateSliderKnob(this.el.setVolume);
     }
     if (this.el.setSfxVolume) {
       this.el.setSfxVolume.value = String(Math.round(s.sfxVolume * 100));
-      this.el.valSfxVolume.textContent = Math.round(s.sfxVolume * 100) + '%';
+      if (this.el.valSfxVolume) this.el.valSfxVolume.textContent = Math.round(s.sfxVolume * 100) + '%';
+      updateSliderKnob(this.el.setSfxVolume);
     }
     if (this.el.setMusicVolume) {
       this.el.setMusicVolume.value = String(Math.round(s.musicVolume * 100));
-      this.el.valMusicVolume.textContent = Math.round(s.musicVolume * 100) + '%';
+      if (this.el.valMusicVolume) this.el.valMusicVolume.textContent = Math.round(s.musicVolume * 100) + '%';
+      updateSliderKnob(this.el.setMusicVolume);
     }
-    if (this.el.setMusic) this.el.setMusic.textContent = s.musicEnabled ? 'ON' : 'OFF';
-    if (this.el.setSmoothLighting) this.el.setSmoothLighting.textContent = s.smoothLighting ? 'ON' : 'OFF';
-    if (this.el.setViewBobbing) this.el.setViewBobbing.textContent = s.viewBobbing ? 'ON' : 'OFF';
-    if (this.el.setClouds) this.el.setClouds.textContent = s.clouds ? 'ON' : 'OFF';
-    if (this.el.setParticles) this.el.setParticles.textContent = s.particles ? 'ON' : 'OFF';
+    if (this.el.setMusic) this.el.setMusic.textContent = 'Music: ' + (s.musicEnabled ? 'ON' : 'OFF');
+    if (this.el.setSmoothLighting) this.el.setSmoothLighting.textContent = 'Smooth Lighting: ' + (s.smoothLighting ? 'ON' : 'OFF');
+    if (this.el.setViewBobbing) this.el.setViewBobbing.textContent = 'View Bobbing: ' + (s.viewBobbing ? 'ON' : 'OFF');
+    if (this.el.setClouds) this.el.setClouds.textContent = '3D Clouds: ' + (s.clouds ? 'ON' : 'OFF');
+    if (this.el.setParticles) this.el.setParticles.textContent = 'Particles: ' + (s.particles ? 'ON' : 'OFF');
+    if (MC.PerfHighFPS && typeof MC.PerfHighFPS.getSettings === 'function') {
+      var ps = MC.PerfHighFPS.getSettings();
+      if (this.el.btnCycleFpsLimit) {
+        this.el.btnCycleFpsLimit.textContent = 'Max FPS: ' + (ps.fpsLimit > 0 ? (ps.fpsLimit + ' FPS') : 'Unlimited');
+      }
+      if (this.el.btnCycleRenderScale) {
+        this.el.btnCycleRenderScale.textContent = 'Render Scale: ' + (ps.resolutionScale > 0 ? (Math.round(ps.resolutionScale * 100) + '%') : 'Auto');
+      }
+      if (this.el.btnToggleFrustum) {
+        this.el.btnToggleFrustum.textContent = 'Frustum Culling: ' + (ps.frustumCulling !== false ? 'ON' : 'OFF');
+      }
+      if (this.el.btnToggleFpsCounter) {
+        this.el.btnToggleFpsCounter.textContent = 'FPS Counter: ' + (ps.showFpsCounter ? 'ON' : 'OFF');
+      }
+      if (this.el.fpsCounterHud) {
+        this.el.fpsCounterHud.classList.toggle('hidden', !ps.showFpsCounter);
+      }
+    }
     if (this.el.valPlayerSkin) {
       this.el.valPlayerSkin.textContent = PLAYER_SKIN_LABELS[s.playerSkin] || 'Steve';
     }
@@ -1995,6 +2063,7 @@
         btns[i].classList.toggle('selected', btns[i].dataset.skin === s.playerSkin);
       }
     }
+    this._syncGraphicsPresetUI();
   };
 
   UI.prototype.setIcons = function (icons) {
@@ -2104,6 +2173,10 @@
         this.el.armorSlotsGrid.appendChild(sa);
         this.armorSlotEls.push(sa);
       }
+    }
+
+    if (this.el.invOffhandSlot) {
+      this._bindSlotInteractions(this.el.invOffhandSlot, 'offhand', 0);
     }
 
     this.craft2Els = [];
@@ -2379,7 +2452,51 @@
     if (this.el.btnControlsBack) {
       this.el.btnControlsBack.addEventListener('click', function () {
         self._playClick();
-        self.showPauseSubView('main');
+        self.showPauseSubView('settings');
+      });
+    }
+    if (this.el.btnCycleFpsLimit) {
+      this.el.btnCycleFpsLimit.addEventListener('click', function () {
+        self._playClick();
+        if (!MC.PerfHighFPS) return;
+        var cur = MC.PerfHighFPS.getSettings().fpsLimit || 0;
+        var opts = [0, 60, 120, 144, 240];
+        var next = opts[(opts.indexOf(cur) + 1) % opts.length];
+        MC.PerfHighFPS.updateSettings({ fpsLimit: next });
+        self._syncSettingsUI();
+      });
+    }
+    if (this.el.btnCycleRenderScale) {
+      this.el.btnCycleRenderScale.addEventListener('click', function () {
+        self._playClick();
+        if (!MC.PerfHighFPS) return;
+        var cur = MC.PerfHighFPS.getSettings().resolutionScale || 0;
+        var opts = [0, 1.0, 0.85, 0.75, 0.5];
+        var idx = 0;
+        for (var oi = 0; oi < opts.length; oi++) {
+          if (Math.abs(opts[oi] - cur) < 0.02) { idx = oi; break; }
+        }
+        var next = opts[(idx + 1) % opts.length];
+        MC.PerfHighFPS.updateSettings({ resolutionScale: next });
+        self._syncSettingsUI();
+      });
+    }
+    if (this.el.btnToggleFrustum) {
+      this.el.btnToggleFrustum.addEventListener('click', function () {
+        self._playClick();
+        if (!MC.PerfHighFPS) return;
+        var cur = MC.PerfHighFPS.getSettings().frustumCulling !== false;
+        MC.PerfHighFPS.updateSettings({ frustumCulling: !cur });
+        self._syncSettingsUI();
+      });
+    }
+    if (this.el.btnToggleFpsCounter) {
+      this.el.btnToggleFpsCounter.addEventListener('click', function () {
+        self._playClick();
+        if (!MC.PerfHighFPS) return;
+        var cur = !!MC.PerfHighFPS.getSettings().showFpsCounter;
+        MC.PerfHighFPS.updateSettings({ showFpsCounter: !cur });
+        self._syncSettingsUI();
       });
     }
     if (this.el.btnQuitTitle) {
@@ -2742,12 +2859,24 @@
       }
     });
 
-    // Global UI keyboard shortcuts: Escape (title options), 1-9 Hotbar Hover Swap
+    // Global UI keyboard shortcuts: Escape (title options / singleplayer / account), 1-9 Hotbar Hover Swap
     window.addEventListener('keydown', function (e) {
-      if (self.screen === 'title' && e.key === 'Escape' && self.el.pauseScreen && !self.el.pauseScreen.classList.contains('hidden')) {
-        self.el.pauseScreen.classList.add('hidden');
-        self._optionsReturnScreen = 'pause';
-        return;
+      if (e.key === 'Escape') {
+        var acctModal = document.getElementById('mc-account-modal');
+        if (acctModal && !acctModal.classList.contains('hidden')) {
+          self.closeAccountModal();
+          return;
+        }
+        var spScreen = document.getElementById('singleplayer-screen');
+        if (spScreen && !spScreen.classList.contains('hidden')) {
+          self.closeSingleplayer();
+          return;
+        }
+        if (self.screen === 'title' && self.el.pauseScreen && !self.el.pauseScreen.classList.contains('hidden')) {
+          self.el.pauseScreen.classList.add('hidden');
+          self._optionsReturnScreen = 'pause';
+          return;
+        }
       }
       if (e.ctrlKey || e.altKey || e.metaKey) return;
       var activeTag = (typeof document !== 'undefined' && document.activeElement) ? document.activeElement.tagName : '';
@@ -2982,6 +3111,10 @@
     var standaloneEl = isModal ? this._getStandaloneModalEl(this.activeModal) : null;
 
     if (this.el.titleScreen) this.el.titleScreen.classList.toggle('hidden', !(isTitle || modalOverTitle));
+    var spEl = document.getElementById('singleplayer-screen');
+    if (spEl && !isTitle) spEl.classList.add('hidden');
+    var acctEl = document.getElementById('mc-account-modal');
+    if (acctEl && !isTitle && !isPause) acctEl.classList.add('hidden');
     if (this.el.pauseScreen) this.el.pauseScreen.classList.toggle('hidden', !isPause);
     if (this.el.modalBackdrop) this.el.modalBackdrop.classList.toggle('hidden', !(isModal && !standaloneEl));
     this._hideAllStandaloneModals();
@@ -3003,6 +3136,9 @@
     if (isPause) {
       this.showPauseSubView('main');
     }
+    if (isTitle) {
+      this.refreshAccountBadge();
+    }
   };
 
   UI.prototype.showPauseSubView = function (sub) {
@@ -3011,55 +3147,157 @@
     if (this.el.pauseControls) this.el.pauseControls.classList.toggle('hidden', sub !== 'controls');
   };
 
+  UI.prototype.openSingleplayer = function () {
+    var sp = document.getElementById('singleplayer-screen');
+    if (sp) sp.classList.remove('hidden');
+    this.refreshWorldList();
+  };
+
+  UI.prototype.closeSingleplayer = function () {
+    var sp = document.getElementById('singleplayer-screen');
+    if (sp) sp.classList.add('hidden');
+  };
+
+  UI.prototype.refreshWorldList = function () {
+    var self = this;
+    if (this.cb && typeof this.cb.onRequestWorldList === 'function') {
+      var res = this.cb.onRequestWorldList();
+      if (res && typeof res.then === 'function') {
+        res.then(function (list) { if (Array.isArray(list)) self.renderWorldList(list); }).catch(function () {});
+        return;
+      }
+      if (Array.isArray(res)) {
+        this.renderWorldList(res);
+        return;
+      }
+    }
+    if (MC.CloudWorlds && typeof MC.CloudWorlds.listWorlds === 'function') {
+      try {
+        var cw = MC.CloudWorlds.listWorlds();
+        if (cw && typeof cw.then === 'function') {
+          cw.then(function (list) { if (Array.isArray(list)) self.renderWorldList(list); }).catch(function () {});
+          return;
+        }
+        if (Array.isArray(cw)) {
+          this.renderWorldList(cw);
+          return;
+        }
+      } catch (_) {}
+    }
+    if (MC.Storage && typeof MC.Storage.listWorlds === 'function') {
+      try {
+        var st = MC.Storage.listWorlds();
+        if (st && typeof st.then === 'function') {
+          st.then(function (list) { if (Array.isArray(list)) self.renderWorldList(list); }).catch(function () {});
+          return;
+        }
+        if (Array.isArray(st)) {
+          this.renderWorldList(st);
+          return;
+        }
+      } catch (_) {}
+    }
+    this.renderWorldList(this._worlds || []);
+  };
+
   UI.prototype.renderWorldList = function (worlds) {
     var list = this.el.worldList;
+    this._worlds = Array.isArray(worlds) ? worlds.slice() : [];
     if (!list || typeof document === 'undefined') return;
     list.innerHTML = '';
-    if (!worlds || worlds.length === 0) {
-      list.innerHTML = '<div class="world-empty">No saved worlds yet. Create one or click Quick Play!</div>';
+    if (this._worlds.length === 0) {
+      this._selectedWorldId = null;
+      list.innerHTML = '<div class="world-empty">No saved worlds yet. Create one below or click Quick Survival!</div>';
       return;
     }
+    var hasSelected = false;
+    for (var sIdx = 0; sIdx < this._worlds.length; sIdx++) {
+      if (this._worlds[sIdx].id === this._selectedWorldId) { hasSelected = true; break; }
+    }
+    if (!hasSelected) this._selectedWorldId = this._worlds[0].id;
+
     var self = this;
-    for (var i = 0; i < worlds.length; i++) {
+    for (var i = 0; i < this._worlds.length; i++) {
       (function (w) {
-        var card = document.createElement('div');
-        card.className = 'world-card';
-        var mode = (w.gameMode || w.mode) === 'creative' ? 'creative' : 'survival';
-        var dateStr = w.updatedAt ? new Date(w.updatedAt).toLocaleString() : 'Saved';
-        card.innerHTML =
+        var row = document.createElement('div');
+        row.className = 'world-row' + (w.id === self._selectedWorldId ? ' selected' : '');
+        row.dataset.worldId = String(w.id || '');
+        var mode = (w.gameMode || w.mode) === 'creative' ? 'Creative' : 'Survival';
+        var wType = String(w.worldMode || w.worldType || 'default');
+        var wTypeLabel = wType.charAt(0).toUpperCase() + wType.slice(1);
+        var dateStr = w.updatedAt ? new Date(w.updatedAt).toLocaleDateString() : 'Today';
+        var syncState = w.syncState || w.syncStatus || (w.cloudSynced || w.isCloud || w.source === 'cloud' ? 'synced' : 'local-only');
+        var syncTagHtml;
+        if (syncState === 'synced' || syncState === 'cloud' || syncState === 'cloud-only') {
+          syncTagHtml = '<span class="mc-world-tag cloud">[CLOUD]</span>';
+        } else if (syncState === 'cloud-newer') {
+          syncTagHtml = '<span class="mc-world-tag cloud">[CLOUD NEWER]</span>';
+        } else if (syncState === 'local-newer') {
+          syncTagHtml = '<span class="mc-world-tag local">[SYNC PENDING]</span>';
+        } else {
+          syncTagHtml = '<span class="mc-world-tag local">[LOCAL]</span>';
+        }
+        var initials = String(w.name || 'W').trim().slice(0, 2).toUpperCase();
+        var hasThumb = typeof w.thumbnail === 'string' && w.thumbnail.indexOf('data:image/') === 0;
+        var thumbHtml = hasThumb
+          ? '<img src="' + escapeHtml(w.thumbnail) + '" alt="" style="width:100%;height:100%;object-fit:cover;image-rendering:pixelated;display:block;">'
+          : escapeHtml(initials);
+        var subParts = [mode + ' Mode', wTypeLabel, 'Seed: ' + (w.seed != null ? w.seed : '?')];
+        if (w.dayCount && w.dayCount > 1) subParts.push('Day ' + w.dayCount);
+        if (w.playTimeSec && w.playTimeSec >= 60) {
+          var mins = Math.floor(w.playTimeSec / 60);
+          subParts.push(mins >= 60 ? (Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm') : (mins + 'm'));
+        }
+        subParts.push(dateStr);
+
+        row.innerHTML =
+          '<div class="world-thumb">' + thumbHtml + '</div>' +
           '<div class="world-meta">' +
-            '<div class="world-name">' + escapeHtml(w.name || 'Unnamed World') + '</div>' +
-            '<div class="world-sub">' +
-              '<span class="mode-pill ' + mode + '">' + mode + '</span>' +
-              '<span>Seed: ' + escapeHtml(String(w.seed != null ? w.seed : '?')) + '</span>' +
-              '<span>' + escapeHtml(dateStr) + '</span>' +
-            '</div>' +
+            '<div class="world-name">' + escapeHtml(w.name || 'Unnamed World') + syncTagHtml + '</div>' +
+            '<div class="world-sub">' + escapeHtml(subParts.join(' \u00B7 ')) + '</div>' +
           '</div>' +
           '<div class="world-actions">' +
-            '<button type="button" class="mc-btn mc-btn-sm mc-btn-primary js-play">Play</button>' +
+            '<button type="button" class="mc-btn mc-btn-sm js-play">Play</button>' +
             '<button type="button" class="mc-btn mc-btn-sm js-export">Export</button>' +
-            '<button type="button" class="mc-btn mc-btn-sm mc-btn-danger js-del">Del</button>' +
           '</div>';
 
-        card.querySelector('.js-play').addEventListener('click', function () {
+        row.addEventListener('click', function (e) {
+          if (e.target && e.target.closest && e.target.closest('button')) return;
           self._playClick();
+          self._selectedWorldId = w.id;
+          var rows = list.querySelectorAll('.world-row');
+          for (var r = 0; r < rows.length; r++) {
+            rows[r].classList.toggle('selected', rows[r].dataset.worldId === String(w.id));
+          }
+        });
+        row.addEventListener('dblclick', function () {
+          self._playClick();
+          self.closeSingleplayer();
           if (self.cb.onLoadWorld) self.cb.onLoadWorld(w.id);
         });
-        card.querySelector('.js-export').addEventListener('click', function () {
+        row.querySelector('.js-play').addEventListener('click', function () {
+          self._playClick();
+          self.closeSingleplayer();
+          if (self.cb.onLoadWorld) self.cb.onLoadWorld(w.id);
+        });
+        row.querySelector('.js-export').addEventListener('click', function () {
           self._playClick();
           if (self.cb.onExportWorld) self.cb.onExportWorld(w.id);
         });
-        card.querySelector('.js-del').addEventListener('click', function () {
-          self._playClick();
-          if (self.cb.onDeleteWorld) self.cb.onDeleteWorld(w.id);
-        });
-        list.appendChild(card);
-      })(worlds[i]);
+        list.appendChild(row);
+      })(this._worlds[i]);
     }
   };
 
-  UI.prototype.showDeathScreen = function (cause, pos) {
+  UI.prototype.showDeathScreen = function (cause, pos, score) {
     if (this.el.deathCause) this.el.deathCause.textContent = cause || 'You perished in the wilderness.';
+    if (this.el.deathScore) {
+      var ctx = this._getGameCtx();
+      var sc = (typeof score === 'number' && isFinite(score))
+        ? Math.max(0, Math.floor(score))
+        : (ctx.player ? Math.max(0, Math.floor(ctx.player.xpTotal || (ctx.player.xpLevel || 0) * 100)) : 0);
+      this.el.deathScore.innerHTML = 'Score: <span>' + sc + '</span>';
+    }
     if (pos && this.el.deathCoords) {
       this.el.deathCoords.textContent =
         'Death Location: ' + Math.floor(pos[0]) + ', ' + Math.floor(pos[1]) + ', ' + Math.floor(pos[2]);
@@ -3250,7 +3488,14 @@
     }
 
     var showRecipes = (type === 'inventory' || type === 'crafting');
-    if (this.el.recipePanel) this.el.recipePanel.classList.toggle('hidden', !showRecipes);
+    var hasRichRb = !!(showRecipes && MC.RecipeBook && typeof MC.RecipeBook.mount === 'function' && this.el.mcRbHost);
+    if (this.el.recipePanel) this.el.recipePanel.classList.toggle('hidden', !showRecipes || hasRichRb);
+    if (this.el.mcRbHost) this.el.mcRbHost.classList.toggle('hidden', !hasRichRb);
+    if (hasRichRb) {
+      this._setupRichRecipeBook();
+    } else if (MC.RecipeBook && typeof MC.RecipeBook.close === 'function') {
+      try { MC.RecipeBook.close(); } catch (_) {}
+    }
 
     var titles = {
       inventory: 'Inventory & Crafting',
@@ -3321,9 +3566,64 @@
     }
   };
 
+  UI.prototype._buildRecipeBookContext = function () {
+    var self = this;
+    return {
+      containerEl: this.el.mcRbHost || null,
+      gridSize: this.craftSize === 3 ? 3 : 2,
+      getInventory: function () {
+        var ctx = self._getGameCtx();
+        return ctx && ctx.player ? ctx.player.inventory : null;
+      },
+      getCraftGrid: function () {
+        return self.craftGrid;
+      },
+      onGridChanged: function () {
+        self._recomputeCraftOutput();
+        self._afterSlotMutation();
+      }
+    };
+  };
+
+  UI.prototype._setupRichRecipeBook = function () {
+    if (!MC.RecipeBook || !this.el.mcRbHost) return;
+    var rbCtx = this._buildRecipeBookContext();
+    if (this.el.craft2RbSlot && !this._rbBtn2 && typeof MC.RecipeBook.createToggleButton === 'function') {
+      this._rbBtn2 = MC.RecipeBook.createToggleButton(rbCtx);
+      if (this._rbBtn2) {
+        this.el.craft2RbSlot.innerHTML = '';
+        this.el.craft2RbSlot.appendChild(this._rbBtn2);
+      }
+    }
+    if (this.el.craft3RbSlot && !this._rbBtn3 && typeof MC.RecipeBook.createToggleButton === 'function') {
+      this._rbBtn3 = MC.RecipeBook.createToggleButton(rbCtx);
+      if (this._rbBtn3) {
+        this.el.craft3RbSlot.innerHTML = '';
+        this.el.craft3RbSlot.appendChild(this._rbBtn3);
+      }
+    }
+    if (typeof this._recipeBookPrefOpen !== 'boolean') {
+      this._recipeBookPrefOpen = true;
+    }
+    MC.RecipeBook.mount(this.el.mcRbHost, rbCtx);
+    if (this._recipeBookPrefOpen && typeof MC.RecipeBook.open === 'function') {
+      MC.RecipeBook.open(rbCtx);
+    } else if (typeof MC.RecipeBook.refresh === 'function') {
+      MC.RecipeBook.refresh(rbCtx);
+    }
+  };
+
   UI.prototype.openAdvancements = function (tabId) {
     if (tabId && typeof tabId === 'string') {
       this.advancementsTab = tabId;
+    }
+    if (MC.Advancements && typeof MC.Advancements.open === 'function') {
+      this._releasePointerLockIfActive();
+      if (this.screen === 'modal') {
+        this.closeModal();
+      }
+      MC.Advancements.open(tabId || this.advancementsTab || 'story');
+      return;
     }
     this.openModal('advancements', null);
   };
@@ -3399,6 +3699,17 @@
     this._modalReturnScreen = 'playing';
     if (this.el.creativeModal && this.el.creativeModal !== this.el.viewCreative) {
       this.el.creativeModal.classList.add('hidden');
+    }
+    if (MC.RecipeBook && typeof MC.RecipeBook.isOpen === 'function') {
+      if (this.el.mcRbHost && !this.el.mcRbHost.classList.contains('hidden')) {
+        this._recipeBookPrefOpen = MC.RecipeBook.isOpen();
+      }
+      if (typeof MC.RecipeBook.close === 'function') {
+        try { MC.RecipeBook.close(); } catch (_) {}
+      }
+    }
+    if (this.el.mcRbHost) {
+      this.el.mcRbHost.classList.add('hidden');
     }
     if (wasEnderChest) {
       var ctx = this._getGameCtx();
@@ -3509,6 +3820,11 @@
       var armor = this._getPlayerArmor();
       return armor ? (armor[index] || null) : null;
     }
+    if (container === 'offhand') {
+      var ctxOh = this._getGameCtx();
+      var invOh = ctxOh.player && ctxOh.player.inventory;
+      return invOh && typeof invOh.getOffhand === 'function' ? invOh.getOffhand() : (invOh ? (invOh.offhand || null) : null);
+    }
     if (container === 'craft') return this.craftGrid[index] || null;
     if (container === 'craftOut') return this.craftOutput || null;
     if (container === 'chest') {
@@ -3556,6 +3872,13 @@
         if (val && MC.Advancements && typeof MC.Advancements.emit === 'function') {
           try { MC.Advancements.emit('equip_armor', { id: val.id }); } catch (_) {}
         }
+      }
+    } else if (container === 'offhand') {
+      var ctxOhS = this._getGameCtx();
+      var invOhS = ctxOhS.player && ctxOhS.player.inventory;
+      if (invOhS) {
+        if (typeof invOhS.setOffhand === 'function') invOhS.setOffhand(val);
+        else { invOhS.offhand = val; invOhS.dirty = true; }
       }
     } else if (container === 'craft') {
       this.craftGrid[index] = val;
@@ -3659,7 +3982,8 @@
   UI.prototype._emitCraftAdvancement = function (craftedItem) {
     if (!craftedItem) return;
     if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
-      try { MC.Advancements.emit('craft', { id: craftedItem.id }); } catch (_) {}
+      try { MC.Advancements.emit('craft', { id: craftedItem.id, count: craftedItem.count || 1 }); } catch (_) {}
+      try { MC.Advancements.emit('item_crafted', { id: craftedItem.id, count: craftedItem.count || 1 }); } catch (_) {}
     }
     if (MC.Shop && typeof MC.Shop.recordEvent === 'function') {
       try { MC.Shop.recordEvent('craft_item', 1); } catch (_) {}
@@ -3757,7 +4081,7 @@
       if (container === 'player') {
         if (this.activeModal === 'chest' || this.activeModal === 'ender_chest') {
           var beC = this._getBlockEntity();
-          if (beC && beC.slots) moved = this._insertIntoRange(beC.slots, 0, 27, slotItem);
+          if (beC && beC.slots) moved = this._insertIntoRange(beC.slots, 0, beC.slots.length, slotItem);
         } else if (this.activeModal === 'furnace') {
           var beF = this._getBlockEntity();
           if (beF) {
@@ -4243,6 +4567,15 @@
     if (this.activeModal === 'inventory' || this.activeModal === 'crafting') {
       this._renderRecipeBook();
     }
+    var ctxM = this._getGameCtx();
+    if (ctxM && ctxM.player && ctxM.player.inventory && MC.Advancements) {
+      if (typeof MC.Advancements.checkInventory === 'function') {
+        try { MC.Advancements.checkInventory(ctxM.player.inventory); } catch (_) {}
+      }
+      if (typeof MC.Advancements.emit === 'function') {
+        try { MC.Advancements.emit('inventory_changed', { inventory: ctxM.player.inventory }); } catch (_) {}
+      }
+    }
   };
 
   UI.prototype._updateCursorEl = function () {
@@ -4323,6 +4656,7 @@
       : (player && player.selectedSlot != null ? player.selectedSlot : 0);
     var held = slots ? slots[selIdx] : null;
     var skinName = (this.settings && this.settings.playerSkin) || 'steve';
+    var timeSec = this._uiTime || (performance.now() * 0.001);
 
     var mx = 0, my = 0;
     try {
@@ -4335,6 +4669,79 @@
       }
     } catch (_) {}
 
+    // Live-synced 3D Paperdoll using actual active SkinStudio 64x64 pixels + arm model + cosmetics + armor
+    if (MC.SkinStudio && typeof MC.SkinStudio.render3DPreview === 'function' && typeof MC.SkinStudio.getActivePixels === 'function') {
+      try {
+        var g2d = canvas.getContext && canvas.getContext('2d');
+        var cw = canvas.width || 102;
+        var ch = canvas.height || 136;
+        var eqCos = (MC.Shop && typeof MC.Shop.getEquipped === 'function') ? MC.Shop.getEquipped() : null;
+        var specs = eqCos && eqCos.specs ? eqCos.specs : {};
+        var activePixels = MC.SkinStudio.getActivePixels();
+        var armModel = typeof MC.SkinStudio.getArmModel === 'function' ? MC.SkinStudio.getArmModel() : 'classic';
+
+        // 1. Render live 3D skinned player (hat, jacket, sleeves, pants overlays, slim/classic arms + 3D cosmetics)
+        MC.SkinStudio.render3DPreview(canvas, activePixels, {
+          yaw: 0.28 + mx * 0.65,
+          pitch: 0.08 + my * 0.25,
+          zoom: 1.02,
+          animTime: timeSec,
+          animMode: 'idle',
+          showOverlay: true,
+          armModel: armModel,
+          background: 'transparent',
+          cosmetics: specs
+        });
+
+        if (g2d) {
+          g2d.save();
+          // 2. Equipped Armor subtle metallic trim overlays (helmet/chest/legs/boots)
+          var tierColor = function (slot) {
+            if (!slot || !slot.id) return null;
+            var nm = String(slot.name || '').toLowerCase();
+            if (!nm && MC.Registry && typeof MC.Registry.getItemInfo === 'function') {
+              var info = MC.Registry.getItemInfo(slot.id);
+              if (info && info.name) nm = String(info.name).toLowerCase();
+            }
+            if (nm.indexOf('netherite') >= 0) return '#4b454c';
+            if (nm.indexOf('diamond') >= 0) return '#38d9c9';
+            if (nm.indexOf('gold') >= 0) return '#facc15';
+            if (nm.indexOf('iron') >= 0 || nm.indexOf('chain') >= 0) return '#cbd5e1';
+            if (nm.indexOf('leather') >= 0) return '#9a5b32';
+            return '#94a3b8';
+          };
+          var drawArmorTint = function (slot, rx, ry, rw, rh) {
+            var tc = tierColor(slot);
+            if (!tc) return;
+            g2d.save();
+            g2d.globalAlpha = 0.55;
+            g2d.fillStyle = tc;
+            g2d.fillRect(Math.round(cw * rx), Math.round(ch * ry), Math.round(cw * rw), Math.round(ch * rh));
+            g2d.strokeStyle = hasEnchants(slot) ? '#c084fc' : 'rgba(0,0,0,0.55)';
+            g2d.lineWidth = 1.5;
+            g2d.strokeRect(Math.round(cw * rx) + 0.5, Math.round(ch * ry) + 0.5, Math.round(cw * rw) - 1, Math.round(ch * rh) - 1);
+            g2d.restore();
+          };
+          drawArmorTint(armor[0], 0.36, 0.14, 0.28, 0.09); // helmet brow
+          drawArmorTint(armor[1], 0.34, 0.36, 0.32, 0.23); // chestplate
+          drawArmorTint(armor[2], 0.36, 0.59, 0.28, 0.15); // leggings
+          drawArmorTint(armor[3], 0.36, 0.77, 0.28, 0.09); // boots
+
+          // 3. Held item badge indicator at hand if holding an item
+          if (held && held.id) {
+            g2d.fillStyle = hasEnchants(held) ? '#d8b4fe' : '#e2e8f0';
+            g2d.fillRect(Math.round(cw * 0.72), Math.round(ch * 0.55), 8, 8);
+            g2d.strokeStyle = '#000000';
+            g2d.lineWidth = 1;
+            g2d.strokeRect(Math.round(cw * 0.72) + 0.5, Math.round(ch * 0.55) + 0.5, 7, 7);
+          }
+
+          g2d.restore();
+        }
+        return;
+      } catch (_) {}
+    }
+
     if (MC.Models && typeof MC.Models.renderPaperdoll2D === 'function') {
       try {
         MC.Models.renderPaperdoll2D(canvas, {
@@ -4344,7 +4751,7 @@
           heldEnchanted: hasEnchants(held),
           mouseX: mx,
           mouseY: my,
-          time: this._uiTime || (performance.now() * 0.001)
+          time: timeSec
         });
         return;
       } catch (_) {}
@@ -4670,6 +5077,11 @@
           this._renderSlotEl(this.armorSlotEls[aIdx], aItem);
           this.armorSlotEls[aIdx].classList.toggle('filled', !!(aItem && aItem.id && aItem.count > 0));
         }
+      }
+      if (this.el.invOffhandSlot) {
+        var ohInv = player && player.inventory ? (typeof player.inventory.getOffhand === 'function' ? player.inventory.getOffhand() : player.inventory.offhand) : null;
+        this._renderSlotEl(this.el.invOffhandSlot, ohInv);
+        this.el.invOffhandSlot.classList.toggle('filled', !!(ohInv && ohInv.id && ohInv.count > 0));
       }
       if (this.el.invArmorBadge) {
         this.el.invArmorBadge.innerHTML = 'DEF: <span>' + armorPts + '/20</span>';
@@ -5217,7 +5629,12 @@
   };
 
   UI.prototype._renderRecipeBook = function () {
+    if (MC.RecipeBook && typeof MC.RecipeBook.refresh === 'function' && this.el.mcRbHost && !this.el.mcRbHost.classList.contains('hidden')) {
+      MC.RecipeBook.refresh(this._buildRecipeBookContext());
+      return;
+    }
     var listEl = this.el.recipeList;
+    if (!listEl) return;
     listEl.innerHTML = '';
     var recipes = MC.RECIPES || [];
     var query = (this.el.recipeSearch.value || '').trim().toLowerCase();
@@ -5429,20 +5846,24 @@
     if (!container || typeof document === 'undefined') return;
     var step = (typeof dt === 'number' && isFinite(dt) && dt > 0) ? Math.min(dt, 0.25) : 0.016;
 
-    // Pop new advancement toasts (up to 3 visible concurrently)
+    // Pop new advancement toasts (up to 3 visible concurrently, single unified stack)
     if (MC.Advancements && typeof MC.Advancements.popToast === 'function') {
       while (this._activeToasts.length < 3) {
         var next = MC.Advancements.popToast();
         if (!next) break;
         var isChallenge = next.frame === 'challenge';
+        var isGoal = next.frame === 'goal';
         var card = document.createElement('div');
-        card.className = 'adv-toast' + (isChallenge ? ' adv-toast-challenge' : '');
+        card.className = 'adv-toast' + (isChallenge ? ' adv-toast-challenge' : (isGoal ? ' adv-toast-goal' : ''));
         var iconItem = makeItem(next.iconId || 1, 1);
+        var hdr = isChallenge ? 'Challenge Complete!' : (isGoal ? 'Goal Reached!' : 'Advancement Made!');
+        var xpHtml = (next.xpReward && next.xpReward > 0) ? ('<div class="adv-toast-xp">+' + next.xpReward + ' XP</div>') : '';
         card.innerHTML =
           '<div class="adv-toast-icon">' + this._renderItemHTML(iconItem) + '</div>' +
           '<div class="adv-toast-body">' +
-            '<div class="adv-toast-header">' + (isChallenge ? 'Challenge Complete!' : 'Advancement Made!') + '</div>' +
+            '<div class="adv-toast-header">' + hdr + '</div>' +
             '<div class="adv-toast-title">' + escapeHtml(next.title || next.id || 'Advancement') + '</div>' +
+            xpHtml +
           '</div>';
         container.appendChild(card);
         this._activeToasts.push({ el: card, age: 0, leaving: false });
@@ -5486,6 +5907,24 @@
 
     var dmgAlpha = Math.max(0, Math.min(1, data.damageFlash || 0));
     if (this.el.damage) this.el.damage.style.opacity = dmgAlpha > 0.01 ? dmgAlpha.toFixed(2) : '0';
+
+    if (this.el.crosshairCooldown && this.el.crosshairCooldownFill) {
+      var atkCharge = typeof data.attackCharge === 'number' ? Math.max(0, Math.min(1, data.attackCharge)) : 1.0;
+      var showAtkBar = this.screen === 'playing' && atkCharge < 0.999;
+      this.el.crosshairCooldown.classList.toggle('visible', showAtkBar);
+      if (showAtkBar) {
+        this.el.crosshairCooldownFill.style.width = Math.round(atkCharge * 100) + '%';
+      }
+    }
+
+    if (this.screen === 'modal' && this.activeModal === 'inventory' && this.el.invArmorBadge) {
+      var liveArmorPts = (typeof data.armor === 'number') ? Math.max(0, Math.min(20, Math.round(data.armor))) : getPlayerArmorPoints(this._getGameCtx().player);
+      var desiredDef = 'DEF: <span>' + liveArmorPts + '/20</span>';
+      if (this.el.invArmorBadge.innerHTML !== desiredDef) {
+        this.el.invArmorBadge.innerHTML = desiredDef;
+        if (this.el.invPlayerSummary) this._renderModalContents();
+      }
+    }
 
     if (this.el.portal) {
       var pAlpha = Math.max(0, Math.min(1, data.portalAlpha || 0));
@@ -5714,6 +6153,31 @@
       }
     }
 
+    // Offhand HUD Slot (left of hotbar, visible when holding offhand item)
+    if (this.el.hudOffhandSlot) {
+      var oh = data.offhandSlot || null;
+      var ohSig = oh ? (oh.id + ':' + oh.count + ':' + (oh.durability != null ? oh.durability : '') + ':' + enchantSig(oh)) : '';
+      if (ohSig !== this._lastOffhandSig) {
+        this._lastOffhandSig = ohSig;
+        this.el.hudOffhandSlot.classList.toggle('hidden', !oh);
+        var ohBody = this.el.hudOffhandSlot.querySelector('.slot-body');
+        if (ohBody) ohBody.innerHTML = this._renderItemHTML(oh);
+      }
+    }
+
+    // Compact Top-Left High-FPS Counter HUD
+    if (this.el.fpsCounterHud && MC.PerfHighFPS && typeof MC.PerfHighFPS.getSettings === 'function') {
+      var showFps = !!MC.PerfHighFPS.getSettings().showFpsCounter;
+      this.el.fpsCounterHud.classList.toggle('hidden', !showFps);
+      if (showFps) {
+        var fpsTxt = (data.fps || 0) + ' FPS' + (data.frameMs ? (' (' + data.frameMs.toFixed(1) + ' ms)') : '');
+        if (fpsTxt !== this._lastFpsHudText) {
+          this._lastFpsHudText = fpsTxt;
+          this.el.fpsCounterHud.textContent = fpsTxt;
+        }
+      }
+    }
+
     // Update live furnace, brewing stand, or animated paperdoll when modal is open
     if (this.screen === 'modal') {
       if (this.activeModal === 'furnace') {
@@ -5777,6 +6241,7 @@
           'Entities: ' + (data.entitiesCount || 0),
           'Seed: ' + (data.seed != null ? data.seed : 0)
         ];
+        if (data.perfF3Line) rightLines.push(String(data.perfF3Line));
 
         var lHtml = '';
         for (var li = 0; li < leftLines.length; li++) {
@@ -5830,288 +6295,712 @@
     }
   };
 
+  function drawPixelHeadToCanvas(canvas, skinPreset) {
+    if (!canvas || !canvas.getContext) return;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = false;
+    // Try drawing active custom skin face from SkinStudio if available
+    try {
+      if (MC.SkinStudio && typeof MC.SkinStudio.getActiveSkin === 'function') {
+        var active = MC.SkinStudio.getActiveSkin();
+        if (active && active.pixels && active.pixels.length >= 64 * 64 * 4) {
+          var img = ctx.createImageData(8, 8);
+          for (var y = 0; y < 8; y++) {
+            for (var x = 0; x < 8; x++) {
+              var srcIdx = ((8 + y) * 64 + (8 + x)) * 4;
+              var hatIdx = ((8 + y) * 64 + (40 + x)) * 4;
+              var dstIdx = (y * 8 + x) * 4;
+              var r = active.pixels[srcIdx];
+              var g = active.pixels[srcIdx + 1];
+              var b = active.pixels[srcIdx + 2];
+              var ha = active.pixels[hatIdx + 3] / 255;
+              if (ha > 0.02) {
+                r = Math.round(active.pixels[hatIdx] * ha + r * (1 - ha));
+                g = Math.round(active.pixels[hatIdx + 1] * ha + g * (1 - ha));
+                b = Math.round(active.pixels[hatIdx + 2] * ha + b * (1 - ha));
+              }
+              img.data[dstIdx] = r;
+              img.data[dstIdx + 1] = g;
+              img.data[dstIdx + 2] = b;
+              img.data[dstIdx + 3] = 255;
+            }
+          }
+          ctx.putImageData(img, 0, 0);
+          return;
+        }
+      }
+    } catch (_) {}
+
+    // Crisp authentic 8x8 pixel Steve / Alex / Knight / Explorer head fallback
+    var skin = String(skinPreset || 'steve').toLowerCase();
+    var hair = skin === 'alex' ? '#c86b28' : (skin === 'knight' ? '#6c727a' : (skin === 'explorer' ? '#5e3c1f' : '#2e1d0f'));
+    var face = skin === 'alex' ? '#f0c09a' : (skin === 'knight' ? '#9ba3ad' : '#c69373');
+    var eye  = skin === 'alex' ? '#3d8b37' : (skin === 'knight' ? '#1f2328' : '#4a3d9c');
+    var mouth = skin === 'alex' ? '#b87058' : (skin === 'knight' ? '#2c3036' : '#7b4e38');
+    ctx.fillStyle = face;
+    ctx.fillRect(0, 0, 8, 8);
+    // Hair top + sides
+    ctx.fillStyle = hair;
+    ctx.fillRect(0, 0, 8, 2);
+    ctx.fillRect(0, 2, 1, 2);
+    ctx.fillRect(7, 2, 1, 2);
+    // Eyes
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(1, 4, 1, 1);
+    ctx.fillRect(6, 4, 1, 1);
+    ctx.fillStyle = eye;
+    ctx.fillRect(2, 4, 1, 1);
+    ctx.fillRect(5, 4, 1, 1);
+    // Nose & Beard/Mouth
+    ctx.fillStyle = '#9e6b4f';
+    ctx.fillRect(3, 5, 2, 1);
+    ctx.fillStyle = mouth;
+    ctx.fillRect(2, 6, 4, 2);
+    ctx.fillStyle = '#a87858';
+    ctx.fillRect(3, 6, 2, 1);
+  }
+
+  UI.prototype._getActiveAuthUser = function () {
+    try {
+      if (MC.Platform && typeof MC.Platform.getCurrentUser === 'function') {
+        return MC.Platform.getCurrentUser() || null;
+      }
+      if (MC.Platform && typeof MC.Platform.getUser === 'function') {
+        return MC.Platform.getUser() || null;
+      }
+      if (MC.OnlinePlatform && typeof MC.OnlinePlatform.getCurrentUser === 'function') {
+        return MC.OnlinePlatform.getCurrentUser() || null;
+      }
+    } catch (_) {}
+    return null;
+  };
+
+  UI.prototype.refreshAccountBadge = function () {
+    if (typeof document === 'undefined') return;
+    var user = this._getActiveAuthUser();
+    var nameEl = document.getElementById('mc-acct-name');
+    var subEl = document.getElementById('mc-acct-sub');
+    var btnEl = document.getElementById('btn-title-account');
+    var headCanvas = document.getElementById('mc-acct-head-canvas');
+    var modalHead = document.getElementById('mc-acct-modal-head');
+    var skinId = this.settings && this.settings.playerSkin ? this.settings.playerSkin : 'steve';
+
+    if (headCanvas) drawPixelHeadToCanvas(headCanvas, skinId);
+    if (modalHead) drawPixelHeadToCanvas(modalHead, skinId);
+
+    // Sync Options Skin label with active SkinStudio skin name
+    var valSkinEl = document.getElementById('val-player-skin');
+    if (valSkinEl && MC.SkinStudio && typeof MC.SkinStudio.getActiveSkin === 'function') {
+      try {
+        var actSk = MC.SkinStudio.getActiveSkin();
+        if (actSk && actSk.name) valSkinEl.textContent = actSk.name;
+      } catch (_) {}
+    }
+
+    var cosTag = '';
+    if (MC.Shop && typeof MC.Shop.getEquipped === 'function') {
+      try {
+        var eq = MC.Shop.getEquipped();
+        if (eq && eq.specs) {
+          var parts = [];
+          if (eq.specs.hat && eq.specs.hat.name) parts.push(eq.specs.hat.name);
+          if (eq.specs.cape && eq.specs.cape.name) parts.push(eq.specs.cape.name);
+          if (parts.length > 0) cosTag = ' \u00B7 ' + parts[0];
+        }
+      } catch (_) {}
+    }
+
+    if (user && (user.username || user.displayName)) {
+      var uname = user.displayName || user.username;
+      if (nameEl) nameEl.textContent = uname;
+      if (subEl) {
+        subEl.textContent = 'Cloud Sync: ON' + cosTag;
+        subEl.classList.add('synced');
+      }
+      if (btnEl) btnEl.textContent = 'Account';
+    } else {
+      if (nameEl) nameEl.textContent = 'Playing as Guest';
+      if (subEl) {
+        subEl.textContent = 'Local saves only' + cosTag;
+        subEl.classList.remove('synced');
+      }
+      if (btnEl) btnEl.textContent = 'Sign In / Account';
+    }
+  };
+
+  UI.prototype._setAccountStatus = function (msg, isError) {
+    var box = document.getElementById('mc-acct-status');
+    if (!box) return;
+    if (!msg) {
+      box.classList.add('hidden');
+      box.textContent = '';
+      box.classList.remove('err', 'ok');
+      return;
+    }
+    box.textContent = msg;
+    box.classList.remove('hidden', 'err', 'ok');
+    box.classList.add(isError ? 'err' : 'ok');
+  };
+
+  UI.prototype._syncAccountModalView = function () {
+    var user = this._getActiveAuthUser();
+    var tabs = document.getElementById('mc-acct-tabs');
+    var form = document.getElementById('mc-acct-form');
+    var prof = document.getElementById('mc-acct-profile-view');
+    var titleEl = document.getElementById('mc-acct-modal-title');
+    var submitBtn = document.getElementById('mc-acct-submit-btn');
+    var tabIn = document.getElementById('mc-acct-tab-signin');
+    var tabReg = document.getElementById('mc-acct-tab-register');
+
+    if (user && (user.username || user.displayName)) {
+      if (tabs) tabs.classList.add('hidden');
+      if (form) form.classList.add('hidden');
+      if (prof) prof.classList.remove('hidden');
+      if (titleEl) titleEl.textContent = 'Minecraft Account';
+      var pName = document.getElementById('mc-acct-profile-name');
+      var pCode = document.getElementById('mc-acct-profile-code');
+      if (pName) pName.textContent = user.displayName || user.username;
+      if (pCode) pCode.textContent = 'Friend Code: ' + (user.friendCode || user.id || 'OV-PLAYER');
+      var modalHead = document.getElementById('mc-acct-modal-head');
+      if (modalHead) drawPixelHeadToCanvas(modalHead, this.settings && this.settings.playerSkin);
+      return;
+    }
+
+    if (tabs) tabs.classList.remove('hidden');
+    if (form) form.classList.remove('hidden');
+    if (prof) prof.classList.add('hidden');
+    var isReg = this._accountTab === 'register';
+    if (tabIn) tabIn.classList.toggle('active', !isReg);
+    if (tabReg) tabReg.classList.toggle('active', isReg);
+    if (titleEl) titleEl.textContent = isReg ? 'Create Account' : 'Sign In';
+    if (submitBtn) submitBtn.textContent = isReg ? 'Create Account' : 'Sign In';
+  };
+
+  UI.prototype.openAccountModal = function (defaultTab, statusMsg) {
+    var modal = document.getElementById('mc-account-modal');
+    if (!modal) return;
+    this._accountTab = (defaultTab === 'register' || defaultTab === 'signup') ? 'register' : 'signin';
+    this._setAccountStatus(statusMsg || '', false);
+    this._syncAccountModalView();
+    modal.classList.remove('hidden');
+    var uInput = document.getElementById('mc-acct-username');
+    if (uInput && !this._getActiveAuthUser()) {
+      setTimeout(function () { try { uInput.focus(); } catch (_) {} }, 20);
+    }
+  };
+
+  UI.prototype.closeAccountModal = function () {
+    var modal = document.getElementById('mc-account-modal');
+    if (modal) modal.classList.add('hidden');
+  };
+
   UI.prototype._ensureV4DOM = function () {
     if (typeof document === 'undefined' || !document || !document.body) return;
     var self = this;
 
-    // 1. Inject OpenVoxel v4 dark glassmorphic styles (zero external URLs)
+    // 1. Inject 100% Authentic Minecraft Java Edition v4 Styles (Zero Glassmorphism / Zero Blur / Zero Border-Radius)
     if (!document.getElementById('openvoxel-v4-ui-styles')) {
       var st = document.createElement('style');
       st.id = 'openvoxel-v4-ui-styles';
       st.textContent = [
-        '#boss-bar.warden-boss #boss-bar-name{color:#67e8f9;text-shadow:0 0 10px rgba(34,211,238,0.65),2px 2px 0 #042f2e;}',
-        '#boss-bar.warden-boss #boss-bar-fill{background:linear-gradient(180deg,#22d3ee 0%,#0e7490 55%,#164e63 100%);}',
-        '.ov-vc-badge{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 7px;border-radius:999px;background:rgba(250,204,21,0.18);border:1px solid rgba(250,204,21,0.55);color:#fde047;font-size:10px;font-weight:700;letter-spacing:0.3px;vertical-align:middle;}',
-        '.ov-world-modes-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:4px;}',
-        '.ov-mode-pill{padding:6px 8px;border-radius:6px;border:1px solid rgba(148,163,184,0.32);background:rgba(15,23,42,0.72);color:#cbd5e1;font-size:11px;font-weight:600;cursor:pointer;text-align:left;transition:background .15s,border-color .15s,transform .1s;}',
-        '.ov-mode-pill:hover{border-color:rgba(96,165,250,0.7);background:rgba(30,41,59,0.88);}',
-        '.ov-mode-pill.selected{border-color:#38bdf8;background:rgba(14,116,144,0.42);color:#f8fafc;box-shadow:0 0 0 1px rgba(56,189,248,0.45) inset;}',
-        '.ov-mode-pill small{display:block;font-size:9px;font-weight:400;color:#94a3b8;margin-top:2px;line-height:1.25;}',
-        '.ov-preset-group{display:flex;gap:6px;}',
-        '.ov-preset-btn{padding:4px 10px;border-radius:5px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.72);color:#cbd5e1;font-size:11px;font-weight:700;cursor:pointer;}',
-        '.ov-preset-btn.selected{border-color:#38bdf8;background:rgba(14,116,144,0.5);color:#fff;}',
-        '.ov-v4-overlay{position:fixed;inset:0;z-index:9400;background:rgba(6,10,18,0.78);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e2e8f0;}',
+        '#boss-bar.warden-boss #boss-bar-name{color:#55ffff;text-shadow:2px 2px 0 #003f3f;}',
+        '#boss-bar.warden-boss #boss-bar-fill{background:#00aaaa;box-shadow:inset 0 2px 0 #55ffff,inset 0 -2px 0 #005555;}',
+        '.ov-v4-overlay{position:fixed;inset:0;z-index:9400;background:rgba(0,0,0,0.72);display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;font-family:\'Minecraft\',monospace;color:#404040;overflow:hidden;}',
         '.ov-v4-overlay.hidden{display:none!important;}',
-        '.ov-v4-modal{width:min(1040px,96vw);max-height:min(780px,92vh);background:linear-gradient(160deg,rgba(15,23,42,0.96),rgba(9,13,24,0.98));border:1px solid rgba(148,163,184,0.28);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,0.68);display:flex;flex-direction:column;overflow:hidden;}',
+        '.ov-v4-modal{width:min(1060px,96vw);max-height:min(760px,calc(100vh - 24px));background:#c6c6c6;border:2px solid #000000;box-shadow:inset 3px 3px 0 #ffffff,inset -3px -3px 0 #555555;display:flex;flex-direction:column;overflow:hidden;color:#404040;}',
         '.ov-v4-modal.compact{width:min(520px,94vw);}',
-        '.ov-v4-modal-hdr{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid rgba(148,163,184,0.18);background:rgba(15,23,42,0.65);}',
-        '.ov-v4-modal-title{margin:0;font-size:15px;font-weight:800;letter-spacing:0.3px;color:#f8fafc;}',
-        '.ov-v4-close{width:30px;height:30px;border-radius:8px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.8);color:#e2e8f0;font-size:18px;line-height:1;cursor:pointer;}',
-        '.ov-v4-close:hover{background:rgba(239,68,68,0.35);border-color:rgba(248,113,113,0.6);}',
-        '.ov-v4-modal-body{flex:1;overflow:auto;padding:14px 16px;}',
-        '.ov-v4-modal-body .ov-shop{max-height:calc(min(780px,92vh) - 86px);max-width:none;}',
-        '.ov-v4-btn{padding:6px 11px;border-radius:7px;border:1px solid rgba(148,163,184,0.32);background:rgba(30,41,59,0.85);color:#f1f5f9;font-size:12px;font-weight:600;cursor:pointer;}',
-        '.ov-v4-btn:hover{border-color:#60a5fa;background:rgba(37,99,235,0.32);}',
-        '.ov-v4-btn.primary{border-color:#22c55e;background:rgba(22,163,74,0.35);color:#dcfce7;}',
-        '.ov-v4-btn.accent{border-color:#38bdf8;background:rgba(2,132,199,0.38);color:#e0f2fe;}',
-        '.ov-v4-btn.danger{border-color:#f87171;background:rgba(220,38,38,0.32);color:#fee2e2;}',
-        '.ov-v4-input{background:rgba(15,23,42,0.9);border:1px solid rgba(148,163,184,0.32);border-radius:7px;color:#f8fafc;padding:6px 9px;font-size:12px;outline:none;}',
-        '.ov-bp-grid{display:grid;grid-template-columns:1.15fr 0.85fr;gap:14px;}',
+        '.ov-v4-modal.bare{background:transparent;border:none;box-shadow:none;width:auto;max-width:98vw;max-height:calc(100vh - 24px);display:flex;flex-direction:column;overflow:hidden;}',
+        '.ov-v4-modal.bare .ov-v4-modal-hdr{display:none!important;}',
+        '.ov-v4-modal.bare .ov-v4-modal-body{padding:0;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;}',
+        '.ov-v4-modal-hdr{display:flex;align-items:center;justify-content:space-between;padding:10px 14px 8px;border-bottom:2px solid #8b8b8b;}',
+        '.ov-v4-modal-title{margin:0;font-size:16px;font-weight:normal;color:#404040;text-shadow:none;}',
+        '.ov-v4-close{min-width:28px;height:28px;padding:0 8px;background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;border:2px solid #000000;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.34),inset -2px -3px 0 rgba(0,0,0,0.44);color:#ffffff;font-family:\'Minecraft\',monospace;font-size:14px;text-shadow:2px 2px 0 #3f3f3f;cursor:pointer;}',
+        '.ov-v4-close:hover{background-image:var(--mc-tex-btn-hover);color:#ffffa0;}',
+        '.ov-v4-modal-body{flex:1;overflow:auto;padding:12px 14px;}',
+        '.ov-v4-btn{display:inline-flex;align-items:center;justify-content:center;padding:5px 10px;background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;border:2px solid #000000;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.34),inset -2px -3px 0 rgba(0,0,0,0.44);color:#ffffff;font-family:\'Minecraft\',monospace;font-size:13px;text-shadow:2px 2px 0 #3f3f3f;cursor:pointer;}',
+        '.ov-v4-btn:hover{background-image:var(--mc-tex-btn-hover);color:#ffffa0;}',
+        '.ov-v4-btn.danger:hover{color:#ff8080;}',
+        '.ov-v4-input{background:#000000;border:2px solid #a0a0a0;color:#ffffff;padding:7px 9px;font-family:\'Minecraft\',monospace;font-size:13px;outline:none;}',
+        '.ov-v4-input:focus{border-color:#ffffff;}',
+        '.ov-bp-grid{display:grid;grid-template-columns:1.15fr 0.85fr;gap:12px;}',
         '@media(max-width:780px){.ov-bp-grid{grid-template-columns:1fr;}}',
-        '.ov-bp-card{background:rgba(15,23,42,0.62);border:1px solid rgba(148,163,184,0.2);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;}',
+        '.ov-bp-card{background:#8b8b8b;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;padding:10px;display:flex;flex-direction:column;gap:8px;color:#ffffff;text-shadow:2px 2px 0 #3f3f3f;}',
         '.ov-bp-list{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow:auto;}',
-        '.ov-bp-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.2);background:rgba(30,41,59,0.55);}',
-        '.ov-bp-item.active{border-color:#38bdf8;background:rgba(14,116,144,0.28);}',
-        '.ov-emote-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:6px 0;}',
-        '.ov-emote-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:14px 8px;border-radius:12px;border:1px solid rgba(148,163,184,0.28);background:rgba(30,41,59,0.68);color:#f8fafc;cursor:pointer;transition:transform .12s,border-color .15s,background .15s;}',
-        '.ov-emote-tile:hover{transform:translateY(-2px);border-color:#38bdf8;background:rgba(14,116,144,0.36);}',
-        '.ov-emote-icon{font-size:22px;font-weight:800;}',
-        '.ov-emote-name{font-size:12px;font-weight:700;text-align:center;}',
-        '.ov-emote-key{font-size:10px;color:#94a3b8;}',
-        '#ov-room-hud-pill{position:fixed;top:10px;right:12px;z-index:420;display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;background:rgba(10,16,28,0.78);backdrop-filter:blur(6px);border:1px solid rgba(56,189,248,0.42);color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:11px;font-weight:600;pointer-events:auto;box-shadow:0 6px 20px rgba(0,0,0,0.4);}',
+        '.ov-bp-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px;background:#c6c6c6;border:2px solid #000000;box-shadow:inset 2px 2px 0 #ffffff,inset -2px -2px 0 #555555;color:#404040;text-shadow:none;}',
+        '.ov-bp-item.active{background:#dcdcdc;border-color:#5000ff;}',
+        '.ov-emote-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:4px 0;}',
+        '.ov-emote-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:12px 8px;background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;border:2px solid #000000;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.34),inset -2px -4px 0 rgba(0,0,0,0.44);color:#ffffff;text-shadow:2px 2px 0 #3f3f3f;cursor:pointer;}',
+        '.ov-emote-tile:hover{background-image:var(--mc-tex-btn-hover);color:#ffffa0;}',
+        '.ov-emote-icon{font-size:18px;}',
+        '.ov-emote-name{font-size:13px;text-align:center;}',
+        '.ov-emote-key{font-size:11px;color:#cccccc;}',
+        '#ov-room-hud-pill{position:fixed;top:8px;right:8px;z-index:420;display:flex;align-items:center;gap:6px;padding:4px 8px;background:rgba(0,0,0,0.62);border:2px solid #000000;box-shadow:inset 2px 2px 0 #555555,inset -2px -2px 0 #222222;color:#ffffff;font-family:\'Minecraft\',monospace;font-size:12px;text-shadow:2px 2px 0 #000000;pointer-events:auto;}',
         '#ov-room-hud-pill.hidden{display:none!important;}',
-        '.ov-room-code{color:#38bdf8;font-weight:800;letter-spacing:1.2px;}',
-        '.ov-room-btn{padding:2px 7px;border-radius:999px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.85);color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;}',
-        '.ov-room-btn:hover{border-color:#38bdf8;}',
-        '.ov-room-btn.live{border-color:#22c55e;background:rgba(22,163,74,0.38);color:#bbf7d0;}',
-        '.ov-room-btn.muted{border-color:#f59e0b;background:rgba(217,119,6,0.32);color:#fef3c7;}',
-        '.ov-room-btn.leave{border-color:#f87171;background:rgba(220,38,38,0.28);color:#fecaca;}',
-        '#ov-minigame-hud{position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:410;padding:6px 14px;border-radius:999px;background:rgba(10,16,28,0.82);backdrop-filter:blur(6px);border:1px solid rgba(250,204,21,0.5);color:#fef08a;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:12px;font-weight:700;letter-spacing:0.3px;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,0.45);}',
+        '.ov-room-code{color:#ffff55;letter-spacing:1px;}',
+        '.ov-room-btn{padding:2px 6px;background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;border:2px solid #000000;color:#ffffff;font-family:\'Minecraft\',monospace;font-size:11px;text-shadow:1px 1px 0 #3f3f3f;cursor:pointer;}',
+        '.ov-room-btn:hover{background-image:var(--mc-tex-btn-hover);color:#ffffa0;}',
+        '.ov-room-btn.live{color:#55ff55;}',
+        '.ov-room-btn.muted{color:#ffaa00;}',
+        '.ov-room-btn.leave{color:#ff5555;}',
+        '#ov-minigame-hud{position:fixed;top:42px;left:50%;transform:translateX(-50%);z-index:410;padding:4px 12px;background:rgba(0,0,0,0.65);border:2px solid #000000;color:#ffff55;font-family:\'Minecraft\',monospace;font-size:13px;text-shadow:2px 2px 0 #000000;pointer-events:none;}',
         '#ov-minigame-hud.hidden{display:none!important;}'
       ].join('');
       document.head.appendChild(st);
     }
 
-    // 2. Title Screen: World Mode selector pills inside Create World form
-    if (this.el.createForm && !document.getElementById('ov-world-modes-field')) {
+    // 2. Populate World Type Stone Buttons inside Singleplayer Create New World
+    var spModesHost = document.getElementById('sp-world-modes');
+    if (spModesHost && spModesHost.children.length === 0) {
       var modes = (MC.WorldModes && typeof MC.WorldModes.getModes === 'function')
         ? MC.WorldModes.getModes()
         : [
-          { id: 'default', name: 'Default', description: 'Standard 19-biome world' },
-          { id: 'superflat', name: 'Superflat', description: 'Flat creative canvas' },
-          { id: 'skyblock', name: 'Skyblock', description: 'Floating island challenge' },
-          { id: 'amplified', name: 'Amplified', description: 'Extreme dramatic peaks' }
+          { id: 'default', name: 'Default' },
+          { id: 'superflat', name: 'Superflat' },
+          { id: 'skyblock', name: 'Skyblock' },
+          { id: 'amplified', name: 'Amplified' }
         ];
-      var wmField = document.createElement('div');
-      wmField.id = 'ov-world-modes-field';
-      wmField.className = 'form-field';
-      var wmLabel = document.createElement('span');
-      wmLabel.className = 'form-label';
-      wmLabel.textContent = 'World Mode';
-      wmField.appendChild(wmLabel);
-      var wmGrid = document.createElement('div');
-      wmGrid.id = 'ov-world-modes-grid';
-      wmGrid.className = 'ov-world-modes-grid';
       for (var mi = 0; mi < modes.length; mi++) {
         (function (m) {
           var btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = 'ov-mode-pill' + (m.id === self.worldMode ? ' selected' : '');
+          btn.className = 'mc-btn ov-mode-pill' + (m.id === self.worldMode ? ' selected' : '');
           btn.dataset.worldMode = m.id;
-          btn.innerHTML = '<span>' + escapeHtml(m.name || m.id) + '</span><small>' + escapeHtml(m.description || '') + '</small>';
+          btn.textContent = m.name || m.id;
           btn.addEventListener('click', function () {
             self._playClick();
             self.worldMode = m.id;
             self._syncWorldModePills();
           });
-          wmGrid.appendChild(btn);
+          spModesHost.appendChild(btn);
         })(modes[mi]);
       }
-      wmField.appendChild(wmGrid);
-      var submitBtn = document.getElementById('btn-create-world');
-      if (submitBtn && submitBtn.parentNode === this.el.createForm) {
-        this.el.createForm.insertBefore(wmField, submitBtn);
-      } else {
-        this.el.createForm.appendChild(wmField);
-      }
-      this.el.worldModesGrid = wmGrid;
+      this.el.worldModesGrid = spModesHost;
     }
 
-    // 3. Title Screen Quick-Launch v4 Buttons (Online Hub, Skin Studio, Voxel Market)
-    var qpRow = this.el.titleScreen ? this.el.titleScreen.querySelector('.quick-play-row') : null;
-    if (qpRow && !document.getElementById('btn-title-online-hub')) {
-      var btnTitleHub = document.createElement('button');
-      btnTitleHub.id = 'btn-title-online-hub';
-      btnTitleHub.type = 'button';
-      btnTitleHub.className = 'mc-btn mc-btn-accent';
-      btnTitleHub.textContent = 'Online Hub';
+    // 3. Wire Title Screen & Singleplayer & Account Buttons (Native in shell.html)
+    var btnTitleSp = document.getElementById('btn-title-singleplayer');
+    if (btnTitleSp && !btnTitleSp._mcBound) {
+      btnTitleSp._mcBound = true;
+      btnTitleSp.addEventListener('click', function () {
+        self._playClick();
+        self.openSingleplayer();
+      });
+    }
+    var btnSpCancel = document.getElementById('btn-sp-cancel');
+    if (btnSpCancel && !btnSpCancel._mcBound) {
+      btnSpCancel._mcBound = true;
+      btnSpCancel.addEventListener('click', function () {
+        self._playClick();
+        self.closeSingleplayer();
+      });
+    }
+    var btnPlaySelected = document.getElementById('btn-play-selected');
+    if (btnPlaySelected && !btnPlaySelected._mcBound) {
+      btnPlaySelected._mcBound = true;
+      btnPlaySelected.addEventListener('click', function () {
+        self._playClick();
+        if (self._selectedWorldId && self.cb && typeof self.cb.onLoadWorld === 'function') {
+          self.closeSingleplayer();
+          self.cb.onLoadWorld(self._selectedWorldId);
+        } else if (self.cb && typeof self.cb.onQuickPlay === 'function') {
+          self.closeSingleplayer();
+          self.cb.onQuickPlay(self.createMode || 'survival');
+        }
+      });
+    }
+    var btnDeleteSelected = document.getElementById('btn-delete-selected');
+    if (btnDeleteSelected && !btnDeleteSelected._mcBound) {
+      btnDeleteSelected._mcBound = true;
+      btnDeleteSelected.addEventListener('click', function () {
+        self._playClick();
+        if (!self._selectedWorldId) {
+          self.showToast('Select a world to delete first.');
+          return;
+        }
+        var now = Date.now();
+        if (self._pendingDeleteWorldId !== self._selectedWorldId || (now - (self._pendingDeleteAt || 0)) > 4500) {
+          self._pendingDeleteWorldId = self._selectedWorldId;
+          self._pendingDeleteAt = now;
+          btnDeleteSelected.textContent = 'Confirm Delete?';
+          self.showToast('Click Delete again within 4s to permanently remove this world.');
+          clearTimeout(self._pendingDeleteTimer);
+          self._pendingDeleteTimer = setTimeout(function () {
+            if (self._pendingDeleteWorldId) {
+              self._pendingDeleteWorldId = null;
+              btnDeleteSelected.textContent = 'Delete';
+            }
+          }, 4500);
+          return;
+        }
+        self._pendingDeleteWorldId = null;
+        btnDeleteSelected.textContent = 'Delete';
+        if (self.cb && typeof self.cb.onDeleteWorld === 'function') {
+          self.cb.onDeleteWorld(self._selectedWorldId);
+        }
+      });
+    }
+    var btnSyncCloud = document.getElementById('btn-sync-world-cloud');
+    if (btnSyncCloud && !btnSyncCloud._mcBound) {
+      btnSyncCloud._mcBound = true;
+      btnSyncCloud.addEventListener('click', function () {
+        self._playClick();
+        var user = self._getActiveAuthUser();
+        if (!user) {
+          self.openAccountModal('signin', 'Sign in to sync your worlds across devices.');
+          return;
+        }
+        if (self.cb && typeof self.cb.onSyncWorldToCloud === 'function') {
+          self.cb.onSyncWorldToCloud(self._selectedWorldId);
+        } else if (MC.CloudWorlds && typeof MC.CloudWorlds.syncAllLocalToCloud === 'function') {
+          self.showToast('Syncing worlds to Cloud...');
+          Promise.resolve(MC.CloudWorlds.syncAllLocalToCloud()).then(function (res) {
+            var count = (res && typeof res.uploaded === 'number') ? res.uploaded : 0;
+            self.showToast(count > 0 ? ('Synced ' + count + ' world' + (count === 1 ? '' : 's') + ' to Cloud!') : 'All worlds are up to date with Cloud!');
+            self.refreshWorldList();
+          }).catch(function (err) {
+            self.showToast('Cloud sync failed: ' + ((err && err.message) || 'error'));
+          });
+        } else {
+          self.showToast('World marked for Cloud Sync!');
+        }
+      });
+    }
+
+    var btnTitleAcct = document.getElementById('btn-title-account');
+    if (btnTitleAcct && !btnTitleAcct._mcBound) {
+      btnTitleAcct._mcBound = true;
+      btnTitleAcct.addEventListener('click', function () {
+        self._playClick();
+        self.openAccountModal('signin');
+      });
+    }
+
+    // Wire Account Modal controls
+    var acctClose = document.getElementById('mc-acct-close-btn');
+    var acctGuest = document.getElementById('mc-acct-guest-btn');
+    var acctModal = document.getElementById('mc-account-modal');
+    if (acctClose && !acctClose._mcBound) {
+      acctClose._mcBound = true;
+      acctClose.addEventListener('click', function () { self._playClick(); self.closeAccountModal(); });
+    }
+    if (acctGuest && !acctGuest._mcBound) {
+      acctGuest._mcBound = true;
+      acctGuest.addEventListener('click', function () { self._playClick(); self.closeAccountModal(); });
+    }
+    if (acctModal && !acctModal._mcBound) {
+      acctModal._mcBound = true;
+      acctModal.addEventListener('mousedown', function (e) {
+        if (e.target === acctModal) self.closeAccountModal();
+      });
+    }
+    var tabSignIn = document.getElementById('mc-acct-tab-signin');
+    var tabRegister = document.getElementById('mc-acct-tab-register');
+    if (tabSignIn && !tabSignIn._mcBound) {
+      tabSignIn._mcBound = true;
+      tabSignIn.addEventListener('click', function () {
+        self._playClick();
+        self._accountTab = 'signin';
+        self._setAccountStatus('', false);
+        self._syncAccountModalView();
+      });
+    }
+    if (tabRegister && !tabRegister._mcBound) {
+      tabRegister._mcBound = true;
+      tabRegister.addEventListener('click', function () {
+        self._playClick();
+        self._accountTab = 'register';
+        self._setAccountStatus('', false);
+        self._syncAccountModalView();
+      });
+    }
+    var acctForm = document.getElementById('mc-acct-form');
+    if (acctForm && !acctForm._mcBound) {
+      acctForm._mcBound = true;
+      acctForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        self._playClick();
+        var uEl = document.getElementById('mc-acct-username');
+        var pEl = document.getElementById('mc-acct-password');
+        var username = uEl ? uEl.value.trim() : '';
+        var password = pEl ? pEl.value : '';
+        if (username.length < 2) {
+          self._setAccountStatus('Username must be at least 2 characters.', true);
+          return;
+        }
+        if (password.length < 3) {
+          self._setAccountStatus('Password must be at least 3 characters.', true);
+          return;
+        }
+        var isReg = self._accountTab === 'register';
+        var plat = MC.Platform || MC.OnlinePlatform;
+        var fn = plat ? (isReg ? (plat.register || plat.signUp) : (plat.signIn || plat.login)) : null;
+        if (typeof fn !== 'function') {
+          self._setAccountStatus('Online service unavailable right now.', true);
+          return;
+        }
+        self._setAccountStatus(isReg ? 'Creating account...' : 'Signing in...', false);
+        Promise.resolve(fn.call(plat, username, password)).then(function (res) {
+          if (res && (res.ok === false || res.error)) {
+            self._setAccountStatus(res.error || 'Authentication failed.', true);
+            return;
+          }
+          var user = (res && res.user) || self._getActiveAuthUser() || { username: username };
+          self._setAccountStatus((isReg ? 'Account created! Signed in as ' : 'Signed in as ') + (user.displayName || user.username) + '.', false);
+          if (pEl) pEl.value = '';
+          self.refreshAccountBadge();
+          self._syncAccountModalView();
+          if (MC.CloudWorlds && typeof MC.CloudWorlds.syncAllLocalToCloud === 'function') {
+            Promise.resolve(MC.CloudWorlds.syncAllLocalToCloud()).then(function () {
+              self.refreshWorldList();
+            }).catch(function () {
+              self.refreshWorldList();
+            });
+          } else {
+            self.refreshWorldList();
+          }
+          if (self.cb && typeof self.cb.onPlatformAuthChange === 'function') {
+            self.cb.onPlatformAuthChange(user);
+          }
+        }).catch(function (err) {
+          self._setAccountStatus((err && err.message) || 'Could not reach account service.', true);
+        });
+      });
+    }
+    var btnCopyCode = document.getElementById('mc-acct-copy-code-btn');
+    if (btnCopyCode && !btnCopyCode._mcBound) {
+      btnCopyCode._mcBound = true;
+      btnCopyCode.addEventListener('click', function () {
+        self._playClick();
+        var user = self._getActiveAuthUser();
+        var code = (user && (user.friendCode || user.id)) || '';
+        if (code) {
+          copyTextToClipboard(code).then(function () {
+            self._setAccountStatus('Copied Friend Code: ' + code, false);
+          });
+        }
+      });
+    }
+    var btnAcctHub = document.getElementById('mc-acct-open-hub-btn');
+    if (btnAcctHub && !btnAcctHub._mcBound) {
+      btnAcctHub._mcBound = true;
+      btnAcctHub.addEventListener('click', function () {
+        self._playClick();
+        self.closeAccountModal();
+        self.openOnlineHub('profile');
+      });
+    }
+    var btnSignOut = document.getElementById('mc-acct-signout-btn');
+    if (btnSignOut && !btnSignOut._mcBound) {
+      btnSignOut._mcBound = true;
+      btnSignOut.addEventListener('click', function () {
+        self._playClick();
+        var plat = MC.Platform || MC.OnlinePlatform;
+        var fn = plat && (plat.signOut || plat.logout);
+        Promise.resolve(typeof fn === 'function' ? fn.call(plat) : null).then(function () {
+          self._setAccountStatus('Signed out. Playing as Guest.', false);
+          self.refreshAccountBadge();
+          self._syncAccountModalView();
+          self.refreshWorldList();
+          if (self.cb && typeof self.cb.onPlatformAuthChange === 'function') {
+            self.cb.onPlatformAuthChange(null);
+          }
+        });
+      });
+    }
+
+    // Wire Title v4 Buttons
+    var btnTitleHub = document.getElementById('btn-title-online-hub');
+    if (btnTitleHub && !btnTitleHub._mcBound) {
+      btnTitleHub._mcBound = true;
       btnTitleHub.addEventListener('click', function () {
         self._playClick();
         if (self.cb && typeof self.cb.onOpenOnlineHub === 'function') self.cb.onOpenOnlineHub('play');
         else self.openOnlineHub('play');
       });
-
-      var btnTitleSkins = document.createElement('button');
-      btnTitleSkins.id = 'btn-title-skin-studio';
-      btnTitleSkins.type = 'button';
-      btnTitleSkins.className = 'mc-btn';
-      btnTitleSkins.textContent = 'Skin Studio';
+      this.el.btnTitleOnlineHub = btnTitleHub;
+    }
+    var btnTitleSkins = document.getElementById('btn-title-skin-studio');
+    if (btnTitleSkins && !btnTitleSkins._mcBound) {
+      btnTitleSkins._mcBound = true;
       btnTitleSkins.addEventListener('click', function () {
         self._playClick();
         if (self.cb && typeof self.cb.onOpenSkinStudio === 'function') self.cb.onOpenSkinStudio();
         else self.openSkinStudio();
       });
-
-      var btnTitleShop = document.createElement('button');
-      btnTitleShop.id = 'btn-title-shop';
-      btnTitleShop.type = 'button';
-      btnTitleShop.className = 'mc-btn';
-      btnTitleShop.innerHTML = 'Voxel Market <span class="ov-vc-badge js-vc-badge">0 VC</span>';
+      this.el.btnTitleSkinStudio = btnTitleSkins;
+    }
+    var btnTitleShop = document.getElementById('btn-title-shop');
+    if (btnTitleShop && !btnTitleShop._mcBound) {
+      btnTitleShop._mcBound = true;
       btnTitleShop.addEventListener('click', function () {
         self._playClick();
         if (self.cb && typeof self.cb.onOpenShop === 'function') self.cb.onOpenShop('featured');
         else self.openShop('featured');
       });
-
-      qpRow.appendChild(btnTitleHub);
-      qpRow.appendChild(btnTitleSkins);
-      qpRow.appendChild(btnTitleShop);
-      this.el.btnTitleOnlineHub = btnTitleHub;
-      this.el.btnTitleSkinStudio = btnTitleSkins;
       this.el.btnTitleShop = btnTitleShop;
     }
 
-    // 4. Pause Menu v4 Quick-Launch Buttons + Share World Seed
-    var pStack = this.el.pauseMain ? this.el.pauseMain.querySelector('.pause-stack') : null;
-    if (pStack && !document.getElementById('btn-pause-online-hub')) {
-      var insertBeforeNode = this.el.btnOpenSettings || this.el.btnQuitTitle || null;
-
-      var btnPauseHub = document.createElement('button');
-      btnPauseHub.id = 'btn-pause-online-hub';
-      btnPauseHub.type = 'button';
-      btnPauseHub.className = 'mc-btn mc-btn-accent';
-      btnPauseHub.textContent = 'Online Hub';
+    // Wire Pause v4 Buttons
+    var btnPauseHub = document.getElementById('btn-pause-online-hub');
+    if (btnPauseHub && !btnPauseHub._mcBound) {
+      btnPauseHub._mcBound = true;
       btnPauseHub.addEventListener('click', function () {
         self._playClick();
         if (self.cb && typeof self.cb.onOpenOnlineHub === 'function') self.cb.onOpenOnlineHub('play');
         else self.openOnlineHub('play');
       });
-
-      var btnPauseSkins = document.createElement('button');
-      btnPauseSkins.id = 'btn-pause-skin-studio';
-      btnPauseSkins.type = 'button';
-      btnPauseSkins.className = 'mc-btn';
-      btnPauseSkins.textContent = 'Skin Studio';
+      this.el.btnPauseOnlineHub = btnPauseHub;
+    }
+    var btnPauseSkins = document.getElementById('btn-pause-skin-studio');
+    if (btnPauseSkins && !btnPauseSkins._mcBound) {
+      btnPauseSkins._mcBound = true;
       btnPauseSkins.addEventListener('click', function () {
         self._playClick();
         if (self.cb && typeof self.cb.onOpenSkinStudio === 'function') self.cb.onOpenSkinStudio();
         else self.openSkinStudio();
       });
-
-      var btnPauseShop = document.createElement('button');
-      btnPauseShop.id = 'btn-pause-shop';
-      btnPauseShop.type = 'button';
-      btnPauseShop.className = 'mc-btn';
-      btnPauseShop.innerHTML = 'Voxel Market <span class="ov-vc-badge js-vc-badge">0 VC</span>';
+      this.el.btnPauseSkinStudio = btnPauseSkins;
+    }
+    var btnPauseShop = document.getElementById('btn-pause-shop');
+    if (btnPauseShop && !btnPauseShop._mcBound) {
+      btnPauseShop._mcBound = true;
       btnPauseShop.addEventListener('click', function () {
         self._playClick();
         if (self.cb && typeof self.cb.onOpenShop === 'function') self.cb.onOpenShop('featured');
         else self.openShop('featured');
       });
-
-      var btnPauseBp = document.createElement('button');
-      btnPauseBp.id = 'btn-pause-blueprints';
-      btnPauseBp.type = 'button';
-      btnPauseBp.className = 'mc-btn';
-      btnPauseBp.textContent = 'Blueprints (B)';
+      this.el.btnPauseShop = btnPauseShop;
+    }
+    var btnPauseCam = document.getElementById('btn-pause-camera');
+    if (btnPauseCam && !btnPauseCam._mcBound) {
+      btnPauseCam._mcBound = true;
+      btnPauseCam.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onCycleCameraMode === 'function') self.cb.onCycleCameraMode();
+      });
+      this.el.btnPauseCamera = btnPauseCam;
+    }
+    var btnPauseEmotes = document.getElementById('btn-pause-emotes');
+    if (btnPauseEmotes && !btnPauseEmotes._mcBound) {
+      btnPauseEmotes._mcBound = true;
+      btnPauseEmotes.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onOpenEmoteWheel === 'function') self.cb.onOpenEmoteWheel();
+        else self.openEmoteWheel();
+      });
+      this.el.btnPauseEmotes = btnPauseEmotes;
+    }
+    var btnPauseBp = document.getElementById('btn-pause-blueprints');
+    if (btnPauseBp && !btnPauseBp._mcBound) {
+      btnPauseBp._mcBound = true;
       btnPauseBp.addEventListener('click', function () {
         self._playClick();
         if (self.cb && typeof self.cb.onOpenBlueprints === 'function') self.cb.onOpenBlueprints();
         else self.openBlueprintsPanel();
       });
-
-      var btnShareSeed = document.createElement('button');
-      btnShareSeed.id = 'btn-pause-share-seed';
-      btnShareSeed.type = 'button';
-      btnShareSeed.className = 'mc-btn';
-      btnShareSeed.textContent = 'Share World Seed Link';
-      btnShareSeed.addEventListener('click', function () {
-        self._playClick();
-        var ctx = self._getGameCtx();
-        var seedVal = (ctx.world && ctx.world.seed != null)
-          ? ctx.world.seed
-          : (ctx.game && ctx.game.currentWorldMeta ? ctx.game.currentWorldMeta.seed : '');
-        var modeVal = (ctx.world && ctx.world.worldMode) || 'default';
-        var url = (MC.WorldModes && typeof MC.WorldModes.buildShareUrl === 'function')
-          ? MC.WorldModes.buildShareUrl({ seed: seedVal, mode: modeVal })
-          : ('?seed=' + encodeURIComponent(String(seedVal)) + '&mode=' + encodeURIComponent(modeVal));
-        copyTextToClipboard(url).then(function (ok) {
-          self.showToast(ok ? ('Copied seed link: ' + modeVal + ' / ' + seedVal) : ('Share URL: ' + url));
-        });
-      });
-
-      var pauseAdditions = [btnPauseHub, btnPauseSkins, btnPauseShop, btnPauseBp, btnShareSeed];
-      for (var pi = 0; pi < pauseAdditions.length; pi++) {
-        if (insertBeforeNode && insertBeforeNode.parentNode === pStack) {
-          pStack.insertBefore(pauseAdditions[pi], insertBeforeNode);
-        } else {
-          pStack.appendChild(pauseAdditions[pi]);
-        }
-      }
-      this.el.btnPauseOnlineHub = btnPauseHub;
-      this.el.btnPauseSkinStudio = btnPauseSkins;
-      this.el.btnPauseShop = btnPauseShop;
       this.el.btnPauseBlueprints = btnPauseBp;
-      this.el.btnPauseShareSeed = btnShareSeed;
     }
 
-    // 5. Settings: Graphics Preset (Low / Medium / High) selector
-    var optGrid = this.el.pauseSettings ? this.el.pauseSettings.querySelector('.options-grid') : null;
-    if (optGrid && !document.getElementById('ov-graphics-preset-row')) {
-      var gpRow = document.createElement('div');
-      gpRow.id = 'ov-graphics-preset-row';
-      gpRow.className = 'setting-toggle-row';
-      gpRow.innerHTML = '<span>Graphics Preset</span>';
-      var gpGroup = document.createElement('div');
-      gpGroup.className = 'ov-preset-group';
-      var presets = ['low', 'medium', 'high'];
-      for (var gi = 0; gi < presets.length; gi++) {
-        (function (pName) {
-          var pBtn = document.createElement('button');
-          pBtn.type = 'button';
-          pBtn.className = 'ov-preset-btn' + (self.graphicsPreset === pName ? ' selected' : '');
-          pBtn.dataset.preset = pName;
-          pBtn.textContent = pName.charAt(0).toUpperCase() + pName.slice(1);
-          pBtn.addEventListener('click', function () {
-            self._playClick();
-            self.graphicsPreset = pName;
-            if (MC.Graphics && typeof MC.Graphics.setPreset === 'function') {
-              MC.Graphics.setPreset(pName);
-            }
-            var cfg = (MC.Graphics && typeof MC.Graphics.getConfig === 'function') ? MC.Graphics.getConfig(pName) : null;
-            if (cfg) {
-              if (typeof cfg.renderDist === 'number') self.settings.renderDist = cfg.renderDist;
-              if (typeof cfg.clouds === 'boolean') self.settings.clouds = cfg.clouds;
-              if (typeof cfg.smoothLighting === 'boolean') self.settings.smoothLighting = cfg.smoothLighting;
-              if (typeof cfg.particles === 'boolean') self.settings.particles = cfg.particles;
-              self._syncSettingsUI();
-              self._saveSettings();
-            }
-            self._syncGraphicsPresetUI();
-            if (self.cb && typeof self.cb.onGraphicsPresetChange === 'function') {
-              self.cb.onGraphicsPresetChange(pName, cfg);
-            }
-            self.showToast('Graphics Preset: ' + pBtn.textContent);
-          });
-          gpGroup.appendChild(pBtn);
-        })(presets[gi]);
-      }
-      gpRow.appendChild(gpGroup);
-      optGrid.insertBefore(gpRow, optGrid.firstChild);
-      this.el.graphicsPresetGroup = gpGroup;
+    // Wire Multiplayer -> Online Server List button
+    var mpOnlineBtn = document.getElementById('mp-open-online-hub-btn');
+    if (mpOnlineBtn && !mpOnlineBtn._mcBound) {
+      mpOnlineBtn._mcBound = true;
+      mpOnlineBtn.addEventListener('click', function () {
+        self._playClick();
+        self.closeModal();
+        self.openOnlineHub('play');
+      });
     }
 
-    // 6. Modal Host Overlays (Generic v4 Glassmorphic Modal + Online Hub Host)
+    // Wire Options Graphics / Voice / Skin / Controls buttons
+    var btnCycleGfx = document.getElementById('btn-cycle-graphics');
+    if (btnCycleGfx && !btnCycleGfx._mcBound) {
+      btnCycleGfx._mcBound = true;
+      var presetsOrder = ['low', 'medium', 'high'];
+      var presetLabels = { low: 'Fast', medium: 'Fancy', high: 'Fabulous' };
+      btnCycleGfx.addEventListener('click', function () {
+        self._playClick();
+        var idx = presetsOrder.indexOf(self.graphicsPreset || 'medium');
+        var next = presetsOrder[(idx + 1) % presetsOrder.length];
+        self.graphicsPreset = next;
+        if (MC.Graphics && typeof MC.Graphics.setPreset === 'function') {
+          MC.Graphics.setPreset(next);
+        }
+        var cfg = (MC.Graphics && typeof MC.Graphics.getConfig === 'function') ? MC.Graphics.getConfig(next) : null;
+        if (cfg) {
+          if (typeof cfg.renderDist === 'number') self.settings.renderDist = cfg.renderDist;
+          if (typeof cfg.clouds === 'boolean') self.settings.clouds = cfg.clouds;
+          if (typeof cfg.smoothLighting === 'boolean') self.settings.smoothLighting = cfg.smoothLighting;
+          if (typeof cfg.particles === 'boolean') self.settings.particles = cfg.particles;
+          self._syncSettingsUI();
+          self._saveSettings();
+        }
+        self._syncGraphicsPresetUI();
+        if (self.cb && typeof self.cb.onGraphicsPresetChange === 'function') {
+          self.cb.onGraphicsPresetChange(next, cfg);
+        }
+        self.showToast('Graphics: ' + (presetLabels[next] || next));
+      });
+      this.el.btnCycleGraphics = btnCycleGfx;
+    }
+
+    var btnCycleVoice = document.getElementById('btn-cycle-voice-mode');
+    if (btnCycleVoice && !btnCycleVoice._mcBound) {
+      btnCycleVoice._mcBound = true;
+      var voiceModes = ['ptt', 'open', 'muted'];
+      var voiceLabels = { ptt: 'Voice: Push-to-Talk (V)', open: 'Voice: Open Mic', muted: 'Voice: Muted' };
+      var vIdx = 0;
+      btnCycleVoice.addEventListener('click', function () {
+        self._playClick();
+        vIdx = (vIdx + 1) % voiceModes.length;
+        var mode = voiceModes[vIdx];
+        btnCycleVoice.textContent = voiceLabels[mode];
+        if (MC.Voice) {
+          if (mode === 'muted' && typeof MC.Voice.setMuted === 'function') MC.Voice.setMuted(true);
+          else if (typeof MC.Voice.setMode === 'function') MC.Voice.setMode(mode);
+        }
+      });
+    }
+
+    var btnCycleSkin = document.getElementById('btn-cycle-skin');
+    if (btnCycleSkin && !btnCycleSkin._mcBound) {
+      btnCycleSkin._mcBound = true;
+      var skinsOrder = ['steve', 'alex', 'knight', 'explorer'];
+      btnCycleSkin.addEventListener('click', function () {
+        self._playClick();
+        var cur = (self.settings && self.settings.playerSkin) || 'steve';
+        var next = skinsOrder[(skinsOrder.indexOf(cur) + 1) % skinsOrder.length];
+        self.settings.playerSkin = next;
+        if (MC.SkinStudio && typeof MC.SkinStudio.applyPreset === 'function') {
+          try { MC.SkinStudio.applyPreset(next === 'explorer' ? 'steve' : next); } catch (_) {}
+        }
+        self._syncSettingsUI();
+        self._saveSettings();
+        self.refreshAccountBadge();
+      });
+    }
+
+    var btnCycleCam = document.getElementById('btn-cycle-camera');
+    if (btnCycleCam && !btnCycleCam._mcBound) {
+      btnCycleCam._mcBound = true;
+      btnCycleCam.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onCycleCameraMode === 'function') self.cb.onCycleCameraMode();
+      });
+      this.el.btnCycleCamera = btnCycleCam;
+    }
+
+    var btnOptControls = document.getElementById('btn-options-controls');
+    if (btnOptControls && !btnOptControls._mcBound) {
+      btnOptControls._mcBound = true;
+      btnOptControls.addEventListener('click', function () {
+        self._playClick();
+        self.showPauseSubView('controls');
+      });
+    }
+
+    // 4. Modal Host Overlays
     if (!document.getElementById('ov-v4-modal-overlay')) {
       var overlay = document.createElement('div');
       overlay.id = 'ov-v4-modal-overlay';
@@ -6120,7 +7009,7 @@
         '<div id="ov-v4-modal-card" class="ov-v4-modal">' +
           '<div class="ov-v4-modal-hdr">' +
             '<h3 id="ov-v4-modal-title" class="ov-v4-modal-title">OpenVoxel</h3>' +
-            '<button id="ov-v4-modal-close" type="button" class="ov-v4-close" title="Close (Esc)">&times;</button>' +
+            '<button id="ov-v4-modal-close" type="button" class="ov-v4-close" title="Close (Esc)">X</button>' +
           '</div>' +
           '<div id="ov-v4-modal-body" class="ov-v4-modal-body"></div>' +
         '</div>';
@@ -6148,7 +7037,7 @@
       this.el.onlineHubHost = hubHost;
     }
 
-    // 7. In-Game Online Room HUD Pill & Mini-Game Banner
+    // 5. In-Game Online Room HUD & Mini-Game Banner
     var hudParent = this.el.hud || document.body;
     if (!document.getElementById('ov-room-hud-pill')) {
       var pill = document.createElement('div');
@@ -6219,10 +7108,22 @@
       this.el.minigameHud = mgHud;
     }
 
-    // 8. Live subscriptions for VC Coin badges & Voice HUD status
+    // 6. Live subscriptions for VC Coin badges, Skin Studio, & Voice HUD status
     if (MC.Shop && typeof MC.Shop.subscribe === 'function' && !this._shopUnsub) {
       this._shopUnsub = MC.Shop.subscribe(function () {
         self._refreshV4Badges();
+        self.refreshAccountBadge();
+        if (self.screen === 'modal' && self.activeModal === 'inventory') {
+          self._renderPaperdoll();
+        }
+      });
+    }
+    if (MC.SkinStudio && typeof MC.SkinStudio.onSkinChange === 'function' && !this._skinStudioUnsub) {
+      this._skinStudioUnsub = MC.SkinStudio.onSkinChange(function () {
+        self.refreshAccountBadge();
+        if (self.screen === 'modal' && self.activeModal === 'inventory') {
+          self._renderPaperdoll();
+        }
       });
     }
     if (MC.Voice && typeof MC.Voice.onStateChange === 'function' && !this._voiceUnsub) {
@@ -6235,6 +7136,17 @@
     this._syncGraphicsPresetUI();
   };
 
+  UI.prototype.setCameraMode = function (mode, label) {
+    var m = ((Math.floor(mode || 0) % 3) + 3) % 3;
+    var shortLabels = ['1st Person', '3rd Person Back', '3rd Person Front'];
+    var text = 'Camera: ' + (shortLabels[m] || '1st Person') + ' (F5)';
+    if (this.el && this.el.btnPauseCamera) this.el.btnPauseCamera.textContent = text;
+    if (this.el && this.el.btnCycleCamera) this.el.btnCycleCamera.textContent = text;
+    if (label && typeof this.showToast === 'function') {
+      this.showToast(label);
+    }
+  };
+
   UI.prototype._syncWorldModePills = function () {
     if (!this.el.worldModesGrid) return;
     var btns = this.el.worldModesGrid.querySelectorAll('.ov-mode-pill');
@@ -6244,11 +7156,10 @@
   };
 
   UI.prototype._syncGraphicsPresetUI = function () {
-    if (!this.el.graphicsPresetGroup) return;
     var cur = this.graphicsPreset || 'medium';
-    var btns = this.el.graphicsPresetGroup.querySelectorAll('.ov-preset-btn');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].classList.toggle('selected', btns[i].dataset.preset === cur);
+    var labels = { low: 'Fast', medium: 'Fancy', high: 'Fabulous' };
+    if (this.el.btnCycleGraphics) {
+      this.el.btnCycleGraphics.textContent = 'Graphics: ' + (labels[cur] || 'Fancy');
     }
   };
 
@@ -6280,7 +7191,7 @@
     return !!this._v4ModalActive;
   };
 
-  UI.prototype._prepareOpenV4Modal = function (name, title, compact) {
+  UI.prototype._prepareOpenV4Modal = function (name, title, compact, bare) {
     if (this._v4ModalActive) {
       this._cleanupV4ModalMounts();
     } else {
@@ -6295,7 +7206,10 @@
     this._v4ModalActive = name;
     if (this.el.crosshair) this.el.crosshair.classList.remove('visible');
     if (name !== 'online_hub' && this.el.v4Overlay) {
-      if (this.el.v4ModalCard) this.el.v4ModalCard.classList.toggle('compact', !!compact);
+      if (this.el.v4ModalCard) {
+        this.el.v4ModalCard.classList.toggle('compact', !!compact);
+        this.el.v4ModalCard.classList.toggle('bare', !!bare);
+      }
       if (this.el.v4ModalTitle) this.el.v4ModalTitle.textContent = title || 'OpenVoxel';
       if (this.el.v4ModalBody) this.el.v4ModalBody.innerHTML = '';
       this.el.v4Overlay.classList.remove('hidden');
@@ -6339,7 +7253,7 @@
       return;
     }
     var self = this;
-    this._prepareOpenV4Modal('online_hub', 'Online Hub', false);
+    this._prepareOpenV4Modal('online_hub', 'Online Hub', false, true);
     if (!this._hubController) {
       this._hubController = MC.Platform.mountHub(this.el.onlineHubHost || document.body, {
         onJoinRoom: function (code, roomInfo) {
@@ -6377,6 +7291,8 @@
           }
         },
         onAuthChange: function (user) {
+          self.refreshAccountBadge();
+          self.refreshWorldList();
           if (self.cb && typeof self.cb.onPlatformAuthChange === 'function') {
             self.cb.onPlatformAuthChange(user);
           }
@@ -6385,8 +7301,18 @@
           if (self.cb && typeof self.cb.onGetPlatformGuestData === 'function') {
             return self.cb.onGetPlatformGuestData();
           }
+          var eq = (MC.Shop && typeof MC.Shop.getEquipped === 'function') ? MC.Shop.getEquipped() : null;
+          var skinCompact = null;
+          try {
+            if (MC.SkinStudio && typeof MC.SkinStudio.exportCompactJSON === 'function') {
+              skinCompact = MC.SkinStudio.exportCompactJSON();
+            }
+          } catch (_) {}
           return {
             coins: (MC.Shop && typeof MC.Shop.getBalance === 'function') ? MC.Shop.getBalance() : 0,
+            avatarSkin: skinCompact || (self.settings && self.settings.playerSkin) || 'steve',
+            cosmetics: eq && eq.netPayload ? eq.netPayload : {},
+            shop: (MC.Shop && typeof MC.Shop.serializeState === 'function') ? MC.Shop.serializeState() : null,
             shopState: (MC.Shop && typeof MC.Shop.serializeState === 'function') ? MC.Shop.serializeState() : null
           };
         },
@@ -6409,16 +7335,18 @@
       return;
     }
     var self = this;
-    this._prepareOpenV4Modal('skin_studio', 'Skin Studio & Wardrobe', false);
+    this._prepareOpenV4Modal('skin_studio', 'Skin Studio', false, true);
     this._skinStudioHandle = MC.SkinStudio.mount(this.el.v4ModalBody, {
       onSave: function (skinObj) {
         self.showToast('Saved skin "' + ((skinObj && skinObj.name) || 'Custom Skin') + '"!');
+        self.refreshAccountBadge();
         if (self.cb && typeof self.cb.onSkinStudioEquip === 'function') {
           self.cb.onSkinStudioEquip(skinObj);
         }
       },
       onEquip: function (skinObj) {
         self.showToast('Equipped skin "' + ((skinObj && skinObj.name) || 'Custom Skin') + '"!');
+        self.refreshAccountBadge();
         if (self.cb && typeof self.cb.onSkinStudioEquip === 'function') {
           self.cb.onSkinStudioEquip(skinObj);
         }
@@ -6433,9 +7361,12 @@
             data: payload && payload.compactJSON,
             thumbnail: payload && payload.pngDataUrl
           }).then(function (r) {
-            self.showToast(r && r.ok ? 'Published skin to Community Gallery!' : ((r && r.error) || 'Sign in via Online Hub to publish skins.'));
+            self.showToast(r && r.ok ? 'Published skin to Community Gallery!' : ((r && r.error) || 'Sign in to publish skins.'));
           });
         }
+      },
+      onOpenShop: function (tab) {
+        self.openShop(tab || 'skin');
       },
       onClose: function () {
         self.closeV4Modal();
@@ -6449,9 +7380,12 @@
       return;
     }
     var self = this;
-    this._prepareOpenV4Modal('shop', 'Voxel Market \u2014 Cosmetics & Blueprints', false);
+    this._prepareOpenV4Modal('shop', 'Voxel Market', false, true);
     this._shopHandle = MC.Shop.mount(this.el.v4ModalBody, {
       initialTab: tab || 'featured',
+      onOpenSkinStudio: function () {
+        self.openSkinStudio();
+      },
       onClose: function () {
         self.closeV4Modal();
       },
@@ -6471,12 +7405,36 @@
     }
     var self = this;
     var o = opts || {};
-    this._prepareOpenV4Modal('blueprints', 'Blueprints Studio (B)', false);
+    this._prepareOpenV4Modal('blueprints', 'Blueprints Studio (B)', false, false);
     var body = this.el.v4ModalBody;
     if (!body) return;
 
+    function getCombinedBlueprints() {
+      var list = (MC.Blueprints && typeof MC.Blueprints.getAll === 'function') ? MC.Blueprints.getAll().slice() : [];
+      if (MC.Shop && typeof MC.Shop.getUnlockedBlueprints === 'function' && typeof MC.Shop.getShopBlueprint === 'function') {
+        var unlocked = MC.Shop.getUnlockedBlueprints();
+        for (var ui = 0; ui < unlocked.length; ui++) {
+          var item = unlocked[ui];
+          var sbp = MC.Shop.getShopBlueprint(item.blueprintId || item.id);
+          if (sbp && !list.some(function (x) { return x && x.id === sbp.id; })) {
+            list.push(sbp);
+          }
+        }
+      }
+      return list;
+    }
+
+    function resolveBlueprintById(bpId) {
+      if (!bpId) return null;
+      if (MC.Shop && typeof MC.Shop.getShopBlueprint === 'function') {
+        var sbp = MC.Shop.getShopBlueprint(bpId);
+        if (sbp) return sbp;
+      }
+      return (MC.Blueprints && typeof MC.Blueprints.getById === 'function') ? MC.Blueprints.getById(bpId) : null;
+    }
+
     function renderPanel() {
-      var list = typeof MC.Blueprints.getAll === 'function' ? MC.Blueprints.getAll() : [];
+      var list = getCombinedBlueprints();
       var state = (typeof o.getState === 'function') ? o.getState() : (self.cb && typeof self.cb.getBlueprintState === 'function' ? self.cb.getBlueprintState() : {});
       var activeId = state && state.activeBlueprint ? state.activeBlueprint.id : null;
       var pos1 = state && state.pos1 ? state.pos1.join(', ') : 'Not set';
@@ -6490,18 +7448,21 @@
         var isAct = bp.id === activeId;
         var dims = bp.size ? (bp.size[0] + 'x' + bp.size[1] + 'x' + bp.size[2]) : '?';
         var bCount = Array.isArray(bp.blocks) ? bp.blocks.length : 0;
+        var tagHtml = bp.shopBlueprint
+          ? ' <span style="font-size:11px;color:#aa5500;">[Market Pro]</span>'
+          : (bp.builtin ? ' <span style="font-size:11px;color:#0055aa;">[Built-in]</span>' : ' <span style="font-size:11px;color:#007700;">[Saved]</span>');
         itemsHtml +=
           '<div class="ov-bp-item' + (isAct ? ' active' : '') + '">' +
             '<div>' +
-              '<strong>' + escapeHtml(bp.name || bp.id) + '</strong>' +
-              (bp.builtin ? ' <span style="font-size:10px;color:#38bdf8;">[Built-in]</span>' : ' <span style="font-size:10px;color:#a7f3d0;">[Saved]</span>') +
-              '<div style="font-size:11px;color:#94a3b8;">' + escapeHtml(dims + ' \u00B7 ' + bCount + ' blocks') + '</div>' +
+              '<span>' + escapeHtml(bp.name || bp.id) + '</span>' +
+              tagHtml +
+              '<div style="font-size:11px;color:#606060;">' + escapeHtml(dims + ' \u00B7 ' + bCount + ' blocks') + '</div>' +
             '</div>' +
-            '<div style="display:flex;gap:5px;flex-wrap:wrap;">' +
-              '<button type="button" class="ov-v4-btn accent" data-bp-act="select" data-bp-id="' + escapeHtml(bp.id) + '">' + (isAct ? 'Selected' : 'Preview') + '</button>' +
+            '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
+              '<button type="button" class="ov-v4-btn" data-bp-act="select" data-bp-id="' + escapeHtml(bp.id) + '">' + (isAct ? 'Selected' : 'Preview') + '</button>' +
               '<button type="button" class="ov-v4-btn" data-bp-act="export" data-bp-id="' + escapeHtml(bp.id) + '">JSON</button>' +
-              '<button type="button" class="ov-v4-btn primary" data-bp-act="publish" data-bp-id="' + escapeHtml(bp.id) + '">Publish</button>' +
-              (!bp.builtin ? '<button type="button" class="ov-v4-btn danger" data-bp-act="delete" data-bp-id="' + escapeHtml(bp.id) + '">Del</button>' : '') +
+              '<button type="button" class="ov-v4-btn" data-bp-act="publish" data-bp-id="' + escapeHtml(bp.id) + '">Publish</button>' +
+              (!bp.builtin && !bp.shopBlueprint ? '<button type="button" class="ov-v4-btn danger" data-bp-act="delete" data-bp-id="' + escapeHtml(bp.id) + '">Del</button>' : '') +
             '</div>' +
           '</div>';
       }
@@ -6509,32 +7470,32 @@
       body.innerHTML =
         '<div class="ov-bp-grid">' +
           '<div class="ov-bp-card">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-              '<strong>Blueprint Library (' + list.length + ')</strong>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">' +
+              '<span>Blueprint Library (' + list.length + ')</span>' +
               '<div style="display:flex;gap:6px;">' +
-                '<button type="button" class="ov-v4-btn" data-bp-act="rotate">Rotate (R): ' + rotDeg + '&deg;</button>' +
-                '<button type="button" class="ov-v4-btn primary" data-bp-act="paste">Paste Now</button>' +
+                '<button type="button" class="ov-v4-btn" data-bp-act="rotate">Rotate: ' + rotDeg + '&deg;</button>' +
+                '<button type="button" class="ov-v4-btn" data-bp-act="paste">Paste</button>' +
                 '<button type="button" class="ov-v4-btn danger" data-bp-act="undo">Undo (' + undoCount + ')</button>' +
               '</div>' +
             '</div>' +
-            '<div class="ov-bp-list">' + (itemsHtml || '<div style="color:#94a3b8;font-size:12px;">No blueprints available.</div>') + '</div>' +
-            '<div style="font-size:11px;color:#94a3b8;">Tip: Select a blueprint to preview a live hologram in-world. Press <strong>R</strong> to rotate, <strong>Right-Click / Enter</strong> to paste, <strong>Ctrl+Z</strong> to undo.</div>' +
+            '<div class="ov-bp-list">' + (itemsHtml || '<div style="font-size:12px;">No blueprints available.</div>') + '</div>' +
+            '<div style="font-size:11px;color:#e0e0e0;">Select a blueprint to preview. R rotates, RMB pastes, Ctrl+Z undoes.</div>' +
           '</div>' +
           '<div class="ov-bp-card">' +
-            '<strong>Capture Region from World</strong>' +
-            '<div style="font-size:11px;color:#94a3b8;">Pos 1: <strong style="color:#e2e8f0;">' + escapeHtml(pos1) + '</strong> &middot; Pos 2: <strong style="color:#e2e8f0;">' + escapeHtml(pos2) + '</strong></div>' +
+            '<span>Capture Region from World</span>' +
+            '<div style="font-size:12px;">Pos 1: ' + escapeHtml(pos1) + ' | Pos 2: ' + escapeHtml(pos2) + '</div>' +
             '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
-              '<button type="button" class="ov-v4-btn" data-bp-act="set-pos1">Set Pos 1 (Here)</button>' +
-              '<button type="button" class="ov-v4-btn" data-bp-act="set-pos2">Set Pos 2 (Here)</button>' +
+              '<button type="button" class="ov-v4-btn" data-bp-act="set-pos1">Set Pos 1</button>' +
+              '<button type="button" class="ov-v4-btn" data-bp-act="set-pos2">Set Pos 2</button>' +
             '</div>' +
             '<div style="display:flex;gap:6px;">' +
               '<input id="ov-bp-name-input" class="ov-v4-input" style="flex:1;" placeholder="Blueprint name" value="My Structure">' +
-              '<button type="button" class="ov-v4-btn primary" data-bp-act="capture">Capture</button>' +
+              '<button type="button" class="ov-v4-btn" data-bp-act="capture">Capture</button>' +
             '</div>' +
-            '<strong style="margin-top:6px;">JSON Import / Export</strong>' +
-            '<textarea id="ov-bp-json-box" class="ov-v4-input" rows="5" spellcheck="false" placeholder="Paste blueprint JSON here to import, or click JSON on any blueprint to export..."></textarea>' +
+            '<span style="margin-top:4px;">JSON Import / Export</span>' +
+            '<textarea id="ov-bp-json-box" class="ov-v4-input" rows="5" spellcheck="false" placeholder="Paste blueprint JSON here..."></textarea>' +
             '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
-              '<button type="button" class="ov-v4-btn accent" data-bp-act="import">Import JSON</button>' +
+              '<button type="button" class="ov-v4-btn" data-bp-act="import">Import JSON</button>' +
               '<button type="button" class="ov-v4-btn" data-bp-act="clear-preview">Clear Preview</button>' +
             '</div>' +
           '</div>' +
@@ -6549,7 +7510,7 @@
       var bpId = btn.getAttribute('data-bp-id');
 
       if (act === 'select' && bpId) {
-        var chosen = MC.Blueprints.getById(bpId);
+        var chosen = resolveBlueprintById(bpId);
         if (chosen && self.cb && typeof self.cb.onSelectBlueprint === 'function') {
           self.cb.onSelectBlueprint(chosen);
         }
@@ -6591,13 +7552,13 @@
         return;
       }
       if (act === 'export' && bpId) {
-        var expBp = MC.Blueprints.getById(bpId);
+        var expBp = resolveBlueprintById(bpId);
         if (expBp) {
           var str = MC.Blueprints.serialize(expBp);
           var box = document.getElementById('ov-bp-json-box');
           if (box) box.value = str;
           copyTextToClipboard(str).then(function (ok) {
-            self.showToast(ok ? ('Copied "' + expBp.name + '" JSON to clipboard!') : 'Blueprint JSON exported below.');
+            self.showToast(ok ? ('Copied "' + expBp.name + '" JSON!') : 'Blueprint JSON exported below.');
           });
         }
         return;
@@ -6620,7 +7581,7 @@
         return;
       }
       if (act === 'publish' && bpId) {
-        var pubBp = MC.Blueprints.getById(bpId);
+        var pubBp = resolveBlueprintById(bpId);
         if (pubBp) {
           if (self.cb && typeof self.cb.onPublishBlueprint === 'function') {
             self.cb.onPublishBlueprint(pubBp);
@@ -6634,7 +7595,7 @@
                 if (MC.Shop && typeof MC.Shop.recordEvent === 'function') MC.Shop.recordEvent('blueprint_publish', 1);
                 self.showToast('Published "' + pubBp.name + '" to Community Gallery!');
               } else {
-                self.showToast((r && r.error) || 'Sign in via Online Hub to publish blueprints.');
+                self.showToast((r && r.error) || 'Sign in to publish blueprints.');
               }
             });
           }
@@ -6661,7 +7622,7 @@
 
   UI.prototype.openEmoteWheel = function () {
     var self = this;
-    this._prepareOpenV4Modal('emote_wheel', 'Emote Wheel (G)', true);
+    this._prepareOpenV4Modal('emote_wheel', 'Emote Wheel (G)', true, false);
     var body = this.el.v4ModalBody;
     if (!body) return;
 
@@ -6742,7 +7703,7 @@
     if (!status || !status.mode || status.phase === 'ended' || status.finished) {
       if (status && status.winner) {
         this.el.minigameHud.classList.remove('hidden');
-        this.el.minigameHud.textContent = String(status.mode || 'Match').toUpperCase() + ' \u2014 Winner: ' + status.winner + '!';
+        this.el.minigameHud.textContent = String(status.mode || 'Match').toUpperCase() + ' - Winner: ' + status.winner + '!';
         return;
       }
       this.el.minigameHud.classList.add('hidden');
@@ -6759,6 +7720,23 @@
       parts.push('Alive: ' + status.aliveCount);
     }
     this.el.minigameHud.textContent = parts.join(' \u00B7 ');
+  };
+
+  // Static convenience hooks for cloud_worlds.js & external v4 modules
+  UI.refreshAccountBadge = function () {
+    if (UI._instance && typeof UI._instance.refreshAccountBadge === 'function') {
+      UI._instance.refreshAccountBadge();
+    }
+  };
+  UI.openAccountModal = function (defaultTab, statusMsg) {
+    if (UI._instance && typeof UI._instance.openAccountModal === 'function') {
+      UI._instance.openAccountModal(defaultTab, statusMsg);
+    }
+  };
+  UI.refreshWorldList = function () {
+    if (UI._instance && typeof UI._instance.refreshWorldList === 'function') {
+      UI._instance.refreshWorldList();
+    }
   };
 
   UI.svgArmor = svgArmor;

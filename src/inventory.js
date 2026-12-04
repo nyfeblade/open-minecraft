@@ -417,6 +417,7 @@
     }
     // 0: Helmet, 1: Chestplate, 2: Leggings, 3: Boots
     this.armor = [null, null, null, null];
+    this.offhand = null;
     this.selectedSlot = 0;
     this.dirty = true;
   }
@@ -463,6 +464,27 @@
     this.dirty = true;
   };
 
+  Inventory.prototype.getOffhand = function() {
+    return this.offhand || null;
+  };
+
+  Inventory.prototype.setOffhand = function(slot) {
+    this.offhand = sanitizeSlot(slot);
+    this.dirty = true;
+  };
+
+  Inventory.prototype.swapOffhand = function(slotIdx) {
+    var idx = (typeof slotIdx === 'number' && isFinite(slotIdx))
+      ? Math.floor(slotIdx)
+      : this.selectedSlot;
+    if (idx < 0 || idx >= this.size) return false;
+    var tmp = this.slots[idx];
+    this.slots[idx] = this.offhand;
+    this.offhand = tmp;
+    this.dirty = true;
+    return true;
+  };
+
   Inventory.prototype.clear = function() {
     for (var i = 0; i < this.size; i++) {
       this.slots[i] = null;
@@ -470,6 +492,7 @@
     for (var a = 0; a < 4; a++) {
       this.armor[a] = null;
     }
+    this.offhand = null;
     this.dirty = true;
   };
 
@@ -777,7 +800,8 @@
     return {
       selectedSlot: this.selectedSlot,
       slots: out,
-      armor: armorOut
+      armor: armorOut,
+      offhand: cloneSlot(this.offhand)
     };
   };
 
@@ -802,6 +826,7 @@
       }
       srcSlots = Array.isArray(data.slots) ? data.slots : null;
       srcArmor = Array.isArray(data.armor) ? data.armor : null;
+      this.offhand = data.offhand ? sanitizeSlot(data.offhand) : null;
     }
     if (srcSlots) {
       var len = srcSlots.length < this.size ? srcSlots.length : this.size;

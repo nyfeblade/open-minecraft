@@ -30,7 +30,7 @@
 
   var MOB_SPECS = {
     pig: {
-      passive: true, hw: 0.42, h: 0.90, maxHp: 10, speed: 2.1, fleeSpeed: 4.1,
+      passive: true, hw: 0.40, h: 0.90, maxHp: 10, speed: 2.1, fleeSpeed: 4.1,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, breedItem: 'CARROT', xp: [1, 3]
     },
     cow: {
@@ -38,7 +38,7 @@
       attackDmg: 0, chaseDist: 0, burnsInDay: false, breedItem: 'WHEAT_ITEM', xp: [1, 3]
     },
     sheep: {
-      passive: true, hw: 0.42, h: 1.25, maxHp: 8, speed: 2.0, fleeSpeed: 3.8,
+      passive: true, hw: 0.40, h: 1.25, maxHp: 8, speed: 2.0, fleeSpeed: 3.8,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, breedItem: 'WHEAT_ITEM', xp: [1, 3]
     },
     chicken: {
@@ -46,7 +46,7 @@
       attackDmg: 0, chaseDist: 0, burnsInDay: false, slowFall: true, breedItem: 'WHEAT_SEEDS', xp: [1, 3]
     },
     wolf: {
-      passive: true, neutral: true, tameable: true, hw: 0.32, h: 0.85, maxHp: 8, speed: 3.0, fleeSpeed: 3.4,
+      passive: true, neutral: true, tameable: true, hw: 0.35, h: 0.85, maxHp: 8, speed: 3.0, fleeSpeed: 3.4,
       attackDmg: 4, chaseDist: 16, burnsInDay: false, xp: [1, 3]
     },
     horse: {
@@ -54,7 +54,7 @@
       attackDmg: 0, chaseDist: 0, burnsInDay: false, xp: [1, 3]
     },
     rabbit: {
-      passive: true, hopper: true, hw: 0.22, h: 0.50, maxHp: 3, speed: 3.2, fleeSpeed: 5.0,
+      passive: true, hopper: true, hw: 0.25, h: 0.50, maxHp: 3, speed: 3.2, fleeSpeed: 5.0,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, breedItem: 'CARROT', xp: [1, 3]
     },
     squid: {
@@ -62,15 +62,15 @@
       attackDmg: 0, chaseDist: 0, burnsInDay: false, xp: [1, 3]
     },
     villager: {
-      passive: true, trader: true, hw: 0.34, h: 1.90, maxHp: 20, speed: 2.1, fleeSpeed: 3.4,
+      passive: true, trader: true, hw: 0.30, h: 1.85, maxHp: 20, speed: 2.1, fleeSpeed: 3.4,
       attackDmg: 0, chaseDist: 0, burnsInDay: false, xp: [0, 0]
     },
     iron_golem: {
-      passive: true, neutral: true, guardian: true, hw: 0.68, h: 2.70, maxHp: 100, speed: 2.3, fleeSpeed: 2.3,
+      passive: true, neutral: true, guardian: true, hw: 0.65, h: 2.70, maxHp: 100, speed: 2.3, fleeSpeed: 2.3,
       attackDmg: 14, chaseDist: 16, burnsInDay: false, knockbackResist: 0.85, xp: [0, 0]
     },
     zombie: {
-      passive: false, hw: 0.34, h: 1.85, maxHp: 20, speed: 2.65, fleeSpeed: 2.65,
+      passive: false, hw: 0.30, h: 1.85, maxHp: 20, speed: 2.65, fleeSpeed: 2.65,
       attackDmg: 3, chaseDist: 18, burnsInDay: true, xp: [5, 5]
     },
     baby_zombie: {
@@ -82,19 +82,19 @@
       attackDmg: 3, chaseDist: 22, burnsInDay: false, xp: [12, 12]
     },
     skeleton: {
-      passive: false, hw: 0.32, h: 1.85, maxHp: 20, speed: 2.55, fleeSpeed: 2.55,
+      passive: false, hw: 0.30, h: 1.85, maxHp: 20, speed: 2.55, fleeSpeed: 2.55,
       attackDmg: 3, chaseDist: 20, burnsInDay: true, xp: [5, 5]
     },
     spider: {
-      passive: false, climber: true, hw: 0.65, h: 0.85, maxHp: 16, speed: 3.35, fleeSpeed: 3.35,
+      passive: false, climber: true, hw: 0.65, h: 0.90, maxHp: 16, speed: 3.35, fleeSpeed: 3.35,
       attackDmg: 2, chaseDist: 16, burnsInDay: false, xp: [5, 5]
     },
     creeper: {
-      passive: false, hw: 0.34, h: 1.65, maxHp: 20, speed: 2.45, fleeSpeed: 2.45,
+      passive: false, hw: 0.30, h: 1.70, maxHp: 20, speed: 2.45, fleeSpeed: 2.45,
       attackDmg: 0, chaseDist: 16, burnsInDay: false, xp: [5, 5]
     },
     enderman: {
-      passive: false, neutral: true, hw: 0.32, h: 2.90, maxHp: 40, speed: 4.1, fleeSpeed: 4.1,
+      passive: false, neutral: true, hw: 0.30, h: 2.85, maxHp: 40, speed: 4.1, fleeSpeed: 4.1,
       attackDmg: 7, chaseDist: 24, burnsInDay: false, xp: [5, 5]
     },
     slime: {
@@ -102,7 +102,7 @@
       attackDmg: 2, chaseDist: 16, burnsInDay: false, xp: [2, 4]
     },
     witch: {
-      passive: false, hw: 0.34, h: 1.95, maxHp: 26, speed: 2.35, fleeSpeed: 2.35,
+      passive: false, hw: 0.30, h: 1.90, maxHp: 26, speed: 2.35, fleeSpeed: 2.35,
       attackDmg: 4, chaseDist: 16, burnsInDay: false, xp: [5, 5]
     },
     ghast: {
@@ -110,11 +110,11 @@
       attackDmg: 6, chaseDist: 44, burnsInDay: false, xp: [5, 5]
     },
     zombified_piglin: {
-      passive: false, neutral: true, fireImmune: true, hw: 0.34, h: 1.90, maxHp: 20, speed: 3.1, fleeSpeed: 3.1,
+      passive: false, neutral: true, fireImmune: true, hw: 0.30, h: 1.85, maxHp: 20, speed: 3.1, fleeSpeed: 3.1,
       attackDmg: 5, chaseDist: 20, burnsInDay: false, xp: [5, 5]
     },
     blaze: {
-      passive: false, flying: true, fireImmune: true, hw: 0.34, h: 1.80, maxHp: 20, speed: 2.8, fleeSpeed: 2.8,
+      passive: false, flying: true, fireImmune: true, hw: 0.30, h: 1.80, maxHp: 20, speed: 2.8, fleeSpeed: 2.8,
       attackDmg: 5, chaseDist: 24, burnsInDay: false, xp: [10, 10]
     },
     magma_cube: {
@@ -126,7 +126,7 @@
       attackDmg: 10, chaseDist: 128, burnsInDay: false, knockbackResist: 1.0, xp: [120, 120]
     },
     wither_skeleton: {
-      passive: false, fireImmune: true, hw: 0.36, h: 2.40, maxHp: 20, speed: 2.85, fleeSpeed: 2.85,
+      passive: false, fireImmune: true, hw: 0.35, h: 2.40, maxHp: 20, speed: 2.85, fleeSpeed: 2.85,
       attackDmg: 5, chaseDist: 20, burnsInDay: false, xp: [5, 5]
     },
     wither: {
@@ -134,7 +134,7 @@
       attackDmg: 8, chaseDist: 64, burnsInDay: false, knockbackResist: 0.9, xp: [50, 50]
     },
     warden: {
-      passive: false, isBoss: true, blind: true, hw: 0.62, h: 2.90, maxHp: 500, speed: 3.1, fleeSpeed: 4.5,
+      passive: false, isBoss: true, blind: true, hw: 0.45, h: 2.90, maxHp: 500, speed: 3.1, fleeSpeed: 4.5,
       attackDmg: 16, chaseDist: 28, burnsInDay: false, knockbackResist: 1.0, xp: [80, 120]
     }
   };
@@ -163,14 +163,24 @@
 
   function getBlocks() {
     return MC.BLOCKS || {
-      AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, SAND: 6, BEDROCK: 11, WATER: 12, LAVA: 13,
-      TORCH: 32, TNT: 35, WOOL: 42, NETHERRACK: 44, OBSIDIAN: 45, PORTAL: 46,
-      GLOWSTONE: 47, FIRE: 54, END_STONE: 60, END_PORTAL_FRAME: 61, END_PORTAL: 62,
+      AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, COBBLESTONE: 4, SAND: 6, BEDROCK: 11, WATER: 12, LAVA: 13,
+      OAK_LOG: 14, OAK_PLANKS: 15, OAK_LEAVES: 16,
+      BIRCH_LOG: 17, BIRCH_PLANKS: 18, BIRCH_LEAVES: 19,
+      SPRUCE_LOG: 20, SPRUCE_PLANKS: 21, SPRUCE_LEAVES: 22,
+      TORCH: 32, GLASS: 33, TNT: 35, CACTUS: 36, TALL_GRASS: 37, POPPY: 38, DANDELION: 39,
+      WOOL: 42, NETHERRACK: 44, OBSIDIAN: 45, PORTAL: 46,
+      OAK_DOOR_CLOSED: 47, OAK_DOOR_OPEN: 48, OAK_FENCE: 49, OAK_SLAB: 50, COBBLE_SLAB: 51, BED: 52,
+      GLOWSTONE: 47, FIRE: 54, OAK_STAIRS: 55, COBBLE_STAIRS: 56,
+      END_STONE: 60, END_PORTAL_FRAME: 61, END_PORTAL: 62, ENCHANTING_TABLE: 63, FARMLAND: 64,
       DRAGON_EGG: 73,
-      NETHER_BRICK: 76, NETHER_WART: 77, SOUL_SAND: 78, STONE_BRICKS: 79,
+      NETHER_BRICK: 76, NETHER_WART: 77, SOUL_SAND: 78, STONE_BRICKS: 79, IRON_BARS: 80,
       WITHER_SKULL_BLOCK: 81, RAIL: 82, POWERED_RAIL: 83,
-      ENDER_CHEST: 88, CAMPFIRE: 92, SOUL_FIRE: 99,
-      RED_SAND: 198, CRIMSON_NYLIUM: 202, WARPED_NYLIUM: 207, BASALT: 211
+      ENDER_CHEST: 88, CAMPFIRE: 92, OAK_TRAPDOOR: 93, GLASS_PANE: 95, LILY_PAD: 97, BAMBOO: 98, SOUL_FIRE: 99,
+      JUNGLE_LOG: 190, JUNGLE_LEAVES: 192, ACACIA_LOG: 194, ACACIA_LEAVES: 196,
+      RED_SAND: 198, CHERRY_LOG: 199, CHERRY_LEAVES: 201,
+      CRIMSON_NYLIUM: 202, CRIMSON_STEM: 203, CRIMSON_WART_BLOCK: 205,
+      WARPED_NYLIUM: 207, WARPED_STEM: 208, WARPED_WART_BLOCK: 210, BASALT: 211,
+      NETHER_BRICK_FENCE: 230
     };
   }
 
@@ -482,20 +492,23 @@
     return total;
   }
 
-  function addToPlayerInventory(player, itemId, count, enchants, customName) {
+  function addToPlayerInventory(player, itemId, count, enchants, customName, durability) {
     if (!player || !player.inventory || count <= 0) return 0;
     var inv = player.inventory;
 
     // Inspectable slots array + addItem/add/give method
     var slots = Array.isArray(inv.slots) ? inv.slots : (Array.isArray(inv) ? inv : null);
-    var hasMeta = !!(enchants || customName);
+    var hasDur = (typeof durability === 'number' && isFinite(durability));
+    var hasMeta = !!(enchants || customName || hasDur);
     if (hasMeta && slots) {
       for (var k = 0; k < slots.length; k++) {
         if (!slots[k] || slots[k].count <= 0) {
           var metaSlot = { id: itemId, count: count };
+          if (hasDur) metaSlot.durability = durability;
           if (enchants) metaSlot.enchants = Object.assign({}, enchants);
           if (customName) metaSlot.customName = customName;
           slots[k] = metaSlot;
+          inv.dirty = true;
           return count;
         }
       }
@@ -548,23 +561,132 @@
     return 0;
   }
 
+  var COL_EPS = 0.0001;
+  var SNAP_EPS = 0.002;
+
+  function isLeafBlockId(id) {
+    if (!id) return false;
+    var B = getBlocks();
+    if (id === B.OAK_LEAVES || id === B.BIRCH_LEAVES || id === B.SPRUCE_LEAVES ||
+        id === B.JUNGLE_LEAVES || id === B.ACACIA_LEAVES || id === B.CHERRY_LEAVES ||
+        id === B.CRIMSON_WART_BLOCK || id === B.WARPED_WART_BLOCK) {
+      return true;
+    }
+    if (MC.Registry && typeof MC.Registry.getBlockInfo === 'function') {
+      var info = MC.Registry.getBlockInfo(id);
+      if (info && (info.material === 'leaves' || info.customModel === 'leaves')) return true;
+    }
+    return false;
+  }
+
+  function isLogBlockId(id) {
+    if (!id) return false;
+    var B = getBlocks();
+    return id === B.OAK_LOG || id === B.BIRCH_LOG || id === B.SPRUCE_LOG ||
+           id === B.JUNGLE_LOG || id === B.ACACIA_LOG || id === B.CHERRY_LOG ||
+           id === B.CRIMSON_STEM || id === B.WARPED_STEM;
+  }
+
+  function isHazardBlockId(id) {
+    if (!id) return false;
+    var B = getBlocks();
+    return id === B.LAVA || id === B.FIRE || id === B.SOUL_FIRE ||
+           id === B.CACTUS || id === B.CAMPFIRE;
+  }
+
+  function isFenceBlockId(id) {
+    if (!id) return false;
+    var B = getBlocks();
+    if (id === B.OAK_FENCE || id === B.NETHER_BRICK_FENCE) return true;
+    if (MC.Registry && typeof MC.Registry.isFence === 'function') {
+      return !!MC.Registry.isFence(id);
+    }
+    return false;
+  }
+
+  function getBlockMetaSafe(world, bx, by, bz) {
+    if (world && typeof world.getMeta === 'function') {
+      return world.getMeta(bx, by, bz) | 0;
+    }
+    return 0;
+  }
+
+  function getBlockHeightById(id, meta) {
+    var B = getBlocks();
+    if (id === B.OAK_SLAB || id === B.COBBLE_SLAB) return 0.5;
+    if (id === B.OAK_STAIRS || id === B.COBBLE_STAIRS) return (meta && (meta & 4)) ? 1.0 : 0.5;
+    if (id === B.BED) return 0.5625;
+    if (id === B.ENCHANTING_TABLE) return 0.75;
+    if (id === B.END_PORTAL_FRAME) return 0.8125;
+    if (id === B.FARMLAND) return 0.9375;
+    if (id === B.OAK_FENCE || id === B.NETHER_BRICK_FENCE) return 1.5;
+    if (id === B.OAK_TRAPDOOR) {
+      if (meta && (meta & 4)) return 0;
+      return (meta && (meta & 8)) ? 1.0 : 0.1875;
+    }
+    if (id === B.CAMPFIRE) return 0.4375;
+    if (id === B.LILY_PAD) return 0.0625;
+    if (id === B.ENDER_CHEST) return 0.875;
+    if (MC.Registry) {
+      if (typeof MC.Registry.isSlab === 'function' && MC.Registry.isSlab(id)) return 0.5;
+      if (typeof MC.Registry.isBed === 'function' && MC.Registry.isBed(id)) return 0.5625;
+      if (typeof MC.Registry.isFence === 'function' && MC.Registry.isFence(id)) return 1.5;
+    }
+    return 1.0;
+  }
+
   function isSolidBlock(world, x, y, z) {
     if (!world) return false;
     var bx = Math.floor(x);
     var by = Math.floor(y);
     var bz = Math.floor(z);
-    if (typeof world.isSolid === 'function') return !!world.isSolid(bx, by, bz);
     if (typeof world.getBlock === 'function') {
       var id = world.getBlock(bx, by, bz);
       if (!id) return false;
+      var B = getBlocks();
+      if (id === B.OAK_DOOR_OPEN) return false;
+      if (id === B.OAK_TRAPDOOR && (getBlockMetaSafe(world, bx, by, bz) & 4)) return false;
+      if (isLeafBlockId(id)) return true;
       if (MC.Registry && typeof MC.Registry.getBlockInfo === 'function') {
         var info = MC.Registry.getBlockInfo(id);
-        return info ? !!info.solid : id !== 0;
+        if (info) return !!info.solid;
       }
-      var B = getBlocks();
-      return id !== B.AIR && id !== B.WATER && id !== B.LAVA;
+      if (typeof world.isSolid === 'function') return !!world.isSolid(bx, by, bz);
+      return id !== B.AIR && id !== B.WATER && id !== B.LAVA &&
+             id !== B.FIRE && id !== B.SOUL_FIRE &&
+             id !== B.TALL_GRASS && id !== B.POPPY && id !== B.DANDELION &&
+             id !== B.TORCH && id !== B.PORTAL && id !== B.END_PORTAL;
     }
+    if (typeof world.isSolid === 'function') return !!world.isSolid(bx, by, bz);
     return false;
+  }
+
+  function getBlockCollisionHeight(world, bx, by, bz) {
+    if (!world) return 0;
+    if (typeof world.getBlock === 'function') {
+      var id = world.getBlock(bx, by, bz);
+      if (!id) return 0;
+      var B = getBlocks();
+      if (id === B.OAK_DOOR_OPEN) return 0;
+      if (id === B.OAK_TRAPDOOR) {
+        var tMeta = getBlockMetaSafe(world, bx, by, bz);
+        if (tMeta & 4) return 0;
+        return (tMeta & 8) ? 1.0 : 0.1875;
+      }
+      if (isLeafBlockId(id)) return 1.0;
+      if (MC.Registry && typeof MC.Registry.getBlockInfo === 'function') {
+        var info = MC.Registry.getBlockInfo(id);
+        if (info && !info.solid) return 0;
+      } else if (typeof world.isSolid === 'function' && !world.isSolid(bx, by, bz)) {
+        return 0;
+      } else if (id === B.AIR || id === B.WATER || id === B.LAVA || id === B.FIRE ||
+                 id === B.SOUL_FIRE || id === B.TALL_GRASS || id === B.POPPY ||
+                 id === B.DANDELION || id === B.TORCH || id === B.PORTAL || id === B.END_PORTAL) {
+        return 0;
+      }
+      return getBlockHeightById(id, getBlockMetaSafe(world, bx, by, bz));
+    }
+    return (typeof world.isSolid === 'function' && world.isSolid(bx, by, bz)) ? 1.0 : 0;
   }
 
   function isWaterBlock(world, x, y, z) {
@@ -629,75 +751,760 @@
     return (sampleSkyLight(world, bx, by, bz) << 4) | sampleBlockLight(world, bx, by, bz);
   }
 
-  function aabbCollides(world, x, y, z, hw, h) {
-    var eps = 0.001;
-    var minX = Math.floor(x - hw + eps);
-    var maxX = Math.floor(x + hw - eps);
-    var minY = Math.floor(y + eps);
-    var maxY = Math.floor(y + h - eps);
-    var minZ = Math.floor(z - hw + eps);
-    var maxZ = Math.floor(z + hw - eps);
+  function isAABBFree(world, x, y, z, halfW, height) {
+    if (!world) return true;
+    var minX = Math.floor(x - halfW + COL_EPS);
+    var maxX = Math.floor(x + halfW - COL_EPS);
+    var minY = Math.floor(y - 0.55 + COL_EPS);
+    var maxY = Math.floor(y + height - COL_EPS);
+    var minZ = Math.floor(z - halfW + COL_EPS);
+    var maxZ = Math.floor(z + halfW - COL_EPS);
 
     for (var by = minY; by <= maxY; by++) {
       for (var bz = minZ; bz <= maxZ; bz++) {
         for (var bx = minX; bx <= maxX; bx++) {
-          if (isSolidBlock(world, bx, by, bz)) return true;
+          var bh = getBlockCollisionHeight(world, bx, by, bz);
+          if (bh > 0 && by < y + height - COL_EPS && (by + bh) > y + COL_EPS) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  function aabbCollides(world, x, y, z, hw, h) {
+    return !isAABBFree(world, x, y, z, hw, h);
+  }
+
+  function hasHazardInAABB(world, x, y, z, halfW, height, rejectWater) {
+    if (!world) return false;
+    var minX = Math.floor(x - halfW + COL_EPS);
+    var maxX = Math.floor(x + halfW - COL_EPS);
+    var minY = Math.floor(y + COL_EPS);
+    var maxY = Math.floor(y + height - COL_EPS);
+    var minZ = Math.floor(z - halfW + COL_EPS);
+    var maxZ = Math.floor(z + halfW - COL_EPS);
+    var hasGetBlock = typeof world.getBlock === 'function';
+    var B = getBlocks();
+
+    for (var by = minY; by <= maxY; by++) {
+      for (var bz = minZ; bz <= maxZ; bz++) {
+        for (var bx = minX; bx <= maxX; bx++) {
+          if (hasGetBlock) {
+            var id = world.getBlock(bx, by, bz);
+            if (!id) continue;
+            if (isHazardBlockId(id)) return true;
+            if (rejectWater && id === B.WATER) return true;
+          } else {
+            if (isLavaBlock(world, bx, by, bz)) return true;
+            if (rejectWater && isWaterBlock(world, bx, by, bz)) return true;
+          }
         }
       }
     }
     return false;
   }
 
-  function moveAABB(world, ent, dt, allowAutoJump) {
-    var hw = ent.hw;
-    var h = ent.h;
-    var hitX = false;
-    var hitZ = false;
+  function hasHazardUnderFootprint(world, x, y, z, halfW, rejectWater) {
+    if (!world) return false;
+    var minX = Math.floor(x - halfW + COL_EPS);
+    var maxX = Math.floor(x + halfW - COL_EPS);
+    var minZ = Math.floor(z - halfW + COL_EPS);
+    var maxZ = Math.floor(z + halfW - COL_EPS);
+    var fy = Math.floor(y - 0.15);
+    var hasGetBlock = typeof world.getBlock === 'function';
+    var B = getBlocks();
 
-    // Horizontal X
-    var nx = ent.x + ent.vx * dt;
-    if (!aabbCollides(world, nx, ent.y, ent.z, hw, h)) {
-      ent.x = nx;
-    } else {
-      hitX = true;
-      ent.vx = 0;
+    for (var bz = minZ; bz <= maxZ; bz++) {
+      for (var bx = minX; bx <= maxX; bx++) {
+        if (hasGetBlock) {
+          var id = world.getBlock(bx, fy, bz);
+          if (isHazardBlockId(id)) return true;
+          if (rejectWater && id === B.WATER) return true;
+        } else {
+          if (isLavaBlock(world, bx, fy, bz)) return true;
+          if (rejectWater && isWaterBlock(world, bx, fy, bz)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function isStandingOnLeaves(world, x, y, z, halfW) {
+    if (!world || typeof world.getBlock !== 'function') return false;
+    var minX = Math.floor(x - halfW + COL_EPS);
+    var maxX = Math.floor(x + halfW - COL_EPS);
+    var minZ = Math.floor(z - halfW + COL_EPS);
+    var maxZ = Math.floor(z + halfW - COL_EPS);
+    var fy = Math.floor(y - 0.08);
+    var leafCount = 0;
+    var solidCount = 0;
+
+    for (var bz = minZ; bz <= maxZ; bz++) {
+      for (var bx = minX; bx <= maxX; bx++) {
+        var id = world.getBlock(bx, fy, bz);
+        if (!id) continue;
+        if (isLeafBlockId(id)) {
+          leafCount++;
+          solidCount++;
+        } else if (getBlockCollisionHeight(world, bx, fy, bz) > 0) {
+          solidCount++;
+        }
+      }
+    }
+    return solidCount > 0 && leafCount === solidCount;
+  }
+
+  function isStandableGroundBlock(world, bx, by, bz, options) {
+    if (!world) return false;
+    var bh = getBlockCollisionHeight(world, bx, by, bz);
+    if (bh <= 0) return false;
+    if (typeof world.getBlock !== 'function') return true;
+    var id = world.getBlock(bx, by, bz);
+    if (!id) return false;
+    var B = getBlocks();
+    var opts = options || {};
+    if (!opts.allowLeaves && isLeafBlockId(id)) return false;
+    if (!opts.allowLogs && isLogBlockId(id)) return false;
+    if (isHazardBlockId(id)) return false;
+    if (isFenceBlockId(id)) return false;
+    if (id === B.WATER || id === B.OAK_DOOR_CLOSED || id === B.OAK_DOOR_OPEN ||
+        id === B.OAK_TRAPDOOR || id === B.BAMBOO || id === B.LILY_PAD ||
+        id === B.GLASS_PANE || id === B.IRON_BARS) {
+      return false;
+    }
+    if (opts.allowedGroundIds) {
+      if (Array.isArray(opts.allowedGroundIds)) {
+        if (opts.allowedGroundIds.indexOf(id) === -1) return false;
+      } else if (typeof opts.allowedGroundIds.has === 'function') {
+        if (!opts.allowedGroundIds.has(id)) return false;
+      }
+    }
+    return true;
+  }
+
+  function hasGroundSupport(world, x, y, z, halfW) {
+    if (!world) return false;
+    var minX = Math.floor(x - halfW + COL_EPS);
+    var maxX = Math.floor(x + halfW - COL_EPS);
+    var minZ = Math.floor(z - halfW + COL_EPS);
+    var maxZ = Math.floor(z + halfW - COL_EPS);
+    var yMin = Math.floor(y - 1.55);
+    var yMax = Math.floor(y + 0.05);
+
+    for (var by = yMin; by <= yMax; by++) {
+      for (var bz = minZ; bz <= maxZ; bz++) {
+        for (var bx = minX; bx <= maxX; bx++) {
+          var bh = getBlockCollisionHeight(world, bx, by, bz);
+          if (bh > 0) {
+            var top = by + bh;
+            if (top >= y - 0.06 && top <= y + 0.06) return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  function findSafeSpawnY(world, x, z, halfW, height, options) {
+    if (!world) return -1;
+    var opts = options || {};
+    var hw = typeof halfW === 'number' ? halfW : 0.35;
+    var h = typeof height === 'number' ? height : 1.8;
+    var top = Math.min(124, Math.floor(typeof opts.startY === 'number' ? opts.startY : 122));
+    var bot = Math.max(2, Math.floor(typeof opts.minY === 'number' ? opts.minY : 2));
+    var rejectWater = !opts.allowWater;
+    var bx = Math.floor(x);
+    var bz = Math.floor(z);
+
+    var bestY = -1;
+    var bestDist = Infinity;
+    var hasTargetY = typeof opts.targetY === 'number' && isFinite(opts.targetY);
+
+    for (var y = top; y >= bot; y--) {
+      if (!isStandableGroundBlock(world, bx, y - 1, bz, opts)) continue;
+      var bh = getBlockCollisionHeight(world, bx, y - 1, bz);
+      var groundY = (y - 1) + bh;
+      if (hasTargetY && typeof opts.maxDeltaY === 'number' && Math.abs(groundY - opts.targetY) > opts.maxDeltaY) {
+        continue;
+      }
+      if (!isAABBFree(world, x, groundY, z, hw, h)) continue;
+      if (hasHazardInAABB(world, x, groundY, z, hw, h, rejectWater)) continue;
+      if (hasHazardUnderFootprint(world, x, groundY, z, hw, rejectWater)) continue;
+      if (!opts.allowLeaves && isStandingOnLeaves(world, x, groundY, z, hw)) continue;
+
+      if (!hasTargetY) return groundY;
+      var dy = Math.abs(groundY - opts.targetY);
+      if (dy < bestDist) {
+        bestDist = dy;
+        bestY = groundY;
+      }
+    }
+    return bestY;
+  }
+
+  var SPAWN_NUDGE_OFFSETS = [
+    [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5],
+    [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5],
+    [1, 0], [-1, 0], [0, 1], [0, -1],
+    [1, 1], [-1, 1], [1, -1], [-1, -1],
+    [2, 0], [-2, 0], [0, 2], [0, -2],
+    [2, 1], [-2, 1], [2, -1], [-2, -1],
+    [1, 2], [-1, 2], [1, -2], [-1, -2],
+    [2, 2], [-2, 2], [2, -2], [-2, -2],
+    [3, 0], [-3, 0], [0, 3], [0, -3]
+  ];
+
+  function findSafeSpawnPos(world, x, z, halfW, height, options) {
+    if (!world) return null;
+    var opts = options || {};
+    var hw = typeof halfW === 'number' ? halfW : 0.35;
+    var h = typeof height === 'number' ? height : 1.8;
+
+    var directY = findSafeSpawnY(world, x, z, hw, h, opts);
+    if (directY >= 0) {
+      return { x: x, y: directY, z: z };
     }
 
-    // Horizontal Z
-    var nz = ent.z + ent.vz * dt;
-    if (!aabbCollides(world, ent.x, ent.y, nz, hw, h)) {
-      ent.z = nz;
-    } else {
-      hitZ = true;
-      ent.vz = 0;
+    var maxRad = typeof opts.searchRadius === 'number' ? opts.searchRadius : 2;
+    if (maxRad <= 0) return null;
+
+    for (var i = 0; i < SPAWN_NUDGE_OFFSETS.length; i++) {
+      var ox = SPAWN_NUDGE_OFFSETS[i][0];
+      var oz = SPAWN_NUDGE_OFFSETS[i][1];
+      if (Math.max(Math.abs(ox), Math.abs(oz)) > maxRad) continue;
+      var cx = x + ox;
+      var cz = z + oz;
+      var cy = findSafeSpawnY(world, cx, cz, hw, h, opts);
+      if (cy >= 0) {
+        return { x: cx, y: cy, z: cz };
+      }
+    }
+    return null;
+  }
+
+  function findSafeFlyingPos(world, x, y, z, halfW, height, fireImmune) {
+    if (!world) return { x: x, y: y, z: z };
+    var rejectHazard = !fireImmune;
+    if (isAABBFree(world, x, y, z, halfW, height) &&
+        (!rejectHazard || !hasHazardInAABB(world, x, y, z, halfW, height, false))) {
+      return { x: x, y: y, z: z };
+    }
+    var yOffsets = [0, 1, 2, -1, 3, 4];
+    var hOffsets = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]];
+    for (var yi = 0; yi < yOffsets.length; yi++) {
+      var cy = clamp(y + yOffsets[yi], 4, 118 - height);
+      for (var hi = 0; hi < hOffsets.length; hi++) {
+        var cx = x + hOffsets[hi][0];
+        var cz = z + hOffsets[hi][1];
+        if (isAABBFree(world, cx, cy, cz, halfW, height) &&
+            (!rejectHazard || !hasHazardInAABB(world, cx, cy, cz, halfW, height, false))) {
+          return { x: cx, y: cy, z: cz };
+        }
+      }
+    }
+    return null;
+  }
+
+  function moveMobWithCollision(world, mob, dx, dy, dz) {
+    var result = { hitX: false, hitY: false, hitZ: false, hitHorizontal: false };
+    if (!mob) return result;
+    if (!world) {
+      mob.x += dx;
+      mob.y += dy;
+      mob.z += dz;
+      return result;
     }
 
-    // Auto-jump up 1-block ledges when blocked horizontally on ground or in water
-    if (allowAutoJump && (hitX || hitZ) && (ent.onGround || ent.inWater)) {
-      var stepX = ent.x + (hitX ? Math.sin(ent.yaw) * 0.35 : 0);
-      var stepZ = ent.z + (hitZ ? -Math.cos(ent.yaw) * 0.35 : 0);
-      if (!aabbCollides(world, stepX, ent.y + 1.05, stepZ, hw, h)) {
-        ent.vy = 8.4;
-        ent.onGround = false;
+    var hw = mob.hw;
+    var h = mob.h;
+    var maxDelta = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz));
+    var steps = maxDelta > 0.25 ? Math.min(32, Math.ceil(maxDelta / 0.25)) : 1;
+    var sdx = dx / steps;
+    var sdy = dy / steps;
+    var sdz = dz / steps;
+
+    for (var step = 0; step < steps; step++) {
+      // 1. Resolve Y axis first (floor clamping & ceiling clamping)
+      if (sdy !== 0) {
+        var oldY = mob.y;
+        var targetY = oldY + sdy;
+        var yx0 = Math.floor(mob.x - hw + COL_EPS);
+        var yx1 = Math.floor(mob.x + hw - COL_EPS);
+        var yy0 = Math.floor(Math.min(oldY, targetY) - 0.55 + COL_EPS);
+        var yy1 = Math.floor(Math.max(oldY, targetY) + h - COL_EPS);
+        var yz0 = Math.floor(mob.z - hw + COL_EPS);
+        var yz1 = Math.floor(mob.z + hw - COL_EPS);
+
+        if (sdy < 0) {
+          var maxFloorY = -Infinity;
+          for (var by = yy0; by <= yy1; by++) {
+            for (var bz = yz0; bz <= yz1; bz++) {
+              for (var bx = yx0; bx <= yx1; bx++) {
+                var bh = getBlockCollisionHeight(world, bx, by, bz);
+                if (bh > 0) {
+                  var blockTop = by + bh;
+                  if (by < targetY + h - COL_EPS && blockTop > targetY + COL_EPS && blockTop <= oldY + 0.05) {
+                    if (blockTop > maxFloorY) maxFloorY = blockTop;
+                  }
+                }
+              }
+            }
+          }
+          if (maxFloorY > -Infinity) {
+            mob.y = maxFloorY;
+            mob.onGround = true;
+            mob.grounded = true;
+            mob.vy = 0;
+            result.hitY = true;
+            sdy = 0;
+          } else {
+            mob.y = targetY;
+            mob.onGround = false;
+            mob.grounded = false;
+          }
+        } else {
+          var minCeilY = Infinity;
+          for (var cy = yy0; cy <= yy1; cy++) {
+            for (var cz = yz0; cz <= yz1; cz++) {
+              for (var cx = yx0; cx <= yx1; cx++) {
+                var ch = getBlockCollisionHeight(world, cx, cy, cz);
+                if (ch > 0 && cy < targetY + h - COL_EPS && (cy + ch) > targetY + COL_EPS && cy >= oldY + h - 0.05) {
+                  if (cy < minCeilY) minCeilY = cy;
+                }
+              }
+            }
+          }
+          if (minCeilY < Infinity) {
+            mob.y = Math.max(oldY, minCeilY - h - SNAP_EPS);
+            mob.vy = 0;
+            result.hitY = true;
+            sdy = 0;
+          } else {
+            mob.y = targetY;
+            mob.onGround = false;
+            mob.grounded = false;
+          }
+        }
+      } else if (step === 0) {
+        var groundedNow = hasGroundSupport(world, mob.x, mob.y, mob.z, hw);
+        mob.onGround = groundedNow;
+        mob.grounded = groundedNow;
+      }
+
+      // 2. Resolve X axis second (full AABB at y + 0.01, flush face snap - EPS)
+      if (sdx !== 0) {
+        var oldX = mob.x;
+        var targetX = oldX + sdx;
+        var yLow = mob.y + 0.01;
+        var yHigh = mob.y + h - COL_EPS;
+        var xx0 = sdx < 0 ? Math.floor(targetX - hw) : Math.floor(targetX - hw + COL_EPS);
+        var xx1 = sdx > 0 ? Math.floor(targetX + hw) : Math.floor(targetX + hw - COL_EPS);
+        var xy0 = Math.floor(yLow - 0.55);
+        var xy1 = Math.floor(yHigh);
+        var xz0 = Math.floor(mob.z - hw + COL_EPS);
+        var xz1 = Math.floor(mob.z + hw - COL_EPS);
+
+        var collidedX = false;
+        var snapFaceX = sdx > 0 ? Infinity : -Infinity;
+        var stepTopX = -Infinity;
+        var canSlabStepX = !!(mob.onGround && !mob.flying);
+
+        for (var xby = xy0; xby <= xy1; xby++) {
+          for (var xbz = xz0; xbz <= xz1; xbz++) {
+            for (var xbx = xx0; xbx <= xx1; xbx++) {
+              var xbh = getBlockCollisionHeight(world, xbx, xby, xbz);
+              if (xbh > 0 && xby < yHigh && (xby + xbh) > yLow) {
+                collidedX = true;
+                var xTop = xby + xbh;
+                if (xTop > stepTopX) stepTopX = xTop;
+                if (xbh > 0.57 || (xTop - mob.y) > 0.57) canSlabStepX = false;
+                if (sdx > 0) {
+                  if (xbx >= oldX + hw - 0.05 && xbx < snapFaceX) snapFaceX = xbx;
+                } else {
+                  if (xbx + 1 <= oldX - hw + 0.05 && (xbx + 1) > snapFaceX) snapFaceX = xbx + 1;
+                }
+              }
+            }
+          }
+        }
+
+        if (!collidedX) {
+          mob.x = targetX;
+        } else if (canSlabStepX && stepTopX > mob.y && (stepTopX - mob.y) <= 0.57 &&
+                   isAABBFree(world, targetX, stepTopX, mob.z, hw, h)) {
+          mob.x = targetX;
+          mob.y = stepTopX;
+        } else {
+          var snappedX = oldX;
+          if (sdx > 0 && snapFaceX < Infinity) {
+            snappedX = Math.min(targetX, snapFaceX - hw - SNAP_EPS);
+            if (snappedX < oldX - SNAP_EPS) snappedX = oldX;
+          } else if (sdx < 0 && snapFaceX > -Infinity) {
+            snappedX = Math.max(targetX, snapFaceX + hw + SNAP_EPS);
+            if (snappedX > oldX + SNAP_EPS) snappedX = oldX;
+          }
+          mob.x = isAABBFree(world, snappedX, mob.y, mob.z, hw, h) ? snappedX : oldX;
+          mob.vx = 0;
+          result.hitX = true;
+          result.hitHorizontal = true;
+          sdx = 0;
+        }
+      }
+
+      // 3. Resolve Z axis third (full AABB at y + 0.01, flush face snap - EPS)
+      if (sdz !== 0) {
+        var oldZ = mob.z;
+        var targetZ = oldZ + sdz;
+        var zyLow = mob.y + 0.01;
+        var zyHigh = mob.y + h - COL_EPS;
+        var zx0 = Math.floor(mob.x - hw + COL_EPS);
+        var zx1 = Math.floor(mob.x + hw - COL_EPS);
+        var zy0 = Math.floor(zyLow - 0.55);
+        var zy1 = Math.floor(zyHigh);
+        var zz0 = sdz < 0 ? Math.floor(targetZ - hw) : Math.floor(targetZ - hw + COL_EPS);
+        var zz1 = sdz > 0 ? Math.floor(targetZ + hw) : Math.floor(targetZ + hw - COL_EPS);
+
+        var collidedZ = false;
+        var snapFaceZ = sdz > 0 ? Infinity : -Infinity;
+        var stepTopZ = -Infinity;
+        var canSlabStepZ = !!(mob.onGround && !mob.flying);
+
+        for (var zby = zy0; zby <= zy1; zby++) {
+          for (var zbz = zz0; zbz <= zz1; zbz++) {
+            for (var zbx = zx0; zbx <= zx1; zbx++) {
+              var zbh = getBlockCollisionHeight(world, zbx, zby, zbz);
+              if (zbh > 0 && zby < zyHigh && (zby + zbh) > zyLow) {
+                collidedZ = true;
+                var zTop = zby + zbh;
+                if (zTop > stepTopZ) stepTopZ = zTop;
+                if (zbh > 0.57 || (zTop - mob.y) > 0.57) canSlabStepZ = false;
+                if (sdz > 0) {
+                  if (zbz >= oldZ + hw - 0.05 && zbz < snapFaceZ) snapFaceZ = zbz;
+                } else {
+                  if (zbz + 1 <= oldZ - hw + 0.05 && (zbz + 1) > snapFaceZ) snapFaceZ = zbz + 1;
+                }
+              }
+            }
+          }
+        }
+
+        if (!collidedZ) {
+          mob.z = targetZ;
+        } else if (canSlabStepZ && stepTopZ > mob.y && (stepTopZ - mob.y) <= 0.57 &&
+                   isAABBFree(world, mob.x, stepTopZ, targetZ, hw, h)) {
+          mob.z = targetZ;
+          mob.y = stepTopZ;
+        } else {
+          var snappedZ = oldZ;
+          if (sdz > 0 && snapFaceZ < Infinity) {
+            snappedZ = Math.min(targetZ, snapFaceZ - hw - SNAP_EPS);
+            if (snappedZ < oldZ - SNAP_EPS) snappedZ = oldZ;
+          } else if (sdz < 0 && snapFaceZ > -Infinity) {
+            snappedZ = Math.max(targetZ, snapFaceZ + hw + SNAP_EPS);
+            if (snappedZ > oldZ + SNAP_EPS) snappedZ = oldZ;
+          }
+          mob.z = isAABBFree(world, mob.x, mob.y, snappedZ, hw, h) ? snappedZ : oldZ;
+          mob.vz = 0;
+          result.hitZ = true;
+          result.hitHorizontal = true;
+          sdz = 0;
+        }
       }
     }
 
-    // Vertical Y
-    var ny = ent.y + ent.vy * dt;
-    if (!aabbCollides(world, ent.x, ny, ent.z, hw, h)) {
-      ent.y = ny;
-      ent.onGround = false;
-    } else {
-      if (ent.vy < 0) {
-        ent.y = Math.floor(ny) + 1.0;
-        ent.onGround = true;
+    return result;
+  }
+
+  function canStepUp1Block(world, mob, dirX, dirZ) {
+    if (!world || !mob) return false;
+    var hw = mob.hw;
+    var h = mob.h;
+
+    // 1. Verify full headroom above current footprint up to y + 1.12 + h (never jump into low leaves/ceilings!)
+    if (!isAABBFree(world, mob.x, mob.y + 0.02, mob.z, hw, h + 1.12)) {
+      return false;
+    }
+
+    // 2. Verify destination footprint at y + 1.05 is completely free & hazard-free
+    var distA = Math.max(0.38, Math.min(0.65, hw + 0.18));
+    var distB = Math.max(0.55, Math.min(0.95, hw + 0.38));
+    var sxA = mob.x + dirX * distA;
+    var szA = mob.z + dirZ * distA;
+    var sxB = mob.x + dirX * distB;
+    var szB = mob.z + dirZ * distB;
+
+    if (!isAABBFree(world, sxA, mob.y + 1.05, szA, hw, h)) return false;
+    if (!isAABBFree(world, sxB, mob.y + 1.05, szB, hw, h)) return false;
+    if (hasHazardInAABB(world, sxB, mob.y + 1.05, szB, hw, h, false)) return false;
+    if (hasHazardUnderFootprint(world, sxB, mob.y + 1.05, szB, hw, false)) return false;
+
+    // 3. Confirm there is actually a solid 1-block ledge ahead (not empty air or a 1.5-block fence)
+    var hasLedge = hasGroundSupport(world, sxA, mob.y + 1.0, szA, hw) ||
+                   hasGroundSupport(world, sxB, mob.y + 1.0, szB, hw);
+    if (!hasLedge) return false;
+    if (isStandingOnLeaves(world, sxB, mob.y + 1.0, szB, hw)) return false;
+
+    return true;
+  }
+
+  function getDropDepth(world, x, y, z, maxCheck) {
+    if (!world) return 0;
+    var limit = typeof maxCheck === 'number' ? maxCheck : 5;
+    var bx = Math.floor(x);
+    var bz = Math.floor(z);
+    var startBy = Math.floor(y - 0.05);
+    for (var d = 0; d <= limit; d++) {
+      var by = startBy - d;
+      if (by < 1) return limit + 1;
+      if (isWaterBlock(world, bx, by, bz)) return 0;
+      if (getBlockCollisionHeight(world, bx, by, bz) > 0) return d;
+    }
+    return limit + 1;
+  }
+
+  function probeDirectionScore(world, mob, candYaw, goalYaw, preferSide) {
+    var cdx = Math.sin(candYaw);
+    var cdz = -Math.cos(candYaw);
+    var hw = mob.hw;
+    var h = mob.h;
+
+    var p1x = mob.x + cdx * 0.6;
+    var p1z = mob.z + cdz * 0.6;
+    var p2x = mob.x + cdx * 1.2;
+    var p2z = mob.z + cdz * 1.2;
+
+    var rejectWater = !mob.aquatic;
+    var clearFlat = isAABBFree(world, p1x, mob.y + 0.02, p1z, hw, h) &&
+                    isAABBFree(world, p2x, mob.y + 0.02, p2z, hw, h);
+    var needsStep = false;
+    var testY = mob.y;
+
+    if (!clearFlat) {
+      if (canStepUp1Block(world, mob, cdx, cdz)) {
+        needsStep = true;
+        testY = mob.y + 1.05;
       } else {
-        ent.y = Math.ceil(ny + h) - h - 0.002;
+        return -Infinity;
       }
-      ent.vy = 0;
     }
 
-    return hitX || hitZ;
+    // Reject hazards (lava, fire, cactus, campfire)
+    if (hasHazardInAABB(world, p1x, testY, p1z, hw, h, false) ||
+        hasHazardInAABB(world, p2x, testY, p2z, hw, h, false) ||
+        hasHazardUnderFootprint(world, p2x, testY, p2z, hw, false)) {
+      return -Infinity;
+    }
+
+    // Reject lethal >3-block cliff drops
+    if (!mob.slowFall && getDropDepth(world, p2x, testY, p2z, 4) > 3) {
+      return -Infinity;
+    }
+
+    var relAngle = wrapAngle(candYaw - goalYaw);
+    var angDiff = Math.abs(relAngle);
+    var score = 10.0 - angDiff * 1.9;
+    if (needsStep) score -= 0.7;
+
+    // Bonus if 2.0 blocks ahead is also open & safe (avoids dead-end pockets)
+    var p3x = mob.x + cdx * 2.0;
+    var p3z = mob.z + cdz * 2.0;
+    if (isAABBFree(world, p3x, testY + 0.02, p3z, hw, h) &&
+        !hasHazardUnderFootprint(world, p3x, testY, p3z, hw, rejectWater) &&
+        (mob.slowFall || getDropDepth(world, p3x, testY, p3z, 4) <= 3)) {
+      score += 1.6;
+    }
+
+    // Strong consistency bonus for committed detour side so mobs follow wide walls to the corner
+    // instead of oscillating back toward the center of a 5+ block wall
+    var side = relAngle >= 0 ? 1 : -1;
+    if (preferSide && side === preferSide && angDiff < Math.PI - 0.15) {
+      score += (mob._avoidCommitTimer > 0 ? 2.4 : 0.65);
+    }
+
+    return score;
+  }
+
+  function chooseAvoidanceHeading(world, mob, goalYaw, preferWide, hitInfo) {
+    var pref = mob._avoidSide || 1;
+    var deg45 = Math.PI * 0.25;
+    var deg90 = Math.PI * 0.5;
+    var deg135 = Math.PI * 0.75;
+    var candidates = [];
+
+    // Include exact axis-aligned wall tangents when colliding with an X or Z wall face
+    // (prevents wide-wall oscillation when goalYaw tilts slightly back toward the wall center)
+    if (hitInfo && hitInfo.hitX && !hitInfo.hitZ) {
+      candidates.push(0, Math.PI); // pure -Z and +Z tangents
+    } else if (hitInfo && hitInfo.hitZ && !hitInfo.hitX) {
+      candidates.push(HALF_PI, -HALF_PI); // pure +X and -X tangents
+    } else {
+      candidates.push(0, HALF_PI, Math.PI, -HALF_PI);
+    }
+
+    var offsets = preferWide
+      ? [pref * deg90, -pref * deg90, pref * deg135, -pref * deg135, Math.PI, pref * deg45, -pref * deg45]
+      : [pref * deg45, -pref * deg45, pref * deg90, -pref * deg90, pref * deg135, -pref * deg135, Math.PI];
+
+    for (var oi = 0; oi < offsets.length; oi++) {
+      candidates.push(wrapAngle(goalYaw + offsets[oi]));
+    }
+
+    var bestYaw = null;
+    var bestScore = -Infinity;
+
+    for (var i = 0; i < candidates.length; i++) {
+      var cand = wrapAngle(candidates[i]);
+      var sc = probeDirectionScore(world, mob, cand, goalYaw, pref);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestYaw = cand;
+      }
+    }
+
+    if (bestYaw === null) {
+      bestYaw = wrapAngle(goalYaw + Math.PI);
+    } else {
+      var delta = wrapAngle(bestYaw - goalYaw);
+      if (Math.abs(delta) > 0.1 && Math.abs(delta) < Math.PI - 0.1) {
+        mob._avoidSide = delta >= 0 ? 1 : -1;
+      }
+    }
+    return bestYaw;
+  }
+
+  var STUCK_DIRS_8 = [
+    [1, 0], [-1, 0], [0, 1], [0, -1],
+    [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071]
+  ];
+
+  function resolveStuckPenetration(world, mob) {
+    if (!world || !mob || mob.type === 'ender_dragon') return false;
+    var hw = mob.hw;
+    var h = mob.h;
+    if (isAABBFree(world, mob.x, mob.y, mob.z, hw, h)) return false;
+
+    var ox = mob.x;
+    var oy = mob.y;
+    var oz = mob.z;
+    var isGroundMob = !mob.flying && !mob.aquatic;
+    var rejectHazard = !mob.fireImmune;
+
+    function isValidEscape(cx, cy, cz) {
+      if (cy < 2 || cy + h > 126) return false;
+      if (!isAABBFree(world, cx, cy, cz, hw, h)) return false;
+      if (rejectHazard && (hasHazardInAABB(world, cx, cy, cz, hw, h, false) ||
+          (isGroundMob && hasHazardUnderFootprint(world, cx, cy, cz, hw, false)))) {
+        return false;
+      }
+      if (isGroundMob) {
+        if (isStandingOnLeaves(world, cx, cy, cz, hw)) return false;
+        // Require non-void support within 3 blocks beneath escape tile
+        var dropD = getDropDepth(world, cx, cy, cz, 4);
+        if (dropD > 3) return false;
+        // Do not drop onto leaves either
+        if (dropD > 0 && isStandingOnLeaves(world, cx, Math.floor(cy) - dropD, cz, hw)) return false;
+      }
+      return true;
+    }
+
+    function snapEscapeY(cx, cy, cz) {
+      // Snap cleanly onto floor surface if within 0.15 blocks above a solid floor
+      var fy = Math.floor(cy);
+      var bh = getBlockCollisionHeight(world, Math.floor(cx), fy - 1, Math.floor(cz));
+      if (bh > 0) {
+        var floorTop = (fy - 1) + bh;
+        if (Math.abs(cy - floorTop) <= 0.18 && isAABBFree(world, cx, floorTop, cz, hw, h)) {
+          return floorTop;
+        }
+      }
+      return cy;
+    }
+
+    function searchAt(radii, dy) {
+      var best = null;
+      var bestD2 = Infinity;
+      for (var ri = 0; ri < radii.length; ri++) {
+        var r = radii[ri];
+        if (r === 0) {
+          var cy0 = snapEscapeY(ox, Math.floor(oy) + dy, oz);
+          if (isValidEscape(ox, cy0, oz)) {
+            return { x: ox, y: cy0, z: oz };
+          }
+          continue;
+        }
+        // Check centered cardinal/diagonal tile offsets and radial offsets
+        for (var di = 0; di < STUCK_DIRS_8.length; di++) {
+          var cx = ox + STUCK_DIRS_8[di][0] * r;
+          var cz = oz + STUCK_DIRS_8[di][1] * r;
+          var cy = snapEscapeY(cx, dy === 0 ? oy : (Math.floor(oy) + dy), cz);
+          if (isValidEscape(cx, cy, cz)) {
+            var d2 = (cx - ox) * (cx - ox) + (cy - oy) * (cy - oy) + (cz - oz) * (cz - oz);
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              best = { x: cx, y: cy, z: cz };
+            }
+          }
+          // Also check integer tile center when r >= 0.8
+          if (r >= 0.8 && di < 4) {
+            var tcx = Math.floor(cx) + 0.5;
+            var tcz = Math.floor(cz) + 0.5;
+            var tcy = snapEscapeY(tcx, dy === 0 ? oy : (Math.floor(oy) + dy), tcz);
+            if (isValidEscape(tcx, tcy, tcz)) {
+              var td2 = (tcx - ox) * (tcx - ox) + (tcy - oy) * (tcy - oy) + (tcz - oz) * (tcz - oz);
+              if (td2 < bestD2) {
+                bestD2 = td2;
+                best = { x: tcx, y: tcy, z: tcz };
+              }
+            }
+          }
+        }
+        if (best) return best;
+      }
+      return null;
+    }
+
+    // Priority:
+    // 1. Same elevation (dy = 0) within close radius [0.5, 0.85, 1.0] (slides to adjacent free tile!)
+    // 2. Lift up (dy = 1, then dy = 2) within radius [0, 0.5, 1.0]
+    // 3. Larger radii [1.5, 2.0, 2.5], testing dy = 0, then dy = 1, then dy = 2 at each radius
+    var found = searchAt([0.5, 0.85, 1.0], 0);
+    if (!found) found = searchAt([0, 0.5, 1.0], 1);
+    if (!found) found = searchAt([0, 0.5, 1.0], 2);
+
+    var outerRadii = [1.5, 2.0, 2.5];
+    for (var oi = 0; oi < outerRadii.length && !found; oi++) {
+      var orad = [outerRadii[oi]];
+      found = searchAt(orad, 0) || searchAt(orad, 1) || searchAt(orad, 2);
+    }
+
+    if (found) {
+      mob.x = found.x;
+      mob.y = found.y;
+      mob.z = found.z;
+      mob.vx *= 0.25;
+      mob.vz *= 0.25;
+      if (mob.vy < 0) mob.vy = 0;
+      mob.onGround = hasGroundSupport(world, mob.x, mob.y, mob.z, hw);
+      mob.grounded = mob.onGround;
+      return true;
+    }
+    return false;
+  }
+
+  function moveAABB(world, ent, dt, allowAutoJump) {
+    var res = moveMobWithCollision(world, ent, ent.vx * dt, ent.vy * dt, ent.vz * dt);
+    if (allowAutoJump && res.hitHorizontal && (ent.onGround || ent.inWater)) {
+      var dirX = Math.sin(ent.yaw || 0);
+      var dirZ = -Math.cos(ent.yaw || 0);
+      if (canStepUp1Block(world, ent, dirX, dirZ)) {
+        ent.vy = 8.8;
+        ent.onGround = false;
+        ent.grounded = false;
+      }
+    }
+    return res.hitHorizontal;
   }
 
   function getItemVisual(itemId) {
@@ -872,6 +1679,11 @@
     this._lastPlayerStepPos = null;
     this._stepVibrationCooldown = 0;
     this.recentEvents = [];
+
+    // Deterministic per-village population tracking (immune to ambient mob cap starvation)
+    this.populatedVillages = new Set();
+    this._villageCheckTimer = 0;
+    this._lastVillageCheckPos = null;
   }
 
   EntityManager.MAX_PASSIVE_MOBS = MAX_PASSIVE_MOBS;
@@ -881,6 +1693,33 @@
   EntityManager.MOB_TYPES = ALL_MOB_TYPES;
   EntityManager.VILLAGER_PROFESSIONS = VILLAGER_PROFESSIONS;
   EntityManager.getVillagerTrades = getVillagerTrades;
+  EntityManager.isAABBFree = isAABBFree;
+  EntityManager.findSafeSpawnY = findSafeSpawnY;
+  EntityManager.findSafeSpawnPos = findSafeSpawnPos;
+  EntityManager.moveMobWithCollision = moveMobWithCollision;
+  EntityManager.resolveStuckPenetration = resolveStuckPenetration;
+  EntityManager.canStepUp1Block = canStepUp1Block;
+  EntityManager.chooseAvoidanceHeading = chooseAvoidanceHeading;
+
+  EntityManager.prototype.isAABBFree = function (world, x, y, z, halfW, height) {
+    return isAABBFree(world || this.world, x, y, z, halfW, height);
+  };
+
+  EntityManager.prototype.findSafeSpawnY = function (world, x, z, halfW, height, options) {
+    return findSafeSpawnY(world || this.world, x, z, halfW, height, options);
+  };
+
+  EntityManager.prototype.findSafeSpawnPos = function (world, x, z, halfW, height, options) {
+    return findSafeSpawnPos(world || this.world, x, z, halfW, height, options);
+  };
+
+  EntityManager.prototype.moveMobWithCollision = function (world, mob, dx, dy, dz) {
+    return moveMobWithCollision(world || this.world, mob, dx, dy, dz);
+  };
+
+  EntityManager.prototype.resolveStuckPenetration = function (world, mob) {
+    return resolveStuckPenetration(world || this.world, mob);
+  };
 
   EntityManager.prototype.getVillagerTrades = function (villager) {
     if (villager && Array.isArray(villager.trades) && villager.trades.length > 0) {
@@ -927,6 +1766,9 @@
     this.particles.length = 0;
     this.boxes.length = 0;
     this._endInitialized = false;
+    if (this.populatedVillages) this.populatedVillages.clear();
+    this._villageCheckTimer = 0;
+    this._lastVillageCheckPos = null;
   };
 
   EntityManager.prototype.getStats = function () {
@@ -1019,11 +1861,25 @@
         });
       }
     }
+    var villageMobs = [];
+    for (var vi = 0; vi < this.mobs.length; vi++) {
+      var vm = this.mobs[vi];
+      if (vm.alive && !vm.customName && (vm.type === 'villager' || vm.type === 'iron_golem')) {
+        villageMobs.push({
+          type: vm.type, x: vm.x, y: vm.y, z: vm.z, yaw: vm.yaw,
+          hp: vm.hp, profession: vm.profession || null, tradeSeed: vm.tradeSeed || 0,
+          homeBell: vm.homeBell ? { x: vm.homeBell.x, y: vm.homeBell.y, z: vm.homeBell.z } : null,
+          villageKey: vm.villageKey || null
+        });
+      }
+    }
     return {
       boats: boats,
       minecarts: minecarts,
       endCrystals: crystals,
       namedMobs: namedMobs,
+      villageMobs: villageMobs,
+      populatedVillages: this.populatedVillages ? Array.from(this.populatedVillages) : [],
       dragonDefeated: !!this.dragonDefeated
     };
   };
@@ -1031,6 +1887,15 @@
   EntityManager.prototype.importState = function (data) {
     if (!data || typeof data !== 'object') return;
     if (typeof data.dragonDefeated === 'boolean') this.dragonDefeated = data.dragonDefeated;
+    if (!this.populatedVillages) this.populatedVillages = new Set();
+    if (Array.isArray(data.populatedVillages)) {
+      this.populatedVillages.clear();
+      for (var pvi = 0; pvi < data.populatedVillages.length; pvi++) {
+        if (typeof data.populatedVillages[pvi] === 'string' && data.populatedVillages[pvi]) {
+          this.populatedVillages.add(data.populatedVillages[pvi]);
+        }
+      }
+    }
     if (Array.isArray(data.boats)) {
       this.boats.length = 0;
       for (var i = 0; i < data.boats.length; i++) {
@@ -1061,6 +1926,22 @@
             yaw: nm.yaw, customName: nm.customName, tamed: !!nm.tamed, sitting: !!nm.sitting, isBaby: !!nm.isBaby
           });
           if (typeof nm.hp === 'number' && nm.hp > 0) spawned.hp = Math.min(spawned.maxHp, nm.hp);
+        }
+      }
+    }
+    if (Array.isArray(data.villageMobs)) {
+      for (var vmi = 0; vmi < data.villageMobs.length; vmi++) {
+        var vm = data.villageMobs[vmi];
+        if (vm && (vm.type === 'villager' || vm.type === 'iron_golem') && typeof vm.x === 'number') {
+          var vSpawned = this.spawnMob(vm.type, vm.x, vm.y, vm.z, {
+            yaw: vm.yaw,
+            profession: vm.profession,
+            tradeSeed: vm.tradeSeed,
+            homeBell: vm.homeBell,
+            villageKey: vm.villageKey,
+            persistent: true
+          });
+          if (typeof vm.hp === 'number' && vm.hp > 0) vSpawned.hp = Math.min(vSpawned.maxHp, vm.hp);
         }
       }
     }
@@ -1139,6 +2020,7 @@
       deathDuration: spec.isBoss ? 2.8 : 0.75,
       deathProgress: 0,
       onGround: false,
+      grounded: false,
       inWater: false,
       wasInWater: false,
       walkPhase: Math.random() * TWO_PI,
@@ -1147,6 +2029,16 @@
       wanderMoving: Math.random() < 0.65,
       grazeTimer: 0,
       panicTimer: 0,
+      avoidYaw: typeof o.yaw === 'number' ? o.yaw : 0,
+      avoidTimer: 0,
+      _avoidSide: Math.random() < 0.5 ? 1 : -1,
+      _avoidElapsed: 0,
+      _avoidReprobeCooldown: 0,
+      _stepJumpTimer: 0,
+      stuckTime: 0,
+      lastCheckX: x,
+      lastCheckZ: z,
+      _stuckCheckTimer: 0,
       hurtFlash: 0,
       hurtCooldown: 0,
       attackCooldown: 0,
@@ -1204,7 +2096,13 @@
       profession: key === 'villager' ? (o.profession || VILLAGER_PROFESSIONS[this._nextId % VILLAGER_PROFESSIONS.length]) : null,
       tradeSeed: key === 'villager' ? (typeof o.tradeSeed === 'number' ? o.tradeSeed : this._nextId) : 0,
       trades: null,
-      homeBell: o.homeBell ? { x: o.homeBell.x, y: o.homeBell.y, z: o.homeBell.z } : null,
+      homeBell: o.homeBell
+        ? (Array.isArray(o.homeBell)
+          ? { x: o.homeBell[0], y: o.homeBell[1], z: o.homeBell[2] }
+          : { x: o.homeBell.x, y: o.homeBell.y, z: o.homeBell.z })
+        : null,
+      villageKey: o.villageKey || null,
+      persistent: !!(o.persistent || key === 'villager' || key === 'iron_golem'),
       hmmTimer: key === 'villager' ? randRange(3.5, 9.0) : 0,
       // Warden Deep Dark boss state
       anger: key === 'warden' ? (typeof o.anger === 'number' ? o.anger : 0) : 0,
@@ -1259,10 +2157,63 @@
       }
     });
 
+    Object.defineProperty(mob, 'halfW', {
+      enumerable: false,
+      configurable: true,
+      get: function () { return this.hw; },
+      set: function (val) { this.hw = val; }
+    });
+
+    Object.defineProperty(mob, 'height', {
+      enumerable: false,
+      configurable: true,
+      get: function () { return this.h; },
+      set: function (val) { this.h = val; }
+    });
+
     if (key === 'wolf' && mob.tamed) {
       mob.maxHp = 20;
       mob.hp = 20;
       mob.passive = true;
+    }
+
+    // Ensure spawned mobs never start embedded inside solid blocks, logs, or tree leaves
+    var spawnWorld = o.world || this.world;
+    if (spawnWorld && !o.skipSafeCheck && key !== 'ender_dragon') {
+      var badPos = !isAABBFree(spawnWorld, mob.x, mob.y, mob.z, mob.hw, mob.h) ||
+                   (!mob.flying && !mob.aquatic && isStandingOnLeaves(spawnWorld, mob.x, mob.y, mob.z, mob.hw));
+      if (badPos) {
+        var fixed = false;
+        if (mob.flying) {
+          var flyPos = findSafeFlyingPos(spawnWorld, mob.x, mob.y, mob.z, mob.hw, mob.h, mob.fireImmune);
+          if (flyPos) {
+            mob.x = flyPos.x; mob.y = flyPos.y; mob.z = flyPos.z;
+            fixed = true;
+          }
+        } else if (!mob.aquatic) {
+          fixed = resolveStuckPenetration(spawnWorld, mob);
+          if (!fixed || isStandingOnLeaves(spawnWorld, mob.x, mob.y, mob.z, mob.hw)) {
+            var safePos = findSafeSpawnPos(spawnWorld, mob.x, mob.z, mob.hw, mob.h, {
+              startY: Math.min(122, Math.floor(mob.y) + 6),
+              minY: Math.max(2, Math.floor(mob.y) - 6),
+              targetY: mob.y,
+              searchRadius: 3
+            });
+            if (safePos) {
+              mob.x = safePos.x; mob.y = safePos.y; mob.z = safePos.z;
+              fixed = true;
+            }
+          }
+        } else {
+          fixed = resolveStuckPenetration(spawnWorld, mob);
+        }
+        if (fixed) {
+          mob.lastCheckX = mob.x;
+          mob.lastCheckZ = mob.z;
+        }
+      }
+      mob.onGround = !mob.flying && hasGroundSupport(spawnWorld, mob.x, mob.y, mob.z, mob.hw);
+      mob.grounded = mob.onGround;
     }
 
     this.mobs.push(mob);
@@ -1695,6 +2646,17 @@
       onGround: false,
       alive: true
     };
+    if (opts) {
+      if (typeof opts.durability === 'number' && isFinite(opts.durability)) {
+        drop.durability = opts.durability;
+      }
+      if (opts.enchants && typeof opts.enchants === 'object') {
+        drop.enchants = Object.assign({}, opts.enchants);
+      }
+      if (typeof opts.customName === 'string' && opts.customName) {
+        drop.customName = opts.customName;
+      }
+    }
     this.drops.push(drop);
     return drop;
   };
@@ -1767,12 +2729,6 @@
     var dmg = (typeof damage === 'number' && isFinite(damage) && damage > 0) ? damage : 6;
     var arrow = this.spawnArrow(ox, oy, oz, dx * spd, dy * spd, dz * spd, 'player', dmg);
     arrow.fromPlayer = true;
-    var snd = getAudio(audio, this.audio);
-    if (snd && typeof snd.playBowRelease === 'function') {
-      callAudio(snd, 'playBowRelease');
-    } else {
-      callAudio(snd, 'playBow');
-    }
     emitAdvancement('shoot_bow', { shot: true });
     return arrow;
   };
@@ -2474,29 +3430,35 @@
     var baseZ = typeof targetZ === 'number' ? targetZ : mob.z;
     var rMin = typeof minRad === 'number' ? minRad : 4;
     var rMax = typeof maxRad === 'number' ? maxRad : 14;
-    for (var t = 0; t < 10; t++) {
+    var hw = mob.hw || 0.30;
+    var h = mob.h || 2.85;
+    for (var t = 0; t < 12; t++) {
       var ang = Math.random() * TWO_PI;
       var rad = randRange(rMin, rMax);
       var tx = Math.floor(baseX + Math.cos(ang) * rad);
       var tz = Math.floor(baseZ + Math.sin(ang) * rad);
-      var ty = this._findSurfaceY(world, tx, tz, Math.min(120, Math.floor(mob.y) + 12), Math.max(4, Math.floor(mob.y) - 12));
+      var ty = findSafeSpawnY(world, tx + 0.5, tz + 0.5, hw, h, {
+        startY: Math.min(120, Math.floor(mob.y) + 12),
+        minY: Math.max(4, Math.floor(mob.y) - 12)
+      });
       if (ty < 0) continue;
-      if (!isSolidBlock(world, tx, ty + 2, tz)) {
-        for (var p = 0; p < 8; p++) {
-          this.spawnPortalParticle(mob.x + randRange(-0.4, 0.4), mob.y + randRange(0.3, 2.5), mob.z + randRange(-0.4, 0.4));
-        }
-        mob.x = tx + 0.5;
-        mob.y = ty;
-        mob.z = tz + 0.5;
-        mob.vx = 0;
-        mob.vy = 0;
-        mob.vz = 0;
-        mob.teleportCooldown = 2.6;
-        for (var p2 = 0; p2 < 8; p2++) {
-          this.spawnPortalParticle(mob.x + randRange(-0.4, 0.4), mob.y + randRange(0.3, 2.5), mob.z + randRange(-0.4, 0.4));
-        }
-        return true;
+      for (var p = 0; p < 8; p++) {
+        this.spawnPortalParticle(mob.x + randRange(-0.4, 0.4), mob.y + randRange(0.3, 2.5), mob.z + randRange(-0.4, 0.4));
       }
+      mob.x = tx + 0.5;
+      mob.y = ty;
+      mob.z = tz + 0.5;
+      mob.vx = 0;
+      mob.vy = 0;
+      mob.vz = 0;
+      mob.lastCheckX = mob.x;
+      mob.lastCheckZ = mob.z;
+      mob.stuckTime = 0;
+      mob.teleportCooldown = 2.6;
+      for (var p2 = 0; p2 < 8; p2++) {
+        this.spawnPortalParticle(mob.x + randRange(-0.4, 0.4), mob.y + randRange(0.3, 2.5), mob.z + randRange(-0.4, 0.4));
+      }
+      return true;
     }
     return false;
   };
@@ -2984,9 +3946,19 @@
       // Slime / Magma Cube death split (size 3 -> 2x size 2, size 2 -> 2x size 1)
       if (mob.splitter && mob.size > 1) {
         var childSize = mob.size - 1;
+        var childHw = childSize === 2 ? 0.50 : 0.26;
+        var childH = childSize === 2 ? 1.00 : 0.52;
         for (var s = 0; s < 2; s++) {
           var sa = Math.random() * TWO_PI;
-          var child = this.spawnMob(mob.type, mob.x + Math.cos(sa) * 0.45, mob.y + 0.1, mob.z + Math.sin(sa) * 0.45, { size: childSize });
+          var cx = mob.x + Math.cos(sa) * 0.45;
+          var cy = mob.y + 0.05;
+          var cz = mob.z + Math.sin(sa) * 0.45;
+          if (this.world && !isAABBFree(this.world, cx, cy, cz, childHw, childH)) {
+            cx = mob.x;
+            cy = mob.y;
+            cz = mob.z;
+          }
+          var child = this.spawnMob(mob.type, cx, cy, cz, { size: childSize });
           child.vx = Math.cos(sa) * 3.2;
           child.vy = 4.2;
           child.vz = Math.sin(sa) * 3.2;
@@ -3149,20 +4121,33 @@
     }
   };
 
-  EntityManager.prototype._findSurfaceY = function (world, wx, wz, startY, minY) {
-    var top = Math.min(124, Math.floor(startY));
-    var bot = Math.max(2, Math.floor(minY));
-    for (var y = top; y >= bot; y--) {
-      if (isSolidBlock(world, wx, y - 1, wz) &&
-          !isSolidBlock(world, wx, y, wz) &&
-          !isSolidBlock(world, wx, y + 1, wz) &&
-          !isWaterBlock(world, wx, y, wz) &&
-          !isLavaBlock(world, wx, y, wz) &&
-          !isLavaBlock(world, wx, y - 1, wz)) {
-        return y;
-      }
+  function getMobSpawnDimensions(type, opts) {
+    var key = String(type || 'pig').toLowerCase();
+    var spec = MOB_SPECS[key] || MOB_SPECS.pig;
+    var o = opts || {};
+    var hw = spec.hw;
+    var h = spec.h;
+    if (spec.splitter) {
+      var sz = clamp(typeof o.size === 'number' ? Math.round(o.size) : 2, 1, 3);
+      if (sz === 3) { hw = 0.95; h = 1.90; }
+      else if (sz === 2) { hw = 0.50; h = 1.00; }
+      else { hw = 0.26; h = 0.52; }
+    } else if (o.isBaby && key !== 'baby_zombie' && key !== 'chicken_jockey') {
+      hw *= 0.6;
+      h *= 0.6;
     }
-    return -1;
+    return { hw: hw, h: h, spec: spec };
+  }
+
+  EntityManager.prototype._findSurfaceY = function (world, wx, wz, startY, minY, halfW, height, options) {
+    var opts = Object.assign({
+      startY: startY,
+      minY: minY
+    }, options || {});
+    return findSafeSpawnY(world, Math.floor(wx) + 0.5, Math.floor(wz) + 0.5,
+      typeof halfW === 'number' ? halfW : 0.35,
+      typeof height === 'number' ? height : 1.9,
+      opts);
   };
 
   EntityManager.prototype._pickOverworldPassive = function (world, wx, wz) {
@@ -3289,6 +4274,17 @@
     return 'skeleton';
   };
 
+  function isPersistentMob(m) {
+    return !!(m && (
+      m.isBoss ||
+      m.customName ||
+      m.tamed ||
+      m.persistent ||
+      m.type === 'villager' ||
+      m.type === 'iron_golem'
+    ));
+  }
+
   EntityManager.prototype._tryNaturalSpawning = function (world, playerPos, dayTime) {
     if (!world || !playerPos) return;
 
@@ -3298,6 +4294,8 @@
     for (var i = 0; i < this.mobs.length; i++) {
       var mb = this.mobs[i];
       if (!mb.alive) continue;
+      // Exempt villagers, iron golems, tamed pets, named mobs & bosses from ambient caps
+      if (isPersistentMob(mb)) continue;
       if (mb.aquatic) aquaticCount++;
       else if (mb.passive) passiveCount++;
       else hostileCount++;
@@ -3311,27 +4309,38 @@
       this.ensureEndArenaEntities(world);
       if (hostileCount < MAX_HOSTILE_MOBS) {
         var endStoneId = B.END_STONE || 60;
+        var endDims = getMobSpawnDimensions('enderman');
         for (var eTry = 0; eTry < 6 && hostileCount < MAX_HOSTILE_MOBS; eTry++) {
           var eAng = Math.random() * TWO_PI;
           var eDist = randRange(16, 42);
           var ex = Math.floor(playerPos[0] + Math.cos(eAng) * eDist);
           var ez = Math.floor(playerPos[2] + Math.sin(eAng) * eDist);
-          var ey = this._findSurfaceY(world, ex, ez, Math.min(110, playerPos[1] + 20), Math.max(20, playerPos[1] - 20));
-          if (ey < 0) continue;
-          var eGround = typeof world.getBlock === 'function' ? world.getBlock(ex, ey - 1, ez) : endStoneId;
-          if (eGround !== endStoneId) continue;
-          if (isSolidBlock(world, ex, ey + 2, ez)) continue;
-          this.spawnMob('enderman', ex + 0.5, ey, ez + 0.5);
+          var ePos = findSafeSpawnPos(world, ex + 0.5, ez + 0.5, endDims.hw, endDims.h, {
+            startY: Math.min(110, playerPos[1] + 20),
+            minY: Math.max(20, playerPos[1] - 20),
+            allowedGroundIds: [endStoneId],
+            searchRadius: 2
+          });
+          if (!ePos) continue;
+          this.spawnMob('enderman', ePos.x, ePos.y, ePos.z);
           hostileCount++;
         }
       }
       return;
     }
 
-    // Nether spawning: Zombified Piglin, Ghast, Blaze, Magma Cube, Skeleton
+    // Nether spawning: Zombified Piglin, Ghast, Blaze, Magma Cube, Skeleton, Wither Skeleton
     if (dim === 'nether') {
       if (hostileCount < MAX_HOSTILE_MOBS) {
         var netherrackId = B.NETHERRACK || 44;
+        var validNetherGroundIds = [
+          netherrackId,
+          B.SOUL_SAND || 78,
+          B.NETHER_BRICK || 76,
+          B.CRIMSON_NYLIUM || 202,
+          B.WARPED_NYLIUM || 207,
+          B.BASALT || 211
+        ];
         for (var nTry = 0; nTry < 8 && hostileCount < MAX_HOSTILE_MOBS; nTry++) {
           var nAngle = Math.random() * TWO_PI;
           var nDist = randRange(16, 46);
@@ -3339,27 +4348,38 @@
           var nz = Math.floor(playerPos[2] + Math.sin(nAngle) * nDist);
           var scanTop = Math.min(118, Math.floor(playerPos[1] + 18));
           var scanBot = Math.max(33, Math.floor(playerPos[1] - 18));
-          var ny = this._findSurfaceY(world, nx, nz, scanTop, scanBot);
-          if (ny < 0) continue;
+          var probeY = findSafeSpawnY(world, nx + 0.5, nz + 0.5, 0.35, 1.85, {
+            startY: scanTop,
+            minY: scanBot,
+            allowedGroundIds: validNetherGroundIds
+          });
+          if (probeY < 0) continue;
 
-          var nGround = typeof world.getBlock === 'function' ? world.getBlock(nx, ny - 1, nz) : netherrackId;
-          var validNetherGround = (
-            nGround === netherrackId ||
-            nGround === (B.SOUL_SAND || 78) ||
-            nGround === (B.NETHER_BRICK || 76) ||
-            nGround === (B.CRIMSON_NYLIUM || 202) ||
-            nGround === (B.WARPED_NYLIUM || 207) ||
-            nGround === (B.BASALT || 211)
-          );
-          if (!validNetherGround) continue;
+          var nGround = typeof world.getBlock === 'function' ? world.getBlock(nx, Math.floor(probeY) - 1, nz) : netherrackId;
+          var nType = this._pickNetherHostile(world, nx, probeY, nz, nGround);
+          var nOpts = nType === 'magma_cube' ? { size: randInt(1, 3) } : null;
+          var nDims = getMobSpawnDimensions(nType, nOpts);
 
-          var nDist3d = Math.hypot(nx + 0.5 - playerPos[0], ny - playerPos[1], nz + 0.5 - playerPos[2]);
+          var finalNPos = null;
+          if (nDims.spec.flying) {
+            var desiredFlyY = nType === 'ghast' ? Math.min(112, probeY + randRange(6, 12)) : probeY + 1.2;
+            finalNPos = findSafeFlyingPos(world, nx + 0.5, desiredFlyY, nz + 0.5, nDims.hw, nDims.h, nDims.spec.fireImmune);
+          } else {
+            finalNPos = findSafeSpawnPos(world, nx + 0.5, nz + 0.5, nDims.hw, nDims.h, {
+              startY: scanTop,
+              minY: scanBot,
+              targetY: probeY,
+              maxDeltaY: 4,
+              allowedGroundIds: validNetherGroundIds,
+              searchRadius: 2
+            });
+          }
+          if (!finalNPos) continue;
+
+          var nDist3d = Math.hypot(finalNPos.x - playerPos[0], finalNPos.y - playerPos[1], finalNPos.z - playerPos[2]);
           if (nDist3d < 16 || nDist3d > 52) continue;
 
-          var nType = this._pickNetherHostile(world, nx, ny, nz, nGround);
-          var spawnY = nType === 'ghast' ? Math.min(112, ny + randRange(6, 12)) : (nType === 'blaze' ? ny + 1.2 : ny);
-          var nOpts = nType === 'magma_cube' ? { size: randInt(1, 3) } : null;
-          this.spawnMob(nType, nx + 0.5, spawnY, nz + 0.5, nOpts);
+          this.spawnMob(nType, finalNPos.x, finalNPos.y, finalNPos.z, nOpts);
           hostileCount++;
         }
       }
@@ -3369,69 +4389,98 @@
     var sunY = Math.sin((typeof dayTime === 'number' ? dayTime : 0.25) * TWO_PI);
     var skyScale = clamp((sunY + 0.15) / 0.35, 0.18, 1.0);
 
-    // 1. Passive mob spawning (grassy/sandy daylit surfaces)
+    // 1. Passive mob spawning (grassy/sandy daylit surfaces, full AABB clearance, never inside trees/leaves)
     if (passiveCount < MAX_PASSIVE_MOBS && sunY > -0.05) {
-      for (var pTry = 0; pTry < 4 && passiveCount < MAX_PASSIVE_MOBS; pTry++) {
+      var passiveGroundIds = [B.GRASS || 1, B.SAND || 6, B.RED_SAND || 198];
+      for (var pTry = 0; pTry < 6 && passiveCount < MAX_PASSIVE_MOBS; pTry++) {
         var pAngle = Math.random() * TWO_PI;
         var pDist = randRange(14, 42);
         var px = Math.floor(playerPos[0] + Math.cos(pAngle) * pDist);
         var pz = Math.floor(playerPos[2] + Math.sin(pAngle) * pDist);
-        var py = this._findSurfaceY(world, px, pz, Math.min(120, playerPos[1] + 24), Math.max(2, playerPos[1] - 20));
-        if (py < 0) continue;
 
-        var groundId = typeof world.getBlock === 'function' ? world.getBlock(px, py - 1, pz) : B.GRASS;
-        if (groundId !== B.GRASS && groundId !== (B.SAND || 6) && groundId !== (B.RED_SAND || 198)) continue;
-        if (sampleSkyLight(world, px, py, pz) < 9) continue;
+        var pType = this._pickOverworldPassive(world, px, pz);
+        var pDims = getMobSpawnDimensions(pType);
+        var pPos = findSafeSpawnPos(world, px + 0.5, pz + 0.5, pDims.hw, pDims.h, {
+          startY: Math.min(120, playerPos[1] + 24),
+          minY: Math.max(2, playerPos[1] - 20),
+          allowedGroundIds: passiveGroundIds,
+          searchRadius: 2
+        });
+        if (!pPos) continue;
 
-        var pType = (groundId === (B.SAND || 6) || groundId === (B.RED_SAND || 198)) ? 'rabbit' : this._pickOverworldPassive(world, px, pz);
-        this.spawnMob(pType, px + 0.5, py, pz + 0.5);
+        var groundId = typeof world.getBlock === 'function' ? world.getBlock(Math.floor(pPos.x), Math.floor(pPos.y) - 1, Math.floor(pPos.z)) : B.GRASS;
+        if (sampleSkyLight(world, pPos.x, pPos.y, pPos.z) < 9) continue;
+
+        if (groundId === (B.SAND || 6) || groundId === (B.RED_SAND || 198)) {
+          pType = 'rabbit';
+        }
+        this.spawnMob(pType, pPos.x, pPos.y, pPos.z);
         passiveCount++;
       }
     }
 
-    // 1b. Aquatic Squid spawning in Ocean/River water
+    // 1b. Aquatic Squid spawning in Ocean/River water (full AABB free of terrain blocks)
     if (aquaticCount < MAX_AQUATIC_MOBS) {
-      for (var sTry = 0; sTry < 3 && aquaticCount < MAX_AQUATIC_MOBS; sTry++) {
+      var squidDims = getMobSpawnDimensions('squid');
+      for (var sTry = 0; sTry < 4 && aquaticCount < MAX_AQUATIC_MOBS; sTry++) {
         var sAng = Math.random() * TWO_PI;
         var sDist = randRange(14, 38);
         var sx = Math.floor(playerPos[0] + Math.cos(sAng) * sDist);
         var sz = Math.floor(playerPos[2] + Math.sin(sAng) * sDist);
         var sy = Math.floor(clamp(playerPos[1] + randRange(-8, 4), 24, 61));
-        if (isWaterBlock(world, sx, sy, sz) && isWaterBlock(world, sx, sy + 1, sz)) {
-          this.spawnMob('squid', sx + 0.5, sy + 0.2, sz + 0.5);
+        if (isWaterBlock(world, sx, sy, sz) && isWaterBlock(world, sx, sy + 1, sz) &&
+            isAABBFree(world, sx + 0.5, sy + 0.1, sz + 0.5, squidDims.hw, squidDims.h)) {
+          this.spawnMob('squid', sx + 0.5, sy + 0.1, sz + 0.5);
           aquaticCount++;
         }
       }
     }
 
-    // 2. Hostile mob spawning (dark surface at night OR dark caves, 18..48 blocks away)
+    // 2. Hostile mob spawning (dark surface at night OR dark caves, full AABB clearance, never inside trees/leaves)
     if (hostileCount < MAX_HOSTILE_MOBS) {
-      for (var hTry = 0; hTry < 6 && hostileCount < MAX_HOSTILE_MOBS; hTry++) {
+      for (var hTry = 0; hTry < 8 && hostileCount < MAX_HOSTILE_MOBS; hTry++) {
         var hAngle = Math.random() * TWO_PI;
         var hDist = randRange(18, 48);
         var hx = Math.floor(playerPos[0] + Math.cos(hAngle) * hDist);
         var hz = Math.floor(playerPos[2] + Math.sin(hAngle) * hDist);
 
-        var hy;
+        var hStartY, hMinY;
         if (hTry % 2 === 0) {
-          hy = this._findSurfaceY(world, hx, hz, Math.min(120, playerPos[1] + 24), Math.max(4, playerPos[1] - 24));
+          hStartY = Math.min(120, playerPos[1] + 24);
+          hMinY = Math.max(4, playerPos[1] - 24);
         } else {
-          var caveStart = Math.max(8, Math.floor(playerPos[1] - randRange(4, 22)));
-          hy = this._findSurfaceY(world, hx, hz, caveStart, Math.max(4, caveStart - 16));
+          hStartY = Math.max(8, Math.floor(playerPos[1] - randRange(4, 22)));
+          hMinY = Math.max(4, hStartY - 16);
         }
-        if (hy < 0) continue;
 
-        var dist3d = Math.hypot(hx + 0.5 - playerPos[0], hy - playerPos[1], hz + 0.5 - playerPos[2]);
+        var probeHy = findSafeSpawnY(world, hx + 0.5, hz + 0.5, 0.30, 1.85, {
+          startY: hStartY,
+          minY: hMinY
+        });
+        if (probeHy < 0) continue;
+
+        var hType = this._pickOverworldHostile(probeHy, world, hx, hz);
+        var hOpts = hType === 'slime' ? { size: randInt(1, 3) } : null;
+        var hDims = getMobSpawnDimensions(hType, hOpts);
+
+        var hPos = findSafeSpawnPos(world, hx + 0.5, hz + 0.5, hDims.hw, hDims.h, {
+          startY: hStartY,
+          minY: hMinY,
+          targetY: probeHy,
+          maxDeltaY: 4,
+          searchRadius: 2
+        });
+        if (!hPos) continue;
+
+        var dist3d = Math.hypot(hPos.x - playerPos[0], hPos.y - playerPos[1], hPos.z - playerPos[2]);
         if (dist3d < 18 || dist3d > 52) continue;
 
-        var skyL = sampleSkyLight(world, hx, hy, hz);
-        var blkL = sampleBlockLight(world, hx, hy, hz);
+        var skyL = sampleSkyLight(world, hPos.x, hPos.y, hPos.z);
+        var blkL = sampleBlockLight(world, hPos.x, hPos.y, hPos.z);
         var effectiveLight = Math.max(Math.round(skyL * skyScale), blkL);
         if (effectiveLight > 7) continue;
 
-        var hType = this._pickOverworldHostile(hy, world, hx, hz);
-        var hOpts = hType === 'slime' ? { size: randInt(1, 3) } : null;
-        this.spawnMob(hType, hx + 0.5, hy, hz + 0.5, hOpts);
+        this.spawnMob(hType, hPos.x, hPos.y, hPos.z, hOpts);
         hostileCount++;
       }
     }
@@ -3517,7 +4566,11 @@
       m.vx += (desiredX - m.vx) * Math.min(1, dt * 2.5);
       m.vy += (desiredY - m.vy) * Math.min(1, dt * 2.5);
       m.vz += (desiredZ - m.vz) * Math.min(1, dt * 2.5);
-      moveAABB(world, m, dt, false);
+      var ghastMove = moveMobWithCollision(world, m, m.vx * dt, m.vy * dt, m.vz * dt);
+      if (ghastMove.hitHorizontal) {
+        m.targetYaw = wrapAngle(m.yaw + (m._avoidSide || 1) * Math.PI * 0.6);
+        m._hoverVy = 1.4;
+      }
       return;
     }
 
@@ -3584,7 +4637,11 @@
         m.vy += (hoverOsc - m.vy) * Math.min(1, dt * 3);
       }
       m.yaw = lerpAngle(m.yaw, m.targetYaw, dt * 6);
-      moveAABB(world, m, dt, false);
+      var blazeMove = moveMobWithCollision(world, m, m.vx * dt, m.vy * dt, m.vz * dt);
+      if (blazeMove.hitHorizontal) {
+        m.targetYaw = wrapAngle(m.yaw + (m._avoidSide || 1) * HALF_PI);
+        m.vy = Math.max(m.vy, 1.8);
+      }
     }
   };
 
@@ -3747,7 +4804,7 @@
       m.vx *= Math.max(0, 1 - dt * 5);
       m.vz *= Math.max(0, 1 - dt * 5);
       m.vy = Math.sin(this._time * 8.0) * 0.45;
-      m.y += m.vy * dt;
+      moveMobWithCollision(world, m, 0, m.vy * dt, 0);
       if (Math.random() < dt * 16) {
         this.spawnPortalParticle(m.x + randRange(-1.1, 1.1), m.y + randRange(0.5, 3.2), m.z + randRange(-1.1, 1.1));
       }
@@ -3945,7 +5002,8 @@
         continue;
       }
 
-      // Despawn >64 blocks from player (never despawn boss, named mobs, tamed wolves, villagers, or iron golems)
+      // Despawn non-persistent ambient mobs far outside simulation range (>96 blocks)
+      // Never despawn bosses, named mobs, tamed pets, villagers, or iron golems
       var distToPlayer = Infinity;
       var pdx = 0, pdy = 0, pdz = 0;
       if (playerPos) {
@@ -3953,7 +5011,7 @@
         pdy = playerPos[1] - m.y;
         pdz = playerPos[2] - m.z;
         distToPlayer = Math.hypot(pdx, pdy, pdz);
-        if (distToPlayer > 64 && !m.isBoss && !m.customName && !m.tamed && m.type !== 'villager' && m.type !== 'iron_golem') {
+        if (distToPlayer > 96 && !isPersistentMob(m)) {
           this.mobs.splice(i, 1);
           continue;
         }
@@ -3971,6 +5029,13 @@
       if (m.breedCooldown > 0) m.breedCooldown = Math.max(0, m.breedCooldown - dt);
       if (m.squish !== 1.0) m.squish += (1.0 - m.squish) * Math.min(1, dt * 8.0);
       if (m.jumpExpand > 0) m.jumpExpand = Math.max(0, m.jumpExpand - dt * 3.0);
+      if (m._avoidReprobeCooldown > 0) m._avoidReprobeCooldown = Math.max(0, m._avoidReprobeCooldown - dt);
+      if (m._stepJumpTimer > 0) m._stepJumpTimer = Math.max(0, m._stepJumpTimer - dt);
+
+      // Anti-stuck penetration failsafe: if mob ever overlaps solid blocks, recover cleanly in 1 tick
+      if (world && m.type !== 'ender_dragon') {
+        resolveStuckPenetration(world, m);
+      }
 
       // Ambient spatial mob vocalizations
       m.soundTimer -= dt;
@@ -4069,9 +5134,22 @@
               }
             } else if (playerPos) {
               if (distToPlayer > 18.0) {
-                // Teleport near owner
-                var ty = this._findSurfaceY(world, Math.floor(playerPos[0] + 1), Math.floor(playerPos[2] + 1), Math.floor(playerPos[1]) + 4, Math.floor(playerPos[1]) - 4);
-                if (ty >= 0) { m.x = Math.floor(playerPos[0]) + 1.5; m.y = ty; m.z = Math.floor(playerPos[2]) + 1.5; }
+                // Teleport near owner with full-AABB safe ground verification
+                var wolfTp = findSafeSpawnPos(world, Math.floor(playerPos[0]) + 1.5, Math.floor(playerPos[2]) + 1.5, m.hw, m.h, {
+                  startY: Math.min(122, Math.floor(playerPos[1]) + 4),
+                  minY: Math.max(2, Math.floor(playerPos[1]) - 4),
+                  targetY: playerPos[1],
+                  searchRadius: 3
+                });
+                if (wolfTp) {
+                  m.x = wolfTp.x;
+                  m.y = wolfTp.y;
+                  m.z = wolfTp.z;
+                  m.vx = 0; m.vy = 0; m.vz = 0;
+                  m.lastCheckX = m.x;
+                  m.lastCheckZ = m.z;
+                  m.stuckTime = 0;
+                }
               } else if (distToPlayer > 3.8) {
                 m.targetYaw = Math.atan2(pdx, -pdz);
                 desiredSpeed = distToPlayer > 7 ? m.speed * 1.2 : m.speed;
@@ -4335,6 +5413,12 @@
             var mx = (m.x + partner.x) * 0.5;
             var my = Math.max(m.y, partner.y);
             var mz = (m.z + partner.z) * 0.5;
+            var babyDims = getMobSpawnDimensions(m.type, { isBaby: true });
+            if (world && !isAABBFree(world, mx, my, mz, babyDims.hw, babyDims.h)) {
+              mx = m.x;
+              my = m.y;
+              mz = m.z;
+            }
             this.spawnMob(m.type, mx, my, mz, { isBaby: true });
             this.spawnHeartParticles(mx, my + 0.8, mz, 9);
             this.spawnXP(mx, my + 0.5, mz, randInt(1, 5));
@@ -4610,28 +5694,92 @@
         }
       }
 
-      // Smooth turn toward targetYaw
-      m.yaw = lerpAngle(m.yaw, m.targetYaw, dt * 8.0);
+      // Obstacle avoidance steering override (hold clear detour around trees/walls/rocks)
+      var goalYaw = m.targetYaw;
+      if (m._avoidCommitTimer > 0) m._avoidCommitTimer = Math.max(0, m._avoidCommitTimer - dt);
+      if (m.avoidTimer > 0) {
+        m.avoidTimer = Math.max(0, m.avoidTimer - dt);
+        m._avoidElapsed = (m._avoidElapsed || 0) + dt;
+        if (Math.abs(desiredSpeed) <= 0.1) {
+          m.avoidTimer = 0;
+          m._avoidElapsed = 0;
+        } else {
+          // Allow smooth early return to goal heading once clearly past obstacle
+          // (skip early cancel when reversing out of a dead-end alcove > 115 deg away from goal)
+          var avoidDelta = Math.abs(wrapAngle(m.avoidYaw - goalYaw));
+          if (m._avoidElapsed >= 0.5 && world && avoidDelta <= 2.0) {
+            var gdx = Math.sin(goalYaw);
+            var gdz = -Math.cos(goalYaw);
+            var directClear = isAABBFree(world, m.x + gdx * 0.65, m.y + 0.02, m.z + gdz * 0.65, m.hw, m.h) &&
+                              isAABBFree(world, m.x + gdx * 1.45, m.y + 0.02, m.z + gdz * 1.45, m.hw, m.h) &&
+                              isAABBFree(world, m.x + gdx * 2.15, m.y + 0.02, m.z + gdz * 2.15, m.hw, m.h) &&
+                              (m.fireImmune || !hasHazardUnderFootprint(world, m.x + gdx * 1.2, m.y, m.z + gdz * 1.2, m.hw, false)) &&
+                              (m.slowFall || getDropDepth(world, m.x + gdx * 1.2, m.y, m.z + gdz * 1.2, 4) <= 3);
+            if (directClear) {
+              m.avoidTimer = 0;
+              m._avoidElapsed = 0;
+            } else if (m.avoidTimer <= 0) {
+              // Still alongside a wide wall/cliff: continue following on committed side
+              var contYaw = chooseAvoidanceHeading(world, m, goalYaw, false, null);
+              m.avoidYaw = contYaw;
+              m.avoidTimer = randRange(0.75, 1.25);
+              m._avoidCommitTimer = 3.5;
+              m._avoidElapsed = 0;
+            }
+          }
+          if (m.avoidTimer > 0) {
+            m.targetYaw = m.avoidYaw;
+            if (customJump && m.splitter) {
+              var hopSpd = Math.hypot(m.vx, m.vz);
+              m.vx = Math.sin(m.avoidYaw) * hopSpd;
+              m.vz = -Math.cos(m.avoidYaw) * hopSpd;
+            }
+          }
+        }
+      }
 
-      // Compute desired horizontal velocity
+      // Smooth turn toward targetYaw
+      m.yaw = lerpAngle(m.yaw, m.targetYaw, dt * (m.avoidTimer > 0 ? 12.0 : 8.0));
+
+      // Compute desired horizontal movement direction (supports retreating Witch & strafing Skeleton)
       var moveYaw = m.yaw;
-      if (m.type === 'skeleton' && targetable && distToPlayer <= 10.0) {
+      if (m.type === 'skeleton' && targetable && distToPlayer <= 10.0 && m.avoidTimer <= 0) {
         moveYaw = m.yaw + HALF_PI * m.strafeDir;
       }
-      var dirX = Math.sin(moveYaw);
-      var dirZ = -Math.cos(moveYaw);
+      var moveSign = desiredSpeed < 0 ? -1 : 1;
+      var absSpeed = Math.abs(desiredSpeed);
+      var wishYaw = moveSign < 0 ? wrapAngle(moveYaw + Math.PI) : moveYaw;
+      var wishDirX = Math.sin(wishYaw);
+      var wishDirZ = -Math.cos(wishYaw);
 
-      // Avoid wandering straight into lava
-      if (m.passive && desiredSpeed > 0 && isLavaBlock(world, m.x + dirX * 1.1, m.y - 0.5, m.z + dirZ * 1.1)) {
-        m.targetYaw += Math.PI * 0.75;
-        desiredSpeed = 0;
+      // Proactive hazard (lava/fire/cactus) & lethal cliff-drop (>3 blocks) avoidance
+      if (world && absSpeed > 0.1 && m.onGround && !m.inWater) {
+        var lookDist = Math.max(0.85, m.hw + 0.45);
+        var aheadX = m.x + wishDirX * lookDist;
+        var aheadZ = m.z + wishDirZ * lookDist;
+        var hazardAhead = !m.fireImmune && (
+          hasHazardInAABB(world, aheadX, m.y, aheadZ, m.hw, m.h, false) ||
+          hasHazardUnderFootprint(world, aheadX, m.y, aheadZ, m.hw, false)
+        );
+        var cliffAhead = !m.slowFall && getDropDepth(world, aheadX, m.y, aheadZ, 4) > 3;
+        if (hazardAhead || cliffAhead) {
+          var safeYaw = chooseAvoidanceHeading(world, m, goalYaw, false);
+          m.avoidYaw = safeYaw;
+          m.targetYaw = safeYaw;
+          m.yaw = lerpAngle(m.yaw, safeYaw, 0.55);
+          m.avoidTimer = randRange(0.75, 1.3);
+          m._avoidElapsed = 0;
+          wishYaw = safeYaw;
+          wishDirX = Math.sin(safeYaw);
+          wishDirZ = -Math.cos(safeYaw);
+        }
       }
 
       if (!customJump) {
-        var accel = m.onGround ? 12.0 : 4.0;
+        var accel = (m.onGround || m._stepJumpTimer > 0) ? 12.0 : 4.5;
         var waterMul = m.inWater ? 0.58 : 1.0;
-        m.vx += (dirX * desiredSpeed * waterMul - m.vx) * Math.min(1, accel * dt);
-        m.vz += (dirZ * desiredSpeed * waterMul - m.vz) * Math.min(1, accel * dt);
+        m.vx += (wishDirX * absSpeed * waterMul - m.vx) * Math.min(1, accel * dt);
+        m.vz += (wishDirZ * absSpeed * waterMul - m.vz) * Math.min(1, accel * dt);
       }
 
       // Gravity, Chicken/Jockey Slow-Fall Wing Flutter, & Water swimming
@@ -4659,13 +5807,40 @@
       }
 
       var wasAirborne = !m.onGround;
-      var blocked = moveAABB(world, m, dt, true);
+      var moveRes = moveMobWithCollision(world, m, m.vx * dt, m.vy * dt, m.vz * dt);
+      var blocked = moveRes.hitHorizontal;
 
-      // Spider ledge & wall climbing!
-      if (blocked && m.climber && desiredSpeed > 0.2) {
-        m.climbing = true;
-        m.vy = 4.4;
-        m.onGround = false;
+      // Smart 1-block step-up jump, Spider wall climb (with headroom check), or Obstacle Avoidance
+      if (blocked && absSpeed > 0.15) {
+        if ((m.onGround || m.inWater) && canStepUp1Block(world, m, wishDirX, wishDirZ)) {
+          m.vy = 8.8;
+          m.onGround = false;
+          m.grounded = false;
+          m._stepJumpTimer = 0.45;
+          var keepSpd = Math.max(absSpeed, 2.2);
+          m.vx = wishDirX * keepSpd;
+          m.vz = wishDirZ * keepSpd;
+        } else if (m.climber && targetable && distToPlayer <= m.chaseDist * detectScale &&
+                   (!isBrightDay || m.provoked) &&
+                   isAABBFree(world, m.x, m.y + 0.18, m.z, m.hw, m.h)) {
+          m.climbing = true;
+          m.vy = 4.4;
+          m.onGround = false;
+          m.grounded = false;
+        } else if (m._stepJumpTimer <= 0 && m._avoidReprobeCooldown <= 0) {
+          if (m.type === 'skeleton') {
+            m.strafeDir = -m.strafeDir;
+          }
+          var detourYaw = chooseAvoidanceHeading(world, m, goalYaw, false, moveRes);
+          var isReversal = Math.abs(wrapAngle(detourYaw - goalYaw)) > 2.0;
+          m.avoidYaw = detourYaw;
+          m.targetYaw = detourYaw;
+          m.yaw = isReversal ? detourYaw : lerpAngle(m.yaw, detourYaw, 0.78);
+          m.avoidTimer = isReversal ? randRange(1.35, 1.85) : randRange(0.75, 1.35);
+          m._avoidCommitTimer = 3.5;
+          m._avoidElapsed = 0;
+          m._avoidReprobeCooldown = 0.18;
+        }
       }
 
       // Landing squish for slimes/magma cubes
@@ -4673,8 +5848,43 @@
         m.squish = 0.68;
       }
 
-      if (blocked && m.passive && m.panicTimer <= 0 && !m.tamed) {
-        m.targetYaw += randRange(1.2, 2.6);
+      // Anti-stuck progress tracker: force detour/step-up if < 0.1 blocks moved over 0.6s
+      if (absSpeed > 0.2 && !m.fusing && !m.sitting && m.roarTimer <= 0 && m.sonicCharge <= 0) {
+        m._stuckCheckTimer = (m._stuckCheckTimer || 0) + dt;
+        if (m._stuckCheckTimer >= 0.6) {
+          var netMoved = Math.hypot(m.x - (m.lastCheckX !== undefined ? m.lastCheckX : m.x), m.z - (m.lastCheckZ !== undefined ? m.lastCheckZ : m.z));
+          if (netMoved < 0.1) {
+            m.stuckTime = (m.stuckTime || 0) + m._stuckCheckTimer;
+            if ((m.onGround || m.inWater) && canStepUp1Block(world, m, wishDirX, wishDirZ)) {
+              m.vy = 8.8;
+              m.onGround = false;
+              m.grounded = false;
+              m._stepJumpTimer = 0.45;
+              var stepPush = Math.max(absSpeed, 2.4);
+              m.vx = wishDirX * stepPush;
+              m.vz = wishDirZ * stepPush;
+            } else {
+              m._avoidSide = -(m._avoidSide || 1);
+              var escapeYaw = chooseAvoidanceHeading(world, m, goalYaw, m.stuckTime >= 1.2);
+              m.avoidYaw = escapeYaw;
+              m.targetYaw = escapeYaw;
+              m.yaw = escapeYaw;
+              m.avoidTimer = randRange(0.85, 1.45);
+              m._avoidElapsed = 0;
+              m._avoidReprobeCooldown = 0.2;
+            }
+          } else {
+            m.stuckTime = 0;
+          }
+          m._stuckCheckTimer = 0;
+          m.lastCheckX = m.x;
+          m.lastCheckZ = m.z;
+        }
+      } else {
+        m._stuckCheckTimer = 0;
+        m.stuckTime = 0;
+        m.lastCheckX = m.x;
+        m.lastCheckZ = m.z;
       }
 
       // Keep headYaw synced with body yaw so heads align with facing direction
@@ -4687,6 +5897,40 @@
         m.walkAmp = Math.min(1, m.walkAmp + dt * 6);
       } else {
         m.walkAmp = Math.max(0, m.walkAmp - dt * 5);
+      }
+    }
+
+    // Soft entity-to-entity separation routed strictly through moveMobWithCollision
+    // so crowded mobs NEVER shove each other into tree trunks, rocks, or house walls
+    var mobCount = this.mobs.length;
+    for (var sa = 0; sa < mobCount; sa++) {
+      var ma = this.mobs[sa];
+      if (!ma.alive || ma.flying || ma.aquatic || ma.isBoss) continue;
+      for (var sb = sa + 1; sb < mobCount; sb++) {
+        var mb = this.mobs[sb];
+        if (!mb.alive || mb.flying || mb.aquatic || mb.isBoss) continue;
+        if (ma.y >= mb.y + mb.h || ma.y + ma.h <= mb.y) continue;
+        var sdx = mb.x - ma.x;
+        var sdz = mb.z - ma.z;
+        var minSep = (ma.hw + mb.hw) * 0.92;
+        var d2 = sdx * sdx + sdz * sdz;
+        if (d2 < minSep * minSep) {
+          var dist = Math.sqrt(d2);
+          var nx, nz;
+          if (dist > 1e-4) {
+            nx = sdx / dist;
+            nz = sdz / dist;
+          } else {
+            var ang = ((ma.id * 7 + mb.id * 13) % 360) * (Math.PI / 180);
+            nx = Math.cos(ang);
+            nz = Math.sin(ang);
+          }
+          var push = Math.min((minSep - dist) * 0.5, 2.8 * dt);
+          if (push > 1e-4) {
+            moveMobWithCollision(world, ma, -nx * push, 0, -nz * push);
+            moveMobWithCollision(world, mb, nx * push, 0, nz * push);
+          }
+        }
       }
     }
   };
@@ -4727,7 +5971,7 @@
           d.vz += (dz * inv * pull - d.vz) * Math.min(1, dt * 10);
 
           if (dist <= 0.78) {
-            var added = addToPlayerInventory(player, d.itemId, d.count, d.enchants, d.customName);
+            var added = addToPlayerInventory(player, d.itemId, d.count, d.enchants, d.customName, d.durability);
             if (added > 0) {
               d.count -= added;
               callAudio(audio, 'playPickup');
@@ -4842,8 +6086,10 @@
 
           if (dist <= 0.85) {
             var xpRes = null;
+            var handledLevelAudio = false;
             if (typeof player.addXP === 'function') {
               xpRes = player.addXP(orb.amount, audio);
+              handledLevelAudio = true;
             } else {
               var lvl = typeof player.xpLevel === 'number' ? player.xpLevel : 0;
               var prog = typeof player.xpProgress === 'number' ? player.xpProgress : 0;
@@ -4860,8 +6106,19 @@
               player.xpProgress = clamp(cur / need, 0, 0.9999);
               xpRes = { leveledUp: leveledUp, level: lvl, progress: player.xpProgress };
             }
-            callAudio(audio, 'playXpOrb');
-            if (xpRes && xpRes.leveledUp) {
+            var nowXp = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+            if (this._xpLastPickupMs && (nowXp - this._xpLastPickupMs) < 480) {
+              this._xpComboCount = Math.min(10, (this._xpComboCount || 0) + 1);
+            } else {
+              this._xpComboCount = 0;
+            }
+            this._xpLastPickupMs = nowXp;
+            var xpPitch = 0.84 + (this._xpComboCount * 0.055) + (Math.random() * 0.08);
+            var xpAudio = getAudio(audio, this.audio);
+            if (xpAudio && typeof xpAudio.playXpOrb === 'function') {
+              try { xpAudio.playXpOrb(undefined, xpPitch); } catch (_) {}
+            }
+            if (!handledLevelAudio && xpRes && xpRes.leveledUp) {
               callAudio(audio, 'playLevelUp');
             }
             orb.alive = false;
@@ -4927,6 +6184,20 @@
             var spd = Math.hypot(a.vx, a.vz) || 1;
             applyPlayerDamage(player, a.damage, [a.vx / spd, 0, a.vz / spd], audio, 'arrow');
             this._spawnArrowHitParticles(nx, ny, nz);
+            if (player && player.lastHitBlocked) {
+              // Reflect blocked arrow off the shield!
+              a.vx = -a.vx * 0.45;
+              a.vy = Math.abs(a.vy) * 0.35 + 2.4;
+              a.vz = -a.vz * 0.45;
+              a.x = nx + (a.vx >= 0 ? 0.25 : -0.25);
+              a.y = ny + 0.08;
+              a.z = nz + (a.vz >= 0 ? 0.25 : -0.25);
+              a.owner = 'player';
+              a.fromPlayer = true;
+              a.damage = Math.max(2, a.damage * 0.5);
+              a.age = Math.max(a.age, 4.0);
+              break;
+            }
             a.alive = false;
             this.arrows.splice(i, 1);
             removed = true;
@@ -5823,6 +7094,9 @@
     // Drain village/structure pendingMobSpawns queued by newly generated chunks
     this._drainPendingWorldSpawns(activeWorld, playerPos);
 
+    // Deterministic per-village population on approach (independent of ambient mob caps)
+    this._ensureNearbyVillagesPopulated(activeWorld, playerPos, clampedDt);
+
     // Update Deep Dark Darkness pulse & Shrieker timers + player footstep vibrations
     this._updateDeepDarkState(clampedDt, activeWorld, player, playerPos, activeAudio);
 
@@ -5992,16 +7266,25 @@
           return { summoned: false, warden: ex, warningLevel: 3 };
         }
       }
-      var sy = y + 0.2;
-      if (activeWorld && typeof activeWorld.getBlock === 'function') {
-        for (var dy = 0; dy <= 3; dy++) {
-          if (!isSolidBlock(activeWorld, x + 0.5, y + dy + 1, z + 0.5)) {
-            sy = y + dy + 0.1;
-            break;
-          }
+      var wDims = getMobSpawnDimensions('warden');
+      var wx = x + 0.5;
+      var wy = y + 0.2;
+      var wz = z + 0.5;
+      if (activeWorld) {
+        var safeW = findSafeSpawnPos(activeWorld, wx, wz, wDims.hw, wDims.h, {
+          startY: Math.min(120, Math.floor(y) + 5),
+          minY: Math.max(2, Math.floor(y) - 4),
+          targetY: y + 1,
+          maxDeltaY: 4,
+          searchRadius: 3
+        });
+        if (safeW) {
+          wx = safeW.x;
+          wy = safeW.y;
+          wz = safeW.z;
         }
       }
-      var warden = this.spawnMob('warden', x + 0.5, sy, z + 0.5, { anger: 95, roarTimer: 1.8 });
+      var warden = this.spawnMob('warden', wx, wy, wz, { anger: 95, roarTimer: 1.8 });
       warden.investigatePos = { x: x + 0.5, y: sy, z: z + 0.5 };
       warden.investigateTimer = 12.0;
       this._spawnWardenSculkPulse(warden.x, warden.y + 1.5, warden.z, 16);
@@ -6065,12 +7348,26 @@
 
   EntityManager.prototype._drainPendingWorldSpawns = function (world, playerPos) {
     if (!world || !Array.isArray(world._pendingMobSpawns) || world._pendingMobSpawns.length === 0) return;
-    var maxPerTick = 8;
+    var maxPerTick = 12;
     var spawned = 0;
-    while (world._pendingMobSpawns.length > 0 && spawned < maxPerTick) {
+    var retained = [];
+    while (world._pendingMobSpawns.length > 0) {
       var entry = world._pendingMobSpawns.shift();
       if (!entry || !entry.type || typeof entry.wx !== 'number') continue;
-      if (playerPos && Math.hypot(entry.wx - playerPos[0], entry.wz - playerPos[2]) > 96) continue;
+      if (spawned >= maxPerTick) {
+        retained.push(entry);
+        continue;
+      }
+      // Retain out-of-range spawns instead of discarding them permanently
+      if (playerPos && Math.hypot(entry.wx - playerPos[0], entry.wz - playerPos[2]) > 96) {
+        if (retained.length < 512) retained.push(entry);
+        continue;
+      }
+      // If village was already deterministically populated, skip redundant village mob entries
+      if ((entry.type === 'villager' || entry.type === 'iron_golem') && entry.villageKey &&
+          this.populatedVillages && this.populatedVillages.has(entry.villageKey)) {
+        continue;
+      }
       // Avoid spawning duplicates at the exact same spot
       var dup = false;
       for (var i = 0; i < this.mobs.length; i++) {
@@ -6081,12 +7378,243 @@
         }
       }
       if (dup) continue;
-      this.spawnMob(entry.type, entry.wx, entry.wy, entry.wz, {
+      var eDims = getMobSpawnDimensions(entry.type, entry);
+      var spawnX = entry.wx;
+      var spawnY = entry.wy;
+      var spawnZ = entry.wz;
+      if (!eDims.spec.flying && !eDims.spec.aquatic) {
+        var spotOk = isAABBFree(world, spawnX, spawnY, spawnZ, eDims.hw, eDims.h) &&
+                     !hasHazardInAABB(world, spawnX, spawnY, spawnZ, eDims.hw, eDims.h, true) &&
+                     !isStandingOnLeaves(world, spawnX, spawnY, spawnZ, eDims.hw);
+        if (!spotOk) {
+          var safeEntry = findSafeSpawnPos(world, spawnX, spawnZ, eDims.hw, eDims.h, {
+            startY: Math.min(122, Math.floor(spawnY) + 5),
+            minY: Math.max(2, Math.floor(spawnY) - 5),
+            targetY: spawnY,
+            maxDeltaY: 4,
+            searchRadius: 3
+          });
+          if (!safeEntry) continue;
+          spawnX = safeEntry.x;
+          spawnY = safeEntry.y;
+          spawnZ = safeEntry.z;
+        }
+      }
+      this.spawnMob(entry.type, spawnX, spawnY, spawnZ, {
         profession: entry.profession,
         homeBell: entry.homeBell,
-        customName: entry.customName
+        customName: entry.customName,
+        villageKey: entry.villageKey || null,
+        persistent: (entry.type === 'villager' || entry.type === 'iron_golem') ? true : !!entry.persistent
       });
       spawned++;
+    }
+    if (retained.length > 0) {
+      for (var ri = 0; ri < retained.length; ri++) {
+        world._pendingMobSpawns.push(retained[ri]);
+      }
+    }
+  };
+
+  EntityManager.prototype.populateVillage = function (world, vp) {
+    if (!world || !vp || typeof vp.vcx !== 'number' || typeof vp.vcz !== 'number') {
+      return { populated: false, villagers: 0, golems: 0 };
+    }
+    if (!this.populatedVillages) this.populatedVillages = new Set();
+    var vKey = vp.vcx + ',' + vp.vcz;
+    if (this.populatedVillages.has(vKey)) {
+      return { populated: false, alreadyPopulated: true, villagers: 0, golems: 0 };
+    }
+
+    // Ensure village terrain chunk is loaded/generated before spawning on solid ground
+    if (typeof world.getChunk === 'function') {
+      var centerChunk = world.getChunk(vp.vcx, vp.vcz);
+      if (!centerChunk) {
+        if (typeof world._ensureChunkGenerated === 'function') {
+          centerChunk = world._ensureChunkGenerated(vp.vcx, vp.vcz);
+        } else if (typeof world.ensureChunk === 'function') {
+          world.ensureChunk(vp.vcx, vp.vcz);
+          centerChunk = world.getChunk(vp.vcx, vp.vcz);
+        } else if (typeof world.generateChunk === 'function') {
+          centerChunk = world.generateChunk(vp.vcx, vp.vcz);
+        }
+      }
+      if (!centerChunk) {
+        return { populated: false, waitingForChunk: true, villagers: 0, golems: 0 };
+      }
+    }
+
+    var cx = typeof vp.wx === 'number' ? vp.wx : (vp.vcx * 16 + 7);
+    var cz = typeof vp.wz === 'number' ? vp.wz : (vp.vcz * 16 + 7);
+    var baseY = typeof vp.centerY === 'number' ? vp.centerY : 64;
+    var bellPos = vp.bellPos || [cx + 0.5, baseY + 1, cz + 0.5];
+
+    // Count existing alive villagers & iron golems already present in this village
+    var existingVillagers = 0;
+    var existingGolems = 0;
+    for (var mi = 0; mi < this.mobs.length; mi++) {
+      var m = this.mobs[mi];
+      if (!m || !m.alive) continue;
+      if (Math.hypot(m.x - cx, m.z - cz) <= 52) {
+        if (m.type === 'villager') existingVillagers++;
+        else if (m.type === 'iron_golem') existingGolems++;
+      }
+    }
+
+    var bCount = Array.isArray(vp.buildings) ? vp.buildings.length : 4;
+    var targetVillagers = clamp(Math.max(4, bCount + 1), 4, 8);
+    var targetGolems = bCount >= 5 ? 2 : 1;
+
+    // Build deterministic candidate anchors around bell, buildings, road tiles, and village plaza
+    var anchors = [];
+    if (vp.bellPos && vp.bellPos.length >= 3) {
+      anchors.push({ x: vp.bellPos[0] + 1.5, z: vp.bellPos[2] + 1.5, y: vp.bellPos[1] });
+      anchors.push({ x: vp.bellPos[0] - 1.5, z: vp.bellPos[2] + 1.5, y: vp.bellPos[1] });
+    }
+    if (Array.isArray(vp.buildings)) {
+      for (var bi = 0; bi < vp.buildings.length; bi++) {
+        var b = vp.buildings[bi];
+        if (!b) continue;
+        var ax = (typeof b.doorX === 'number') ? (b.doorX + 0.5) : ((b.minX + b.maxX) * 0.5);
+        var az = (typeof b.doorZ === 'number') ? (b.doorZ + 1.5) : ((b.minZ + b.maxZ) * 0.5);
+        var ay = typeof b.baseY === 'number' ? b.baseY : baseY;
+        anchors.push({ x: ax, z: az, y: ay, prof: b.type || null });
+      }
+    }
+    if (Array.isArray(vp.roadTiles) && vp.roadTiles.length > 0) {
+      var roadStep = Math.max(1, Math.floor(vp.roadTiles.length / 8));
+      for (var ri = 0; ri < vp.roadTiles.length; ri += roadStep) {
+        var rt = vp.roadTiles[ri];
+        if (rt && typeof rt.wx === 'number' && typeof rt.wz === 'number') {
+          anchors.push({ x: rt.wx + 0.5, z: rt.wz + 0.5, y: typeof rt.y === 'number' ? rt.y : baseY });
+        }
+      }
+    }
+    // Always add fallback ring offsets around village center
+    var ringOffsets = [
+      [3, 3], [-3, 3], [5, -2], [-5, -2], [2, -5], [-2, 6], [7, 4], [-7, 4],
+      [0, 4], [4, 0], [-4, 0], [0, -4]
+    ];
+    for (var oi = 0; oi < ringOffsets.length; oi++) {
+      anchors.push({ x: cx + ringOffsets[oi][0] + 0.5, z: cz + ringOffsets[oi][1] + 0.5, y: baseY });
+    }
+
+    var vDims = getMobSpawnDimensions('villager');
+    var gDims = getMobSpawnDimensions('iron_golem');
+    var spawnedVillagers = 0;
+    var spawnedGolems = 0;
+    var usedSpots = [];
+
+    function isFarFromUsed(x, z, minSep) {
+      for (var ui = 0; ui < usedSpots.length; ui++) {
+        if (Math.hypot(usedSpots[ui][0] - x, usedSpots[ui][1] - z) < minSep) return false;
+      }
+      return true;
+    }
+
+    function resolveProf(anchor, idx) {
+      if (anchor && anchor.prof) {
+        var p = String(anchor.prof).toLowerCase();
+        if (p.indexOf('blacksmith') >= 0) return 'blacksmith';
+        if (p.indexOf('library') >= 0) return 'librarian';
+        if (p.indexOf('church') >= 0) return 'cleric';
+        if (p.indexOf('farm') >= 0) return 'farmer';
+      }
+      return VILLAGER_PROFESSIONS[idx % VILLAGER_PROFESSIONS.length];
+    }
+
+    var needVillagers = Math.max(0, targetVillagers - existingVillagers);
+    for (var ai = 0; ai < anchors.length && spawnedVillagers < needVillagers; ai++) {
+      var anc = anchors[ai];
+      var vPos = findSafeSpawnPos(world, anc.x, anc.z, vDims.hw, vDims.h, {
+        startY: Math.min(122, Math.floor(anc.y) + 8),
+        minY: Math.max(2, Math.floor(anc.y) - 8),
+        targetY: anc.y + 1,
+        maxDeltaY: 8,
+        searchRadius: 4
+      });
+      if (!vPos || !isFarFromUsed(vPos.x, vPos.z, 1.4)) continue;
+      this.spawnMob('villager', vPos.x, vPos.y, vPos.z, {
+        profession: resolveProf(anc, existingVillagers + spawnedVillagers),
+        homeBell: bellPos,
+        villageKey: vKey,
+        persistent: true
+      });
+      usedSpots.push([vPos.x, vPos.z]);
+      spawnedVillagers++;
+    }
+
+    var needGolems = Math.max(0, targetGolems - existingGolems);
+    for (var gi = 0; gi < anchors.length && spawnedGolems < needGolems; gi++) {
+      var gAnc = anchors[(gi * 3 + 1) % anchors.length];
+      var gPos = findSafeSpawnPos(world, gAnc.x, gAnc.z, gDims.hw, gDims.h, {
+        startY: Math.min(122, Math.floor(gAnc.y) + 8),
+        minY: Math.max(2, Math.floor(gAnc.y) - 8),
+        targetY: gAnc.y + 1,
+        maxDeltaY: 8,
+        searchRadius: 5
+      });
+      if (!gPos || !isFarFromUsed(gPos.x, gPos.z, 2.0)) continue;
+      this.spawnMob('iron_golem', gPos.x, gPos.y, gPos.z, {
+        homeBell: bellPos,
+        villageKey: vKey,
+        persistent: true
+      });
+      usedSpots.push([gPos.x, gPos.z]);
+      spawnedGolems++;
+    }
+
+    if (spawnedVillagers > 0 || spawnedGolems > 0 || (existingVillagers >= targetVillagers && existingGolems >= targetGolems)) {
+      this.populatedVillages.add(vKey);
+      // Prune redundant queued village spawns inside this village bounds
+      if (Array.isArray(world._pendingMobSpawns) && world._pendingMobSpawns.length > 0 && vp.bounds) {
+        var bnd = vp.bounds;
+        world._pendingMobSpawns = world._pendingMobSpawns.filter(function (e) {
+          if (!e) return false;
+          if ((e.type === 'villager' || e.type === 'iron_golem') &&
+              e.wx >= bnd.minX - 8 && e.wx <= bnd.maxX + 8 &&
+              e.wz >= bnd.minZ - 8 && e.wz <= bnd.maxZ + 8) {
+            return false;
+          }
+          return true;
+        });
+      }
+      return { populated: true, villageKey: vKey, villagers: spawnedVillagers, golems: spawnedGolems };
+    }
+    return { populated: false, villageKey: vKey, villagers: 0, golems: 0 };
+  };
+
+  EntityManager.prototype._ensureNearbyVillagesPopulated = function (world, playerPos, dt) {
+    if (!world || !playerPos) return;
+    if ((world.dimension || 'overworld') !== 'overworld') return;
+    var wg = world.worldGen || world.generator;
+    if (!wg || typeof wg._getOverlappingVillages !== 'function') return;
+
+    var px = playerPos[0], pz = playerPos[2];
+    this._villageCheckTimer = (this._villageCheckTimer || 0) - (dt || 0.016);
+    var movedFar = !this._lastVillageCheckPos ||
+      Math.hypot(px - this._lastVillageCheckPos[0], pz - this._lastVillageCheckPos[1]) >= 8;
+    if (!movedFar && this._villageCheckTimer > 0) return;
+    this._villageCheckTimer = 0.5;
+    this._lastVillageCheckPos = [px, pz];
+
+    var VILLAGE_POPULATE_RADIUS = 88;
+    var vils = wg._getOverlappingVillages(
+      px - VILLAGE_POPULATE_RADIUS,
+      px + VILLAGE_POPULATE_RADIUS,
+      pz - VILLAGE_POPULATE_RADIUS,
+      pz + VILLAGE_POPULATE_RADIUS
+    );
+    if (!Array.isArray(vils) || vils.length === 0) return;
+
+    for (var i = 0; i < vils.length; i++) {
+      var vp = vils[i];
+      if (!vp) continue;
+      var vKey = vp.vcx + ',' + vp.vcz;
+      if (this.populatedVillages && this.populatedVillages.has(vKey)) continue;
+      var dist = Math.hypot((vp.wx || 0) - px, (vp.wz || 0) - pz);
+      if (dist > 96) continue;
+      this.populateVillage(world, vp);
     }
   };
 

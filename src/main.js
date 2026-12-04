@@ -126,6 +126,31 @@
     this._pendingUsePress = false;
     this._pendingLookDx = 0;
     this._pendingLookDy = 0;
+    this._lastWKeyMs = 0;
+    this._wSprintLatch = false;
+    this._titleMusicStarted = false;
+
+    this.gamerules = {
+      keepInventory: false,
+      doDaylightCycle: true,
+      doWeatherCycle: true,
+      doMobSpawning: true
+    };
+    this.difficulty = 'normal';
+
+    // High-FPS frame pacing, telemetry & chunk upload budgeting (MC.PerfHighFPS)
+    this.perfSettings = (MC.PerfHighFPS && typeof MC.PerfHighFPS.loadSettings === 'function')
+      ? MC.PerfHighFPS.loadSettings()
+      : { maxFps: 0, renderScale: 'auto', frustumCulling: true, showFpsCounter: true };
+    this.framePacer = (MC.PerfHighFPS && typeof MC.PerfHighFPS.FramePacer === 'function')
+      ? new MC.PerfHighFPS.FramePacer({ maxFps: this.perfSettings.maxFps })
+      : null;
+    this.telemetry = (MC.PerfHighFPS && typeof MC.PerfHighFPS.FrameTelemetry === 'function')
+      ? new MC.PerfHighFPS.FrameTelemetry(120)
+      : null;
+    this.chunkBudgeter = (MC.PerfHighFPS && typeof MC.PerfHighFPS.ChunkBudgeter === 'function')
+      ? new MC.PerfHighFPS.ChunkBudgeter()
+      : null;
 
     this._onMeshReady = this._handleMeshReady.bind(this);
     this._onChunkUnload = this._handleChunkUnload.bind(this);
@@ -156,18 +181,15 @@
       onDeleteWorld: function (id) { self.deleteWorldById(id); },
       onExportWorld: function (id) { self.exportWorldById(id); },
       onImportWorld: function (jsonStr) { self.importWorldFromJSON(jsonStr); },
+      onRequestWorldList: function () { return self.refreshWorldList(); },
+      onSyncWorldToCloud: function () { return self.syncWorldsToCloud(); },
       onResume: function () { self.resumeGame(); },
       onSaveWorld: function () { self.saveCurrentWorld(true); },
       onQuitToTitle: function () { self.quitToTitle(); },
       onRespawn: function () { self.respawnPlayer(); },
       onSelectSlot: function (idx) { self.selectHotbarSlot(idx); },
       onChatSubmit: function (text) {
-        var trimmed = String(text == null ? '' : text).trim();
-        var res = self.execCommand(text);
-        if (trimmed && trimmed[0] !== '/' && MC.Multiplayer && typeof MC.Multiplayer.isConnected === 'function' && MC.Multiplayer.isConnected() && typeof MC.Multiplayer.sendChat === 'function') {
-          MC.Multiplayer.sendChat(trimmed);
-        }
-        return res;
+        return self.execCommand(text);
       },
       onOpenEnchanting: function (wx, wy, wz, power) { self.openEnchanting(wx, wy, wz, power); },
       onOpenTrading: function (villager) { self.openTrading(villager); },
@@ -180,22 +202,24 @@
       onCloseTrading: function () { self._requestPointerLockSafe(); },
       onEnchantApplied: function () {
         self._audioCall('playEnchant');
-        if (MC.Advancements && typeof MC.Advancements.emit === 'function') MC.Advancements.emit('enchant_item');
+        if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
+          MC.Advancements.emit('enchant_item');
+          MC.Advancements.emit('item_enchanted');
+        }
         if (self.ui && typeof self.ui.markInventoryDirty === 'function') self.ui.markInventoryDirty();
       },
       onTradeCompleted: function () {
-        self._audioCall('playVillagerTrade', true);
         self._statsCounters.tradesCompleted++;
-        self._recordShopEvent('trade', 1);
-        if (MC.Advancements && typeof MC.Advancements.emit === 'function') MC.Advancements.emit('trade_villager');
+        if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
+          MC.Advancements.emit('trade_villager');
+          MC.Advancements.emit('villager_traded');
+        }
         if (self.ui && typeof self.ui.markInventoryDirty === 'function') self.ui.markInventoryDirty();
       },
       onCraftCompleted: function () {
         self._statsCounters.craftsCompleted++;
-        self._recordShopEvent('craft_item', 1);
       },
       onAnvilApplied: function () {
-        self._audioCall('playAnvilUse');
         if (MC.Advancements && typeof MC.Advancements.emit === 'function') MC.Advancements.emit('anvil');
         if (self.ui && typeof self.ui.markInventoryDirty === 'function') self.ui.markInventoryDirty();
       },
@@ -214,7 +238,22 @@
       onPublishSkin: function (payload) { self.publishSkinToGallery(payload); },
       onImportGallerySkin: function (item) { self.importGallerySkin(item); },
       onImportGalleryBlueprint: function (item) { self.importGalleryBlueprint(item); },
-      onPlatformAuthChange: function () { self._syncLocalCosmetics(false); },
+      onPlatformAuthChange: function (user) {
+        self._hydrateCosmeticsFromUser(user);
+        self._syncLocalCosmetics(false);
+        if (self.ui && typeof self.ui.refreshAccountBadge === 'function') self.ui.refreshAccountBadge();
+        if (user && MC.CloudWorlds && typeof MC.CloudWorlds.syncAllLocalToCloud === 'function') {
+          Promise.resolve(MC.CloudWorlds.syncAllLocalToCloud()).then(function () {
+            if (self.ui && typeof self.ui.refreshWorldList === 'function') self.ui.refreshWorldList();
+          }).catch(function () {
+            if (self.ui && typeof self.ui.refreshWorldList === 'function') self.ui.refreshWorldList();
+          });
+        } else if (self.ui && typeof self.ui.refreshWorldList === 'function') {
+          self.ui.refreshWorldList();
+        }
+      },
+      onCycleCameraMode: function () { return self.cycleCameraMode(); },
+      onOpenEmoteWheel: function () { self.openEmoteWheel(); },
       onUseShopBlueprint: function (bpItem) { self.useShopBlueprint(bpItem); },
       onSelectBlueprint: function (bp) { self.selectBlueprint(bp); },
       onRotateBlueprint: function () { self.rotateActiveBlueprint(); },
@@ -240,6 +279,49 @@
 
     this._applySettings(this.settings, false);
 
+    // Ensure chest & automation container close SFX plays when modal closes
+    if (this.ui && typeof this.ui.closeModal === 'function' && !this.ui._closeModalAudioWrapped) {
+      var origCloseModal = this.ui.closeModal.bind(this.ui);
+      this.ui._closeModalAudioWrapped = true;
+      this.ui.closeModal = function () {
+        var prevModal = self.ui.activeModal;
+        var prevPos = self.ui.activeBlockPos;
+        var ret = origCloseModal.apply(self.ui, arguments);
+        if (prevModal === 'chest') {
+          var be = (prevPos && self.world && typeof self.world.getBlockEntity === 'function')
+            ? self.world.getBlockEntity(prevPos[0], prevPos[1], prevPos[2])
+            : null;
+          if (be && (be.type === 'hopper' || be.type === 'dispenser' || be.type === 'dropper')) {
+            self._audioCall('playClick');
+          } else {
+            self._audioCall('playChestOpen', false);
+          }
+        }
+        return ret;
+      };
+    }
+
+    // Install extended Java Edition slash commands & @p/@s target selector support
+    this._installExtendedCommands();
+
+    // Sync MC.PerfHighFPS setting changes dynamically
+    if (MC.PerfHighFPS && typeof MC.PerfHighFPS.onSettingsChange === 'function') {
+      MC.PerfHighFPS.onSettingsChange(function (s) {
+        self.perfSettings = s;
+        if (self.framePacer && typeof self.framePacer.setMaxFps === 'function') {
+          self.framePacer.setMaxFps(s.maxFps);
+        }
+        if (self.renderer && typeof self.renderer.resize === 'function') {
+          self.renderer.resize(self.telemetry ? self.telemetry.getStats().fps : undefined);
+        }
+      });
+    }
+
+    // Ensure single unified toast stack via MC.UI.tickToasts (no duplicate standalone toasts)
+    if (MC.Advancements && typeof MC.Advancements.configure === 'function') {
+      try { MC.Advancements.configure({ standaloneToasts: false }); } catch (_) {}
+    }
+
     // Initialize WebGL2 Renderer
     if (!this.canvas || !MC.Renderer) {
       this.ui.showFatalError('Failed to initialize OpenVoxel: WebGL2 renderer module missing.');
@@ -257,6 +339,9 @@
     }
 
     this._bindGlobalEvents();
+    if (MC.InputPolish && typeof MC.InputPolish.install === 'function') {
+      MC.InputPolish.install(this);
+    }
     this._initMultiplayer();
     this._initV4Systems();
     this._exposeDebugAPI();
@@ -338,8 +423,14 @@
 
   Game.prototype._applySettings = function (settings, persist) {
     var prevSmooth = this.settings ? this.settings.smoothLighting : true;
+    var prevSkin = this.settings ? this.settings.playerSkin : null;
     var merged = this._normalizeSettings(Object.assign({}, this.settings || DEFAULT_SETTINGS, settings || {}));
     this.settings = merged;
+
+    if (persist !== false && prevSkin && merged.playerSkin && merged.playerSkin !== prevSkin && MC.SkinStudio && typeof MC.SkinStudio.applyPreset === 'function') {
+      var mappedPreset = merged.playerSkin === 'explorer' ? 'steve' : merged.playerSkin;
+      try { MC.SkinStudio.applyPreset(mappedPreset); } catch (_) {}
+    }
 
     if (this.ui) {
       if (!this.ui.settings || typeof this.ui.settings !== 'object') {
@@ -375,9 +466,13 @@
     this._audioCall('setMasterVolume', merged.masterVolume);
     this._audioCall('setVolume', merged.masterVolume);
     this._audioCall('setMusicEnabled', !!merged.musicEnabled);
+    var atmoMusic = MC.Atmosphere && MC.Atmosphere.Music ? MC.Atmosphere.Music : null;
+    if (atmoMusic && typeof atmoMusic.stop === 'function') {
+      atmoMusic.stop();
+    }
     if (!merged.musicEnabled) {
       this._audioCall('stopMusic');
-    } else if (!this.isPreview && this.ui && this.ui.screen === 'playing') {
+    } else if (this.ui && (this.ui.screen === 'playing' || (this.isPreview && this._titleMusicStarted))) {
       this._audioCall('startMusic');
     }
 
@@ -404,6 +499,9 @@
   };
 
   Game.prototype._handleChunkUnload = function (key) {
+    if (this.chunkBudgeter && typeof this.chunkBudgeter.removePending === 'function') {
+      this.chunkBudgeter.removePending(key);
+    }
     if (this.renderer && typeof this.renderer.deleteChunkMesh === 'function') {
       this.renderer.deleteChunkMesh(key);
     }
@@ -417,6 +515,9 @@
     this.weather = 'clear';
     this.dayTime = 0.16;
 
+    if (this.chunkBudgeter && typeof this.chunkBudgeter.clear === 'function') {
+      this.chunkBudgeter.clear();
+    }
     if (this.renderer && typeof this.renderer.clearAllChunks === 'function') {
       this.renderer.clearAllChunks();
     }
@@ -459,6 +560,7 @@
     this._redstoneAccum = 0;
     this._dragonWasAlive = false;
     this.autoSaveTimer = 0;
+    this.playTimeSec = (typeof record.playTimeSec === 'number' && isFinite(record.playTimeSec) && record.playTimeSec >= 0) ? record.playTimeSec : 0;
 
     var curSettings = this._getSettings();
     var mode = (record.gameMode || record.mode) === 'creative' ? 'creative' : 'survival';
@@ -477,6 +579,9 @@
       createdAt: record.createdAt || Date.now()
     };
 
+    if (this.chunkBudgeter && typeof this.chunkBudgeter.clear === 'function') {
+      this.chunkBudgeter.clear();
+    }
     if (this.renderer && typeof this.renderer.clearAllChunks === 'function') {
       this.renderer.clearAllChunks();
     }
@@ -512,12 +617,28 @@
       this.world.enderChest = new Array(27).fill(null);
     }
 
-    // Reset advancements on fresh world creation, or restore saved state on load
+    // Configure & restore advancements (unified toast pipeline + XP grant callback)
     if (MC.Advancements) {
+      if (typeof MC.Advancements.configure === 'function') {
+        MC.Advancements.configure({
+          worldId: this.currentWorldMeta.id,
+          onGrantXp: function (xp) {
+            if (self.player && typeof self.player.addXP === 'function') {
+              self.player.addXP(xp, self.audio);
+            }
+          },
+          autoPersist: true,
+          standaloneToasts: false
+        });
+      }
       if (isNew) {
         if (typeof MC.Advancements.reset === 'function') MC.Advancements.reset();
+      } else if (record.advancements && typeof MC.Advancements.deserialize === 'function') {
+        MC.Advancements.deserialize(record.advancements);
       } else if (record.advancements && typeof MC.Advancements.importState === 'function') {
         MC.Advancements.importState(record.advancements);
+      } else if (record.worldState && record.worldState.advancements && typeof MC.Advancements.deserialize === 'function') {
+        MC.Advancements.deserialize(record.worldState.advancements);
       } else if (record.worldState && record.worldState.advancements && typeof MC.Advancements.importState === 'function') {
         MC.Advancements.importState(record.worldState.advancements);
       } else if (typeof MC.Advancements.reset === 'function') {
@@ -572,6 +693,8 @@
       var eqStart = MC.Shop.getEquipped();
       if (eqStart && eqStart.netPayload) this.player.cosmetics = eqStart.netPayload;
     }
+    // Always re-apply active Skin Studio skin & cosmetics on world start so custom/purchased skins persist
+    this._syncLocalCosmetics(false);
     this._lastAdvCount = (MC.Advancements && typeof MC.Advancements.getUnlockedCount === 'function')
       ? MC.Advancements.getUnlockedCount()
       : 0;
@@ -594,6 +717,10 @@
     this._syncPlayerModeAliases();
 
     this.entities = MC.EntityManager ? new MC.EntityManager(this.world, this.audio) : null;
+    if (this.entities && typeof this.entities.importState === 'function') {
+      var savedEntState = record.entityState || (record.worldState && record.worldState.entityState) || null;
+      if (savedEntState) this.entities.importState(savedEntState);
+    }
 
     // Pre-warm chunks around player so first rendered frame is complete
     var rd = curSettings.renderDist || 5;
@@ -622,7 +749,12 @@
     } else {
       this.ui.addChatMessage('Entered "' + this.currentWorldMeta.name + '" (Seed: ' + this.world.seed + ', Mode: ' + this.player.gameMode + ')', 'sys');
       this._audioCall('unlock');
-      if (curSettings.musicEnabled) this._audioCall('startMusic');
+      if (MC.Atmosphere && MC.Atmosphere.Music && typeof MC.Atmosphere.Music.stop === 'function') {
+        MC.Atmosphere.Music.stop();
+      }
+      if (curSettings.musicEnabled) {
+        this._audioCall('startMusic');
+      }
       this._requestPointerLockSafe();
     }
 
@@ -637,19 +769,47 @@
     this.player.gamemode = this.player.gameMode;
   };
 
-  // ==================== WORLD STORAGE ACTIONS ====================
+  // ==================== WORLD STORAGE ACTIONS (MC.CloudWorlds + Local Fallback) ====================
   Game.prototype.refreshWorldList = function () {
     var self = this;
-    if (!this.storage || typeof this.storage.listWorlds !== 'function') {
+    var provider = (MC.CloudWorlds && typeof MC.CloudWorlds.listWorlds === 'function')
+      ? MC.CloudWorlds
+      : (this.storage && typeof this.storage.listWorlds === 'function' ? this.storage : null);
+    if (!provider) {
       this.ui.renderWorldList([]);
       return Promise.resolve([]);
     }
-    return Promise.resolve(this.storage.listWorlds()).then(function (list) {
+    return Promise.resolve(provider.listWorlds()).then(function (list) {
       self.ui.renderWorldList(list || []);
       return list || [];
     }).catch(function () {
       self.ui.renderWorldList([]);
       return [];
+    });
+  };
+
+  Game.prototype.syncWorldsToCloud = function () {
+    var self = this;
+    if (!MC.CloudWorlds || typeof MC.CloudWorlds.syncAllLocalToCloud !== 'function') {
+      if (this.ui) this.ui.showToast('Cloud sync service unavailable.');
+      return Promise.resolve(null);
+    }
+    if (this.ui) this.ui.showToast('Syncing worlds to Cloud...');
+    return Promise.resolve(MC.CloudWorlds.syncAllLocalToCloud()).then(function (res) {
+      var upCount = (res && Array.isArray(res.uploaded))
+        ? res.uploaded.length
+        : (res && typeof res.uploaded === 'number' ? res.uploaded : 0);
+      var updCount = (res && Array.isArray(res.updated))
+        ? res.updated.length
+        : (res && typeof res.updated === 'number' ? res.updated : 0);
+      var synced = upCount + updCount;
+      if (self.ui) {
+        self.ui.showToast(synced > 0 ? ('Synced ' + synced + ' world' + (synced === 1 ? '' : 's') + ' to Cloud!') : 'All worlds are synced with Cloud!');
+      }
+      return self.refreshWorldList().then(function () { return res; });
+    }).catch(function (err) {
+      if (self.ui) self.ui.showToast('Cloud sync failed: ' + ((err && err.message) || 'error'));
+      return null;
     });
   };
 
@@ -662,8 +822,11 @@
       ? MC.WorldModes.normalizeMode(worldMode || (this.ui && this.ui.worldMode) || 'default')
       : (worldMode || 'default');
 
-    if (this.storage && typeof this.storage.createWorld === 'function') {
-      return Promise.resolve(this.storage.createWorld({ name: name, seed: seedVal, gameMode: gm, worldMode: wm }))
+    var provider = (MC.CloudWorlds && typeof MC.CloudWorlds.createWorld === 'function')
+      ? MC.CloudWorlds
+      : (this.storage && typeof this.storage.createWorld === 'function' ? this.storage : null);
+    if (provider) {
+      return Promise.resolve(provider.createWorld({ name: name, seed: seedVal, gameMode: gm, worldMode: wm }))
         .then(function (rec) {
           if (rec && !rec.worldMode) rec.worldMode = wm;
           self._startWorldInternal(rec, true);
@@ -689,8 +852,11 @@
       ? MC.WorldModes.normalizeMode((opts && opts.worldMode) || (this.ui && this.ui.worldMode) || 'default')
       : ((opts && opts.worldMode) || 'default');
 
-    if (this.storage && typeof this.storage.createWorld === 'function') {
-      return Promise.resolve(this.storage.createWorld({ name: name, seed: seed, gameMode: gm, worldMode: wm }))
+    var provider = (MC.CloudWorlds && typeof MC.CloudWorlds.createWorld === 'function')
+      ? MC.CloudWorlds
+      : (this.storage && typeof this.storage.createWorld === 'function' ? this.storage : null);
+    if (provider) {
+      return Promise.resolve(provider.createWorld({ name: name, seed: seed, gameMode: gm, worldMode: wm }))
         .then(function (rec) {
           if (rec && !rec.worldMode) rec.worldMode = wm;
           self._startWorldInternal(rec, true);
@@ -704,8 +870,11 @@
 
   Game.prototype.loadAndStartWorld = function (id) {
     var self = this;
-    if (!this.storage || typeof this.storage.loadWorld !== 'function') return Promise.resolve(null);
-    return Promise.resolve(this.storage.loadWorld(id)).then(function (rec) {
+    var provider = (MC.CloudWorlds && typeof MC.CloudWorlds.loadWorld === 'function')
+      ? MC.CloudWorlds
+      : (this.storage && typeof this.storage.loadWorld === 'function' ? this.storage : null);
+    if (!provider) return Promise.resolve(null);
+    return Promise.resolve(provider.loadWorld(id)).then(function (rec) {
       if (!rec) {
         self.ui.showToast('World not found.');
         return null;
@@ -717,8 +886,11 @@
 
   Game.prototype.deleteWorldById = function (id) {
     var self = this;
-    if (!this.storage || typeof this.storage.deleteWorld !== 'function') return Promise.resolve();
-    return Promise.resolve(this.storage.deleteWorld(id)).then(function () {
+    var provider = (MC.CloudWorlds && typeof MC.CloudWorlds.deleteWorld === 'function')
+      ? MC.CloudWorlds
+      : (this.storage && typeof this.storage.deleteWorld === 'function' ? this.storage : null);
+    if (!provider) return Promise.resolve();
+    return Promise.resolve(provider.deleteWorld(id)).then(function () {
       self.ui.showToast('World deleted.');
       return self.refreshWorldList();
     });
@@ -726,10 +898,13 @@
 
   Game.prototype.exportWorldById = function (id) {
     var self = this;
-    if (!this.storage || typeof this.storage.loadWorld !== 'function') return Promise.resolve();
-    return Promise.resolve(this.storage.loadWorld(id)).then(function (rec) {
+    var provider = (MC.CloudWorlds && typeof MC.CloudWorlds.loadWorld === 'function')
+      ? MC.CloudWorlds
+      : (this.storage && typeof this.storage.loadWorld === 'function' ? this.storage : null);
+    if (!provider) return Promise.resolve();
+    return Promise.resolve(provider.loadWorld(id)).then(function (rec) {
       if (!rec) return;
-      var json = typeof self.storage.exportWorldJSON === 'function'
+      var json = (self.storage && typeof self.storage.exportWorldJSON === 'function')
         ? self.storage.exportWorldJSON(rec)
         : JSON.stringify(rec, null, 2);
       var safeName = String(rec.name || 'world').replace(/[^a-z0-9_-]+/gi, '_').toLowerCase();
@@ -748,6 +923,23 @@
 
   Game.prototype.importWorldFromJSON = function (jsonStr) {
     var self = this;
+    if (MC.CloudWorlds && typeof MC.CloudWorlds.saveWorld === 'function') {
+      try {
+        var parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+        if (!parsed || typeof parsed !== 'object') throw new Error('Invalid world JSON');
+        if (!parsed.id) parsed.id = 'world_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e5).toString(36);
+        if (!parsed.name) parsed.name = 'Imported World';
+        return Promise.resolve(MC.CloudWorlds.saveWorld(parsed)).then(function (rec) {
+          self.ui.showToast('Imported "' + ((rec && rec.name) || parsed.name) + '"');
+          return self.refreshWorldList();
+        }).catch(function (err) {
+          self.ui.showToast('Import failed: ' + (err && err.message ? err.message : 'Invalid JSON'));
+        });
+      } catch (err) {
+        self.ui.showToast('Import failed: ' + (err && err.message ? err.message : 'Invalid JSON'));
+        return Promise.resolve();
+      }
+    }
     if (!this.storage || typeof this.storage.importWorldJSON !== 'function') return Promise.resolve();
     return Promise.resolve(this.storage.importWorldJSON(jsonStr)).then(function (rec) {
       self.ui.showToast('Imported "' + (rec && rec.name ? rec.name : 'World') + '"');
@@ -760,6 +952,20 @@
   Game.prototype._buildSavePayload = function () {
     if (this.isPreview || !this.world || !this.player || !this.currentWorldMeta) return null;
     var curSettings = this._getSettings();
+    var thumb = '';
+    if (MC.CloudWorlds && typeof MC.CloudWorlds.captureThumbnail === 'function' && this.canvas) {
+      try {
+        if (this.renderer && typeof this.renderer.renderFreshForCapture === 'function') {
+          this.renderer.renderFreshForCapture();
+        }
+        thumb = MC.CloudWorlds.captureThumbnail(this.canvas) || '';
+      } catch (_) {}
+    }
+    var advState = null;
+    if (MC.Advancements) {
+      if (typeof MC.Advancements.serialize === 'function') advState = MC.Advancements.serialize();
+      else if (typeof MC.Advancements.exportState === 'function') advState = MC.Advancements.exportState();
+    }
     return {
       version: 4,
       id: this.currentWorldMeta.id,
@@ -772,17 +978,18 @@
       gameMode: this.player.gameMode,
       dayTime: this.dayTime,
       dayCount: this.dayCount,
+      playTimeSec: Math.floor(this.playTimeSec || 0),
+      thumbnail: thumb,
       weather: this.weather,
       player: typeof this.player.serialize === 'function' ? this.player.serialize() : null,
       inventory: (this.player.inventory && typeof this.player.inventory.serialize === 'function')
         ? this.player.inventory.serialize()
         : null,
       enderChest: Array.isArray(this.world.enderChest) ? this.world.enderChest : null,
-      advancements: (MC.Advancements && typeof MC.Advancements.exportState === 'function')
-        ? MC.Advancements.exportState()
-        : null,
+      advancements: advState,
       modifications: typeof this.world.exportModifications === 'function' ? this.world.exportModifications() : null,
       worldState: typeof this.world.exportState === 'function' ? this.world.exportState() : null,
+      entityState: (this.entities && typeof this.entities.exportState === 'function') ? this.entities.exportState() : null,
       createdAt: this.currentWorldMeta.createdAt
     };
   };
@@ -790,7 +997,16 @@
   Game.prototype.saveCurrentWorld = function (notify) {
     var self = this;
     var payload = this._buildSavePayload();
-    if (!payload || !this.storage || typeof this.storage.saveWorld !== 'function') {
+    if (!payload) return Promise.resolve(null);
+    if (MC.CloudWorlds && typeof MC.CloudWorlds.saveWorld === 'function') {
+      return Promise.resolve(MC.CloudWorlds.saveWorld(payload, { canvas: this.canvas, background: !notify })).then(function (saved) {
+        if (notify && self.ui) self.ui.showToast('World saved!');
+        return saved;
+      }).catch(function () {
+        return null;
+      });
+    }
+    if (!this.storage || typeof this.storage.saveWorld !== 'function') {
       return Promise.resolve(null);
     }
     return Promise.resolve(this.storage.saveWorld(payload)).then(function (saved) {
@@ -803,10 +1019,19 @@
 
   Game.prototype.quitToTitle = function () {
     var self = this;
+    if (this.chunkBudgeter && typeof this.chunkBudgeter.clear === 'function') {
+      this.chunkBudgeter.clear();
+    }
     this._releasePointerLock();
     this._clearInputs();
     this._audioCall('stopMusic');
     this._audioCall('stopDisc');
+    if (MC.Atmosphere && MC.Atmosphere.Music && typeof MC.Atmosphere.Music.stop === 'function') {
+      try { MC.Atmosphere.Music.stop(); } catch (_) {}
+    }
+    if (MC.Advancements && typeof MC.Advancements.isOpen === 'function' && MC.Advancements.isOpen()) {
+      try { MC.Advancements.close(); } catch (_) {}
+    }
     if (MC.Multiplayer && typeof MC.Multiplayer.isConnected === 'function' && MC.Multiplayer.isConnected() && typeof MC.Multiplayer.disconnect === 'function') {
       try { MC.Multiplayer.disconnect(); } catch (_) {}
     }
@@ -1014,32 +1239,18 @@
       });
     }
 
-    if (typeof MC.Multiplayer.onChat === 'function') {
-      MC.Multiplayer.onChat(function (msg) {
-        if (!msg || !self.ui) return;
-        var sender = msg.name || 'Player';
-        var body = msg.text != null ? String(msg.text) : '';
-        if (body) {
-          self.ui.addChatMessage('<' + sender + '> ' + body, 'normal');
+    if (typeof MC.Multiplayer.onPeerChange === 'function') {
+      MC.Multiplayer.onPeerChange(function (evt) {
+        if (!evt) return;
+        if (self.ui && typeof self.ui.updateMultiplayerStatus === 'function') {
+          self.ui.updateMultiplayerStatus(evt.status || (MC.Multiplayer.getStatus ? MC.Multiplayer.getStatus() : null));
         }
       });
     }
 
-    if (typeof MC.Multiplayer.onPeerChange === 'function') {
-      MC.Multiplayer.onPeerChange(function (evt) {
-        if (!evt) return;
-        if (self.ui) {
-          if (evt.type === 'join' && evt.peer && evt.peer.name) {
-            self.ui.addChatMessage(evt.peer.name + ' joined the game', 'sys');
-          } else if (evt.type === 'leave' && evt.peer && evt.peer.name) {
-            self.ui.addChatMessage(evt.peer.name + ' left the game', 'sys');
-          } else if (evt.type === 'disconnected') {
-            self.ui.addChatMessage('Disconnected from multiplayer session.', 'sys');
-          }
-          if (typeof self.ui.updateMultiplayerStatus === 'function') {
-            self.ui.updateMultiplayerStatus(evt.status || (MC.Multiplayer.getStatus ? MC.Multiplayer.getStatus() : null));
-          }
-        }
+    if (MC.Messaging && typeof MC.Messaging.onDirectMessage === 'function') {
+      MC.Messaging.onDirectMessage(function (dm) {
+        if (self.ui) self.ui.addChatMessage('[DM from ' + dm.from + '] ' + dm.body, 'sys');
       });
     }
 
@@ -1092,23 +1303,34 @@
     }
 
     if (typeof MC.Multiplayer.onCosmetics === 'function') {
-      MC.Multiplayer.onCosmetics(function (evt) {
+      MC.Multiplayer.onCosmetics(function (arg1, arg2, arg3, arg4) {
+        var evt = (arg1 && typeof arg1 === 'object')
+          ? arg1
+          : (arg4 && typeof arg4 === 'object' ? arg4 : { peerId: arg1, skin: arg2, cosmetics: arg3 });
         if (!evt) return;
-        var pid = evt.peerId || evt.id;
+        var pid = evt.peerId || evt.id || (typeof arg1 === 'string' ? arg1 : null);
         if (!pid) return;
-        if (evt.cosmetics && typeof evt.cosmetics === 'object') {
-          self._remoteCosmetics[pid] = evt.cosmetics;
+        var cosObj = (evt.cosmetics && typeof evt.cosmetics === 'object') ? evt.cosmetics : (arg3 && typeof arg3 === 'object' ? arg3 : null);
+        if (cosObj) {
+          self._remoteCosmetics[pid] = cosObj;
         }
-        if (evt.skin && self.renderer && typeof self.renderer.setRemotePlayerSkin === 'function') {
-          var rawSkin = evt.skin;
-          if (rawSkin instanceof Uint8Array && rawSkin.length === 64 * 64 * 4) {
+        var rawSkin = evt.skin !== undefined ? evt.skin : (typeof arg2 === 'string' || ArrayBuffer.isView(arg2) ? arg2 : null);
+        if (rawSkin && self.renderer && typeof self.renderer.setRemotePlayerSkin === 'function') {
+          if (ArrayBuffer.isView(rawSkin) && rawSkin.length === 64 * 64 * 4) {
             self.renderer.setRemotePlayerSkin(pid, rawSkin);
           } else if (typeof rawSkin === 'string' && rawSkin.charAt(0) === '{' && MC.SkinStudio && typeof MC.SkinStudio.importCompactJSON === 'function') {
             try {
               var decoded = MC.SkinStudio.importCompactJSON(rawSkin);
               var px = (decoded && decoded.pixels) ? decoded.pixels : decoded;
-              if (px instanceof Uint8Array && px.length === 64 * 64 * 4) {
+              if (ArrayBuffer.isView(px) && px.length === 64 * 64 * 4) {
                 self.renderer.setRemotePlayerSkin(pid, px);
+              }
+            } catch (_) {}
+          } else if (typeof rawSkin === 'string' && MC.SkinStudio && typeof MC.SkinStudio.getPresetPixels === 'function') {
+            try {
+              var presetPx = MC.SkinStudio.getPresetPixels(rawSkin);
+              if (presetPx && presetPx.length === 64 * 64 * 4) {
+                self.renderer.setRemotePlayerSkin(pid, presetPx);
               }
             } catch (_) {}
           }
@@ -1117,12 +1339,20 @@
     }
 
     if (typeof MC.Multiplayer.onEmote === 'function') {
-      MC.Multiplayer.onEmote(function (evt) {
+      MC.Multiplayer.onEmote(function (arg1, arg2, arg3) {
+        var evt = (arg1 && typeof arg1 === 'object')
+          ? arg1
+          : (arg3 && typeof arg3 === 'object' ? arg3 : { peerId: arg1, emoteId: arg2 });
         if (!evt) return;
-        var pid = evt.peerId || evt.id;
-        var emoteId = evt.emoteId || evt.emote;
+        var pid = evt.peerId || evt.id || (typeof arg1 === 'string' ? arg1 : null);
+        var emoteId = evt.emoteId || evt.emote || (typeof arg2 === 'string' ? arg2 : null);
         if (!pid || !emoteId) return;
-        self._remoteEmotes[pid] = { id: String(emoteId), until: self.timeSec + 3.2 };
+        var dur = 3.0;
+        if (MC.Shop && typeof MC.Shop.getVisualSpec === 'function') {
+          var es = MC.Shop.getVisualSpec(String(emoteId));
+          if (es && typeof es.durationSec === 'number' && es.durationSec > 0) dur = es.durationSec;
+        }
+        self._remoteEmotes[pid] = { id: String(emoteId), startedAt: self.timeSec, duration: dur, until: self.timeSec + Math.max(2.0, dur) };
         if (self.ui && evt.name) {
           self.ui.addChatMessage('* ' + evt.name + ' performed ' + String(emoteId).replace(/^emote_/, ''), 'sys');
         }
@@ -1143,15 +1373,18 @@
     }
   };
 
-  Game.prototype.setCameraMode = function (mode) {
+  Game.prototype.setCameraMode = function (mode, opts) {
     if (!this.player) return 0;
     var m = ((Math.floor(mode || 0) % 3) + 3) % 3;
+    if (!opts || !opts.fromEmote) {
+      this._emotePrevCameraMode = null;
+    }
     this.player.cameraMode = m;
     var label = CAMERA_MODE_LABELS[m] || CAMERA_MODE_LABELS[0];
     if (this.ui) {
       if (typeof this.ui.setCameraMode === 'function') {
         this.ui.setCameraMode(m, label);
-      } else if (typeof this.ui.showToast === 'function') {
+      } else if (typeof this.ui.showToast === 'function' && (!opts || !opts.silent)) {
         this.ui.showToast(label);
       }
     }
@@ -1380,6 +1613,9 @@
       }
     }
 
+    if (this.chunkBudgeter && typeof this.chunkBudgeter.clear === 'function') {
+      this.chunkBudgeter.clear();
+    }
     if (this.renderer && typeof this.renderer.clearAllChunks === 'function') {
       this.renderer.clearAllChunks();
     }
@@ -1439,6 +1675,12 @@
       }
       this._audioCall('playPortal');
     }
+    if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
+      MC.Advancements.emit('dimension_changed', { dimension: dim });
+    }
+    if (MC.Atmosphere && MC.Atmosphere.Music && typeof MC.Atmosphere.Music.setDimension === 'function') {
+      MC.Atmosphere.Music.setDimension(dim);
+    }
 
     if (this.ui) {
       var msg = dim === 'nether'
@@ -1476,7 +1718,7 @@
       this._sleepAlpha = 1;
       if (!st.applied) {
         st.applied = true;
-        this.dayTime = 0.22; // Dawn
+        this.dayTime = 0.02; // Dawn (sunrise)
         this.dayCount += 1;
         this.weather = 'clear';
         this.weatherTimer = 240;
@@ -1611,8 +1853,10 @@
     if (!this.player) return null;
     var amt = Math.max(1, Math.round(amount || 0));
     var res = null;
+    var handledLevelAudio = false;
     if (typeof this.player.addXP === 'function') {
       res = this.player.addXP(amt, this.audio);
+      handledLevelAudio = true;
     } else {
       var lvl = typeof this.player.xpLevel === 'number' ? this.player.xpLevel : 0;
       var prog = typeof this.player.xpProgress === 'number' ? this.player.xpProgress : 0;
@@ -1630,7 +1874,7 @@
       res = { leveledUp: leveledUp, level: lvl, progress: this.player.xpProgress };
     }
     this._audioCall('playXpOrb');
-    if (res && res.leveledUp) this._audioCall('playLevelUp');
+    if (!handledLevelAudio && res && res.leveledUp) this._audioCall('playLevelUp');
     return res;
   };
 
@@ -1668,29 +1912,305 @@
     return this.entities.spawnMob(type, sx, sy, sz);
   };
 
-  Game.prototype.dropSelectedItem = function () {
+  Game.prototype.dropSelectedItem = function (dropAll) {
     if (!this.player || !this.player.inventory || !this.entities) return;
     var sel = this.player.inventory.getSelected();
     if (!sel || !sel.id || sel.count <= 0) return;
     var itemId = sel.id;
-    if (!this.player.inventory.consumeSelected(1)) return;
+    var dropCount = dropAll ? sel.count : 1;
+    var metaOpts = {
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      pickupDelay: 1.5
+    };
+    if (typeof sel.durability === 'number' && isFinite(sel.durability)) {
+      metaOpts.durability = sel.durability;
+    }
+    if (sel.enchants && typeof sel.enchants === 'object') {
+      metaOpts.enchants = Object.assign({}, sel.enchants);
+    }
+    if (typeof sel.customName === 'string' && sel.customName) {
+      metaOpts.customName = sel.customName;
+    }
+    if (!this.player.inventory.consumeSelected(dropCount)) return;
 
     var eye = this.player.getEyePosition();
     var fwd = this.player.getForward();
+    metaOpts.vx = fwd[0] * 5.2;
+    metaOpts.vy = Math.max(1.5, fwd[1] * 4.0 + 1.8);
+    metaOpts.vz = fwd[2] * 5.2;
     this.entities.spawnDrop(
       eye[0] + fwd[0] * 0.7,
       eye[1] - 0.25,
       eye[2] + fwd[2] * 0.7,
       itemId,
-      1,
-      {
-        vx: fwd[0] * 5.2,
-        vy: Math.max(1.5, fwd[1] * 4.0 + 1.8),
-        vz: fwd[2] * 5.2,
-        pickupDelay: 1.5
-      }
+      dropCount,
+      metaOpts
     );
     this.ui.markInventoryDirty();
+  };
+
+  Game.prototype.pickTargetedBlock = function () {
+    if (!this.player || !this.player.inventory || !this.world || this.isPreview) return false;
+    var hit = this.player.targetHit;
+    if (!hit || !hit.blockId) return false;
+    var bid = hit.blockId;
+    var inv = this.player.inventory;
+    var B = MC.BLOCKS || {};
+    var I = MC.ITEMS || {};
+    var pickId = bid;
+    if (bid === B.FURNACE_LIT) pickId = B.FURNACE || bid;
+    else if (bid === B.OAK_DOOR_OPEN || bid === B.OAK_DOOR_CLOSED) pickId = I.OAK_DOOR || B.OAK_DOOR_CLOSED || bid;
+    else if (bid === B.REDSTONE_ORE_LIT) pickId = B.REDSTONE_ORE || bid;
+
+    // 1. Check hotbar first
+    for (var h = 0; h < 9; h++) {
+      if (inv.slots[h] && inv.slots[h].id === pickId && inv.slots[h].count > 0) {
+        this.selectHotbarSlot(h);
+        this._audioCall('playClick');
+        return true;
+      }
+    }
+    // 2. Check main backpack -> swap into current (or empty) hotbar slot
+    for (var b = 9; b < inv.slots.length; b++) {
+      if (inv.slots[b] && inv.slots[b].id === pickId && inv.slots[b].count > 0) {
+        var targetSlot = inv.selectedSlot;
+        for (var e = 0; e < 9; e++) {
+          if (!inv.slots[e]) { targetSlot = e; break; }
+        }
+        inv.swapSlots(targetSlot, b);
+        this.selectHotbarSlot(targetSlot);
+        this._audioCall('playClick');
+        if (this.ui) this.ui.markInventoryDirty();
+        return true;
+      }
+    }
+    // 3. Creative mode: place item directly into empty/current hotbar slot
+    if (this.player.gameMode === 'creative') {
+      var info = (MC.Registry && typeof MC.Registry.getItemInfo === 'function')
+        ? MC.Registry.getItemInfo(pickId)
+        : null;
+      if (info || (MC.Registry && typeof MC.Registry.getBlockInfo === 'function' && MC.Registry.getBlockInfo(pickId))) {
+        var cSlot = inv.selectedSlot;
+        for (var c = 0; c < 9; c++) {
+          if (!inv.slots[c]) { cSlot = c; break; }
+        }
+        var maxSt = (info && info.maxStack) ? info.maxStack : 64;
+        inv.setSlot(cSlot, { id: pickId, count: maxSt });
+        this.selectHotbarSlot(cSlot);
+        this._audioCall('playClick');
+        if (this.ui) this.ui.markInventoryDirty();
+        return true;
+      }
+    }
+    return false;
+  };
+
+  Game.prototype.swapOffhand = function () {
+    if (!this.player || !this.player.inventory || this.isPreview) return false;
+    var inv = this.player.inventory;
+    if (typeof inv.swapOffhand !== 'function') return false;
+    var ok = inv.swapOffhand(inv.selectedSlot);
+    if (ok) {
+      this._audioCall('playClick');
+      if (this.ui) {
+        this.ui.markInventoryDirty();
+        var off = inv.getOffhand();
+        if (typeof this.ui.showActionbar === 'function') {
+          var offName = off && MC.Registry && typeof MC.Registry.getName === 'function'
+            ? MC.Registry.getName(off.id)
+            : (off ? ('Item #' + off.id) : 'Empty');
+          this.ui.showActionbar('Offhand: ' + offName);
+        }
+      }
+    }
+    return ok;
+  };
+
+  Game.prototype._installExtendedCommands = function () {
+    if (!MC.Commands || typeof MC.Commands.execute !== 'function' || MC.Commands._extendedInstalled) return;
+    var origExec = MC.Commands.execute;
+    var self = this;
+    MC.Commands._extendedInstalled = true;
+
+    function isSelector(tok) {
+      return tok === '@p' || tok === '@s' || tok === '@a' || tok === '@r';
+    }
+
+    MC.Commands.execute = function (line, ctx) {
+      var raw = String(line == null ? '' : line).trim();
+      if (!raw || raw[0] !== '/') {
+        return origExec.call(MC.Commands, line, ctx);
+      }
+      var context = ctx || self._getCommandContext();
+      var game = context.game || self;
+      var player = context.player || self.player;
+      var world = context.world || self.world;
+      var entities = context.entities || self.entities;
+      var ui = context.ui || self.ui;
+
+      var parts = raw.slice(1).trim().split(/\s+/);
+      var cmd = (parts[0] || '').toLowerCase();
+      var args = parts.slice(1);
+
+      // 1. /kill [@s|@p|@e]
+      if (cmd === 'kill') {
+        var target = (args[0] || '@s').toLowerCase();
+        if (target === '@e' && entities && Array.isArray(entities.mobs)) {
+          var killed = 0;
+          for (var mi = 0; mi < entities.mobs.length; mi++) {
+            var m = entities.mobs[mi];
+            if (m && !m.dead) {
+              m.hp = 0;
+              m.dead = true;
+              killed++;
+            }
+          }
+          return { ok: true, message: 'Killed ' + killed + ' entities.' };
+        }
+        if (player && !player.dead) {
+          player.lastDamageSource = 'void';
+          player.health = 0;
+          player.dead = true;
+          return { ok: true, message: 'Killed player.' };
+        }
+        return { ok: false, message: 'No living player to kill.' };
+      }
+
+      // 2. /clear [@p|@s]
+      if (cmd === 'clear') {
+        if (!player || !player.inventory) return { ok: false, message: 'No inventory available.' };
+        player.inventory.clear();
+        if (ui && typeof ui.markInventoryDirty === 'function') ui.markInventoryDirty();
+        return { ok: true, message: 'Cleared player inventory.' };
+      }
+
+      // 3. /gamerule <rule> [true|false]
+      if (cmd === 'gamerule') {
+        var ruleName = args[0] || '';
+        var rules = game.gamerules || (game.gamerules = {
+          keepInventory: false, doDaylightCycle: true, doWeatherCycle: true, doMobSpawning: true
+        });
+        if (!ruleName) {
+          var keys = Object.keys(rules);
+          return { ok: true, message: 'Gamerules: ' + keys.map(function (k) { return k + '=' + rules[k]; }).join(', ') };
+        }
+        var canonical = null;
+        var ruleKeys = Object.keys(rules);
+        for (var rk = 0; rk < ruleKeys.length; rk++) {
+          if (ruleKeys[rk].toLowerCase() === ruleName.toLowerCase()) {
+            canonical = ruleKeys[rk];
+            break;
+          }
+        }
+        if (!canonical) {
+          return { ok: false, message: 'Unknown gamerule "' + ruleName + '". Available: ' + ruleKeys.join(', ') };
+        }
+        if (args.length < 2) {
+          return { ok: true, message: 'Gamerule ' + canonical + ' is currently ' + rules[canonical] + '.' };
+        }
+        var v = String(args[1]).toLowerCase();
+        if (v !== 'true' && v !== 'false') {
+          return { ok: false, message: 'Usage: /gamerule ' + canonical + ' <true|false>' };
+        }
+        rules[canonical] = (v === 'true');
+        return { ok: true, message: 'Gamerule ' + canonical + ' is now set to: ' + rules[canonical] };
+      }
+
+      // 4. /summon <mob> -> alias for /spawn <mob>
+      if (cmd === 'summon') {
+        var mobArg = args[0] ? String(args[0]).replace(/^minecraft:/i, '') : '';
+        return origExec.call(MC.Commands, '/spawn ' + mobArg, context);
+      }
+
+      // 5. /difficulty <peaceful|easy|normal|hard>
+      if (cmd === 'difficulty') {
+        var validDiff = ['peaceful', 'easy', 'normal', 'hard'];
+        if (!args[0]) {
+          return { ok: true, message: 'The difficulty is ' + (game.difficulty || 'normal') + '.' };
+        }
+        var d = String(args[0]).toLowerCase();
+        if (d === '0') d = 'peaceful';
+        else if (d === '1') d = 'easy';
+        else if (d === '2') d = 'normal';
+        else if (d === '3') d = 'hard';
+        if (validDiff.indexOf(d) === -1) {
+          return { ok: false, message: 'Usage: /difficulty <peaceful|easy|normal|hard>' };
+        }
+        game.difficulty = d;
+        if (d === 'peaceful' && entities && Array.isArray(entities.mobs)) {
+          for (var pi = 0; pi < entities.mobs.length; pi++) {
+            if (entities.mobs[pi] && entities.mobs[pi].hostile) entities.mobs[pi].dead = true;
+          }
+        }
+        return { ok: true, message: 'Difficulty set to ' + d + '.' };
+      }
+
+      // 6. /spawnpoint or /setworldspawn [x y z]
+      if (cmd === 'spawnpoint' || cmd === 'setworldspawn') {
+        if (!player) return { ok: false, message: 'No active player.' };
+        var spArgs = isSelector(args[0]) ? args.slice(1) : args;
+        var sx = spArgs.length >= 3 && isFinite(Number(spArgs[0])) ? Number(spArgs[0]) : player.x;
+        var sy = spArgs.length >= 3 && isFinite(Number(spArgs[1])) ? Number(spArgs[1]) : player.y;
+        var sz = spArgs.length >= 3 && isFinite(Number(spArgs[2])) ? Number(spArgs[2]) : player.z;
+        var dim = (world && world.dimension) ? world.dimension : 'overworld';
+        player.spawnPoint = { x: sx, y: sy, z: sz, dimension: dim };
+        player.spawnPos = { x: sx, y: sy, z: sz };
+        return { ok: true, message: 'Set spawn point to (' + Math.floor(sx) + ', ' + Math.floor(sy) + ', ' + Math.floor(sz) + ').' };
+      }
+
+      // 7. /weather thunder
+      if (cmd === 'weather' && args[0] && String(args[0]).toLowerCase() === 'thunder') {
+        game.weather = 'thunder';
+        game.weatherTimer = 180;
+        game._audioCall('playThunder');
+        return { ok: true, message: 'Weather set to thunder.' };
+      }
+
+      // 8. /time add <ticks>
+      if (cmd === 'time' && args[0] && String(args[0]).toLowerCase() === 'add' && args[1] !== undefined) {
+        var ticks = Number(args[1]);
+        if (!isFinite(ticks)) return { ok: false, message: 'Usage: /time add <ticks>' };
+        var nextT = ((game.dayTime || 0) + (ticks / 24000)) % 1;
+        if (nextT < 0) nextT += 1;
+        game.dayTime = nextT;
+        return { ok: true, message: 'Added ' + Math.round(ticks) + ' ticks to time.' };
+      }
+
+      // 9. /xp [add] [@s|@p] <amount>[L|levels]
+      if (cmd === 'xp' && args.length >= 1) {
+        var xpArgs = args.slice();
+        if (xpArgs[0] && xpArgs[0].toLowerCase() === 'add') xpArgs.shift();
+        if (xpArgs[0] && isSelector(xpArgs[0].toLowerCase())) xpArgs.shift();
+        var rawAmt = xpArgs[0] || '';
+        var isLevels = /l$/i.test(rawAmt) || (xpArgs[1] && /^levels?$/i.test(xpArgs[1]));
+        var num = parseInt(rawAmt.replace(/l$/i, ''), 10);
+        if (isFinite(num) && num > 0 && isLevels && player) {
+          player.xpLevel = (player.xpLevel || 0) + num;
+          game._audioCall('playLevelUp');
+          return { ok: true, message: 'Gave ' + num + ' experience level(s) (Now Level ' + player.xpLevel + ').' };
+        }
+        if (isFinite(num) && num > 0) {
+          return origExec.call(MC.Commands, '/xp ' + num, context);
+        }
+      }
+
+      // 10. Strip Java target selectors (@p/@s/@a/@r) for /give, /gamemode, /tp, /effect
+      if (cmd === 'give' || cmd === 'gamemode' || cmd === 'gm' || cmd === 'tp' || cmd === 'effect') {
+        var cleanedArgs = [];
+        for (var ci = 0; ci < args.length; ci++) {
+          if (isSelector(String(args[ci]).toLowerCase())) continue;
+          if (cmd === 'effect' && ci === 0 && String(args[ci]).toLowerCase() === 'give') continue;
+          cleanedArgs.push(args[ci]);
+        }
+        if (cleanedArgs.length !== args.length) {
+          return origExec.call(MC.Commands, '/' + cmd + ' ' + cleanedArgs.join(' '), context);
+        }
+      }
+
+      return origExec.call(MC.Commands, line, context);
+    };
   };
 
   Game.prototype._getCommandContext = function () {
@@ -1843,6 +2363,9 @@
       if (e.button === 0) {
         self.mouseButtons.left = true;
         self._pendingAttackPress = true;
+      } else if (e.button === 1) {
+        e.preventDefault();
+        self.pickTargetedBlock();
       } else if (e.button === 2) {
         if (self._activeBlueprint) {
           self.pasteActiveBlueprint();
@@ -1883,8 +2406,27 @@
     }, { passive: true });
 
     // Keyboard controls
+    window.addEventListener('pointerdown', function () {
+      if (self.isPreview && !self._titleMusicStarted) {
+        var st = self._getSettings();
+        if (st.musicEnabled) {
+          self._titleMusicStarted = true;
+          self._audioCall('unlock');
+          self._audioCall('startMusic');
+        }
+      }
+    }, { passive: true });
+
     window.addEventListener('keydown', function (e) {
       self._preloadSfxOnce();
+      if (self.isPreview && !self._titleMusicStarted) {
+        var stK = self._getSettings();
+        if (stK.musicEnabled) {
+          self._titleMusicStarted = true;
+          self._audioCall('unlock');
+          self._audioCall('startMusic');
+        }
+      }
       var code = e.code;
       var activeTag = document.activeElement ? document.activeElement.tagName : '';
       var typingInInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
@@ -1927,6 +2469,12 @@
 
       // Escape handling across screens
       if (code === 'Escape') {
+        if (MC.Advancements && typeof MC.Advancements.isOpen === 'function' && MC.Advancements.isOpen()) {
+          e.preventDefault();
+          MC.Advancements.close();
+          if (self.ui && self.ui.screen === 'playing') self._requestPointerLockSafe();
+          return;
+        }
         if (self.ui && typeof self.ui.isV4ModalOpen === 'function' && self.ui.isV4ModalOpen()) {
           e.preventDefault();
           self.ui.closeV4Modal();
@@ -1946,6 +2494,16 @@
           e.preventDefault();
           // Ignore duplicate Escape immediately following browser pointer-lock exit
           if (performance.now() - self._lastPointerUnlockMs < 150) return;
+          var ctrlEl = typeof document !== 'undefined' ? document.getElementById('pause-controls') : null;
+          var setEl = typeof document !== 'undefined' ? document.getElementById('pause-settings') : null;
+          if (ctrlEl && !ctrlEl.classList.contains('hidden') && typeof self.ui.showPauseSubView === 'function') {
+            self.ui.showPauseSubView('settings');
+            return;
+          }
+          if (setEl && !setEl.classList.contains('hidden') && typeof self.ui.showPauseSubView === 'function') {
+            self.ui.showPauseSubView('main');
+            return;
+          }
           self.resumeGame();
           return;
         }
@@ -2013,8 +2571,14 @@
         }
       }
 
-      // L toggles Advancements screen
+      // L toggles Advancements screen (5-tab pannable MC.Advancements tree)
       if (code === 'KeyL') {
+        if (MC.Advancements && typeof MC.Advancements.isOpen === 'function' && MC.Advancements.isOpen()) {
+          e.preventDefault();
+          MC.Advancements.close();
+          if (self.ui && self.ui.screen === 'playing') self._requestPointerLockSafe();
+          return;
+        }
         if (self.ui.screen === 'modal' && self.ui.activeModal === 'advancements') {
           e.preventDefault();
           self.ui.closeModal();
@@ -2093,11 +2657,27 @@
         return;
       }
 
-      // Drop selected item
+      // Swap main hand with offhand (F)
+      if (code === 'KeyF') {
+        e.preventDefault();
+        self.swapOffhand();
+        return;
+      }
+
+      // Drop selected item (Q = 1, Ctrl+Q = full stack)
       if (code === 'KeyQ') {
         e.preventDefault();
-        self.dropSelectedItem();
+        self.dropSelectedItem(!!(e.ctrlKey || e.metaKey));
         return;
+      }
+
+      // Double-tap W to Sprint
+      if (code === 'KeyW' && !e.repeat && !self.keys.KeyW) {
+        var nowW = performance.now();
+        if (self._lastWKeyMs && (nowW - self._lastWKeyMs) < 300) {
+          self._wSprintLatch = true;
+        }
+        self._lastWKeyMs = nowW;
       }
 
       if (code === 'Space') e.preventDefault();
@@ -2106,6 +2686,9 @@
 
     window.addEventListener('keyup', function (e) {
       delete self.keys[e.code];
+      if (e.code === 'KeyW') {
+        self._wSprintLatch = false;
+      }
       if (e.code === 'KeyV' && MC.Voice && typeof MC.Voice.setPushToTalkActive === 'function') {
         MC.Voice.setPushToTalkActive(false);
       }
@@ -2116,15 +2699,26 @@
   Game.prototype._loop = function (nowMs) {
     this._rafId = requestAnimationFrame(this._loopBound);
 
-    var rawDt = (nowMs - this._lastFrameMs) / 1000;
-    this._lastFrameMs = nowMs;
-    var dt = clamp(isFinite(rawDt) && rawDt > 0 ? rawDt : 0.016, 0, 0.05);
+    var dt;
+    if (this.framePacer) {
+      var pace = this.framePacer.shouldRender(nowMs);
+      if (!pace.shouldRender) return;
+      dt = clamp(pace.dtSec > 0 ? pace.dtSec : 0, 0, 0.05);
+      if (this.telemetry && pace.rawDeltaMs > 0) {
+        this.telemetry.recordFrame(pace.rawDeltaMs);
+      }
+    } else {
+      var rawDt = (nowMs - this._lastFrameMs) / 1000;
+      this._lastFrameMs = nowMs;
+      if (!(rawDt > 0)) return;
+      dt = clamp(isFinite(rawDt) ? rawDt : 0.016, 0, 0.05);
+    }
 
     this.timeSec += dt;
     this._fpsFrames++;
     this._fpsAccum += dt;
     if (this._fpsAccum >= 0.5) {
-      this.fps = this._fpsFrames / this._fpsAccum;
+      this.fps = this.telemetry ? (this.telemetry.getStats().fps || (this._fpsFrames / this._fpsAccum)) : (this._fpsFrames / this._fpsAccum);
       this._fpsFrames = 0;
       this._fpsAccum = 0;
     }
@@ -2162,6 +2756,7 @@
 
     this._audioCall('updateListener', camX, camY, camZ, yaw, pitch);
     this._audioCall('setAmbientState', {
+      inTitle: true,
       underwater: false,
       inNether: false,
       inEnd: false,
@@ -2494,32 +3089,40 @@
     var isInteractive = this.ui.screen === 'playing';
     var rd = settings.renderDist;
 
-    // Stream chunks around player even while modals are open (async MeshWorker + sync fallback)
+    // Stream chunks around player even while modals are open (async MeshWorker + dynamic high-FPS budget)
     if (this.world && this.player) {
-      this._updateWorldChunksWithWorker(this.player.x, this.player.z, rd, 6);
+      var curFps = this.telemetry ? (this.telemetry.getStats().fps || this.fps || 60) : (this.fps || 60);
+      var syncBudget = (MC.PerfHighFPS && typeof MC.PerfHighFPS.getDynamicSyncWorkBudgetMs === 'function')
+        ? MC.PerfHighFPS.getDynamicSyncWorkBudgetMs(curFps)
+        : 3.0;
+      this._updateWorldChunksWithWorker(this.player.x, this.player.z, rd, syncBudget);
     }
 
     if (!isPaused && this.world && this.player) {
-      // Advance 10-minute Minecraft-style day/night cycle
-      var nextDayTime = this.dayTime + dt / DAY_CYCLE_SEC;
-      if (nextDayTime >= 1.0) {
-        this.dayCount += Math.floor(nextDayTime);
-        nextDayTime = nextDayTime % 1.0;
+      // Advance 10-minute Minecraft-style day/night cycle (respecting gamerule doDaylightCycle)
+      if (!this.gamerules || this.gamerules.doDaylightCycle !== false) {
+        var nextDayTime = this.dayTime + dt / DAY_CYCLE_SEC;
+        if (nextDayTime >= 1.0) {
+          this.dayCount += Math.floor(nextDayTime);
+          nextDayTime = nextDayTime % 1.0;
+        }
+        this.dayTime = nextDayTime;
       }
-      this.dayTime = nextDayTime;
 
-      // Weather cycle
-      this.weatherTimer -= dt;
-      if (this.weatherTimer <= 0) {
-        if (this.weather !== 'clear') {
-          this.weather = 'clear';
-          this.weatherTimer = 240 + Math.random() * 240;
-        } else {
-          var biome = this.world.getBiome ? this.world.getBiome(Math.floor(this.player.x), Math.floor(this.player.z)) : 2;
-          var isCold = MC.BIOMES && (biome === MC.BIOMES.TAIGA || biome === MC.BIOMES.MOUNTAINS);
-          var isDry = MC.BIOMES && biome === MC.BIOMES.DESERT;
-          this.weather = isDry ? 'clear' : (isCold ? 'snow' : 'rain');
-          this.weatherTimer = 90 + Math.random() * 120;
+      // Weather cycle (respecting gamerule doWeatherCycle)
+      if (!this.gamerules || this.gamerules.doWeatherCycle !== false) {
+        this.weatherTimer -= dt;
+        if (this.weatherTimer <= 0) {
+          if (this.weather !== 'clear') {
+            this.weather = 'clear';
+            this.weatherTimer = 240 + Math.random() * 240;
+          } else {
+            var biome = this.world.getBiome ? this.world.getBiome(Math.floor(this.player.x), Math.floor(this.player.z)) : 2;
+            var isCold = MC.BIOMES && (biome === MC.BIOMES.TAIGA || biome === MC.BIOMES.MOUNTAINS);
+            var isDry = MC.BIOMES && biome === MC.BIOMES.DESERT;
+            this.weather = isDry ? 'clear' : (isCold ? 'snow' : 'rain');
+            this.weatherTimer = 90 + Math.random() * 120;
+          }
         }
       }
 
@@ -2531,7 +3134,7 @@
         right: !!(this.keys.KeyD || this.keys.ArrowRight),
         jump: !!this.keys.Space,
         crouch: !!(this.keys.ShiftLeft || this.keys.ShiftRight),
-        sprint: !!(this.keys.ControlLeft || this.keys.ControlRight),
+        sprint: !!(this.keys.ControlLeft || this.keys.ControlRight || this._wSprintLatch),
         attack: this.mouseButtons.left,
         attackJustPressed: this._pendingAttackPress,
         use: this.mouseButtons.right,
@@ -2690,8 +3293,8 @@
         }
       }
 
-      // Splash sound + particles when entering water
-      if (this.player.inWater && !this._wasInWater && this.player.vy < -2.0) {
+      // Splash sound + particles when entering water (walking or jumping in)
+      if (this.player.inWater && !this._wasInWater && (this.player.vy < -0.5 || Math.hypot(this.player.vx || 0, this.player.vz || 0) > 0.4)) {
         this._audioCall('playSplash');
         if (this.entities && settings.particles && typeof this.entities.spawnSplash === 'function') {
           this.entities.spawnSplash(this.player.x, this.player.y + 0.5, this.player.z);
@@ -2699,14 +3302,27 @@
       }
       this._wasInWater = !!this.player.inWater;
 
-      // Check player death transition
+      // Check player death transition (authentic Java Edition death messages)
       if (this.player.dead && !this._wasDead) {
         this._wasDead = true;
         this._clearInputs();
         this._releasePointerLock();
-        var cause = this.player.inLava ? 'You tried to swim in lava.'
-          : (this.player.headInWater && this.player.air <= 0 ? 'You drowned.'
-          : (this.player.y < -10 ? 'You fell out of the world.' : 'You were slain.'));
+        var src = String(this.player.lastDamageSource || '').toLowerCase();
+        var cause = 'You were slain.';
+        if (src === 'lava' || this.player.inLava) cause = 'You tried to swim in lava.';
+        else if (src === 'fire') cause = 'You went up in flames.';
+        else if (src === 'drown' || (this.player.headInWater && this.player.air <= 0)) cause = 'You drowned.';
+        else if (src === 'fall') cause = 'You fell from a high place.';
+        else if (src === 'starve') cause = 'You starved to death.';
+        else if (src === 'void' || this.player.y < -10) cause = 'You fell out of the world.';
+        else if (src === 'wither') cause = 'You withered away.';
+        else if (src === 'explosion' || src === 'creeper') cause = 'You blew up.';
+        else if (src === 'arrow') cause = 'You were shot by an arrow.';
+        else if (src === 'magic') cause = 'You were killed by magic.';
+        else if (src && src !== 'mob') {
+          var niceMob = src.replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+          cause = 'You were slain by ' + niceMob + '.';
+        }
         this.ui.showDeathScreen(cause, [this.player.x, this.player.y, this.player.z]);
       }
 
@@ -2815,12 +3431,26 @@
           }
           var rem = this._remoteEmotes[rpid];
           if (rem && rem.until > this.timeSec) {
-            rp.activeEmote = rem.id;
+            rp.emote = rem.id;
+            rp.activeEmote = {
+              id: rem.id,
+              elapsed: Math.max(0, this.timeSec - (rem.startedAt || 0)),
+              duration: rem.duration || 2.8
+            };
           } else if (rem) {
             delete this._remoteEmotes[rpid];
+            rp.emote = null;
+            rp.activeEmote = null;
           }
         }
       }
+    }
+
+    // Restore 1st-person camera automatically after an emote auto-preview finishes
+    if (this._emotePrevCameraMode !== null && this._emotePrevCameraMode !== undefined && this.player && !this.player.activeEmote) {
+      var prevCam = this._emotePrevCameraMode;
+      this._emotePrevCameraMode = null;
+      this.setCameraMode(prevCam, { silent: true });
     }
 
     // Dynamic Held Light (Torch, Lantern, Glowstone, Soul Torch, etc.)
@@ -2835,6 +3465,17 @@
       }
     }
 
+    // Track active playtime and tick living atmosphere particles + animated XP orbs
+    if (this.ui && this.ui.screen === 'playing') {
+      this.playTimeSec = (this.playTimeSec || 0) + dt;
+    }
+    if (settings.particles !== false && MC.Atmosphere && MC.Atmosphere.particles && typeof MC.Atmosphere.particles.update === 'function') {
+      MC.Atmosphere.particles.update(dt, this.world);
+    }
+    if (this.player && MC.CombatPolish && MC.CombatPolish.xpOrbs && typeof MC.CombatPolish.xpOrbs.update === 'function') {
+      MC.CombatPolish.xpOrbs.update(dt, this.player, this.world, { audio: this.audio });
+    }
+
     // Render 3D Frame
     if (this.renderer) {
       this.renderer.render({
@@ -2844,6 +3485,7 @@
         fovDeg: settings.fovDeg,
         timeSec: this.timeSec,
         dayTime: this.dayTime,
+        dayCount: this.dayCount,
         renderDist: rd,
         dimension: activeDim,
         weather: this.weather,
@@ -2866,6 +3508,8 @@
         crackStage: this.player ? this.player.crackStage : -1,
         boxes: boxes,
         heldItem: heldItem,
+        offhandItem: (this.player && typeof this.player.getOffhandItemState === 'function') ? this.player.getOffhandItemState(this.world) : (heldItem && heldItem.offhand ? heldItem.offhand : null),
+        particles: !!settings.particles,
         settings: {
           clouds: !!settings.clouds,
           smoothLighting: !!settings.smoothLighting,
@@ -2879,10 +3523,20 @@
     // Update HUD, Boss Health Bar & Debug Overlay
     if (this.ui && this.player && this.world) {
       var biomeId = this.world.getBiome ? this.world.getBiome(ex, ez) : 2;
+      if (MC.Atmosphere && MC.Atmosphere.Music && typeof MC.Atmosphere.Music.setBiome === 'function') {
+        var bName = (MC.BIOME_NAMES && MC.BIOME_NAMES[biomeId]) ? MC.BIOME_NAMES[biomeId] : String(biomeId);
+        MC.Atmosphere.Music.setBiome(bName);
+        if (typeof MC.Atmosphere.Music.setDimension === 'function') {
+          MC.Atmosphere.Music.setDimension(activeDim);
+        }
+      }
       var entStats = this.entities && this.entities.getStats ? this.entities.getStats() : null;
       var entTotal = entStats ? (entStats.mobs + entStats.drops + entStats.tnts + entStats.arrows + (entStats.xpOrbs || 0)) : 0;
       var tb = this.player.targetBlock;
       var tbId = tb ? this.world.getBlock(tb[0], tb[1], tb[2]) : 0;
+      var cpHud = this.player.combatPolish || null;
+      var atkCharge = (cpHud && typeof cpHud.getChargeProgress === 'function') ? cpHud.getChargeProgress() : 1.0;
+      var cpHurtAlpha = (cpHud && typeof cpHud.getDamageCameraState === 'function') ? (cpHud.getDamageCameraState().hurtTintAlpha || 0) : 0;
 
       if (typeof this.ui.updateBossBar === 'function') {
         this.ui.updateBossBar(activeBoss);
@@ -2894,8 +3548,20 @@
         this.ui.updateStatusEffects(this.player);
       }
 
+      if (this.telemetry && this.renderer && this.renderer.lastChunkStats) {
+        var cs = this.renderer.lastChunkStats;
+        var pendingUps = (this.chunkBudgeter && typeof this.chunkBudgeter.getPendingCount === 'function')
+          ? this.chunkBudgeter.getPendingCount()
+          : 0;
+        this.telemetry.setChunkStats(cs.visible, cs.culled, cs.total, pendingUps);
+      }
+      var perfStats = this.telemetry ? this.telemetry.getStats() : null;
+      var perfF3Line = this.telemetry ? this.telemetry.formatF3Line() : '';
+
       this.ui.updateHUD(dt, {
-        fps: this.fps,
+        fps: perfStats ? (perfStats.fps || this.fps) : this.fps,
+        telemetry: perfStats,
+        perfF3Line: perfF3Line,
         pos: [this.player.x, this.player.y, this.player.z],
         yaw: this.player.yaw,
         pitch: this.player.pitch,
@@ -2911,6 +3577,7 @@
         xpLevel: this.player.xpLevel || 0,
         xpProgress: this.player.xpProgress || 0,
         bowCharge: bowCharge,
+        attackCharge: atkCharge,
         isBlocking: !!this.player.isBlocking,
         eatingTimer: this.player.eatingTimer || 0,
         ridingBoat: !!this.player.ridingBoat,
@@ -2920,8 +3587,12 @@
         sleepAlpha: sleepAlpha,
         airFraction: this.player.maxAir > 0 ? (this.player.air / this.player.maxAir) : 1,
         underwater: underwater,
-        damageFlash: this.player.hurtFlash || 0,
+        damageFlash: Math.max(this.player.hurtFlash || 0, cpHurtAlpha),
         hotbarSlots: this.player.inventory ? this.player.inventory.slots : [],
+        offhandSlot: (this.player.inventory && typeof this.player.inventory.getOffhand === 'function')
+          ? this.player.inventory.getOffhand()
+          : (this.player.inventory ? this.player.inventory.offhand : null),
+        onFire: !!(this.player.inFire || (this.player.burnTimer && this.player.burnTimer > 0)),
         selectedSlot: this.player.inventory ? this.player.inventory.selectedSlot : 0,
         dayTime: this.dayTime,
         dayCount: this.dayCount,
@@ -2952,8 +3623,21 @@
       try { MC.Platform.init(); } catch (_) {}
     }
     if (MC.Platform && typeof MC.Platform.onAuthChange === 'function') {
-      MC.Platform.onAuthChange(function () {
+      MC.Platform.onAuthChange(function (user) {
+        self._hydrateCosmeticsFromUser(user);
         self._syncLocalCosmetics(false);
+        if (self.ui && typeof self.ui.refreshAccountBadge === 'function') {
+          self.ui.refreshAccountBadge();
+        }
+        if (user && MC.CloudWorlds && typeof MC.CloudWorlds.syncAllLocalToCloud === 'function') {
+          Promise.resolve(MC.CloudWorlds.syncAllLocalToCloud()).then(function () {
+            if (self.ui && typeof self.ui.refreshWorldList === 'function') self.ui.refreshWorldList();
+          }).catch(function () {
+            if (self.ui && typeof self.ui.refreshWorldList === 'function') self.ui.refreshWorldList();
+          });
+        } else if (self.ui && typeof self.ui.refreshWorldList === 'function') {
+          self.ui.refreshWorldList();
+        }
       });
     }
 
@@ -2962,9 +3646,12 @@
       try { MC.Voice.init(); } catch (_) {}
     }
 
-    // 3. Background Chunk Mesh Web Worker Pool
+    // 3. Background Chunk Mesh Web Worker Pool (scaled to CPU cores via MC.PerfHighFPS)
     if (MC.MeshWorker && typeof MC.MeshWorker.init === 'function') {
-      try { MC.MeshWorker.init(MC.BLOCK_DEFS || MC.BLOCK_DATA || null); } catch (_) {}
+      var workerCount = (MC.PerfHighFPS && typeof MC.PerfHighFPS.getRecommendedWorkerCount === 'function')
+        ? MC.PerfHighFPS.getRecommendedWorkerCount()
+        : 2;
+      try { MC.MeshWorker.init(MC.BLOCK_DEFS || MC.BLOCK_DATA || null, { workerCount: workerCount }); } catch (_) {}
     }
 
     // 4. Graphics Preset sync to Renderer
@@ -3070,7 +3757,11 @@
               }
               if (!mesh || !self.world || !self.world.chunks || !self.world.chunks.has(key)) return;
               if (self._chunkMeshGen.get(key) !== gen) return;
-              self._handleMeshReady(key, mesh);
+              if (self.chunkBudgeter && typeof self.chunkBudgeter.enqueueUpload === 'function') {
+                self.chunkBudgeter.enqueueUpload(key, mesh, item.d2, false);
+              } else {
+                self._handleMeshReady(key, mesh);
+              }
             }).catch(function () {
               if (self._workerInFlight.get(key) === gen) {
                 self._workerInFlight.delete(key);
@@ -3084,13 +3775,62 @@
       }
     }
 
+    // Flush budgeted GPU chunk mesh uploads without stalling high-refresh frames
+    if (this.chunkBudgeter && typeof this.chunkBudgeter.flushUploads === 'function') {
+      var uploadFps = this.telemetry ? (this.telemetry.getStats().fps || this.fps || 60) : (this.fps || 60);
+      this.chunkBudgeter.flushUploads(this._onMeshReady, { currentFps: uploadFps });
+    }
+
     // Standard chunk unloading, urgent sync remesh, generation, lighting & sync fallback
     this.world.updateAround(px, pz, renderDist, budgetMs, this._onMeshReady, this._onChunkUnload);
   };
 
+  Game.prototype._hydrateCosmeticsFromUser = function (user) {
+    if (!user || !user.id) {
+      this._lastHydratedUserId = null;
+      return;
+    }
+    if (this._lastHydratedUserId === user.id) return;
+    this._lastHydratedUserId = user.id;
+    this._hydratingProfile = true;
+    try {
+      if (user.shop && typeof user.shop === 'object' && MC.Shop && typeof MC.Shop.hydrateState === 'function') {
+        MC.Shop.hydrateState(user.shop);
+      } else if (user.cosmetics && typeof user.cosmetics === 'object' && MC.Shop && typeof MC.Shop.hydrateState === 'function' && typeof MC.Shop.serializeState === 'function') {
+        var curShop = MC.Shop.serializeState();
+        var mergedOwned = Array.isArray(curShop.owned) ? curShop.owned.slice() : [];
+        ['cape', 'hat', 'trail', 'skin'].forEach(function (slot) {
+          var v = user.cosmetics[slot];
+          if (typeof v === 'string' && v && mergedOwned.indexOf(v) === -1) mergedOwned.push(v);
+        });
+        if (Array.isArray(user.cosmetics.emoteWheel)) {
+          user.cosmetics.emoteWheel.forEach(function (em) {
+            if (typeof em === 'string' && em && mergedOwned.indexOf(em) === -1) mergedOwned.push(em);
+          });
+        }
+        curShop.owned = mergedOwned;
+        curShop.equipped = Object.assign({}, curShop.equipped || {}, user.cosmetics);
+        if (typeof user.coins === 'number' && isFinite(user.coins) && user.coins > (curShop.coins || 0)) {
+          curShop.coins = user.coins;
+        }
+        MC.Shop.hydrateState(curShop);
+      }
+      if (user.avatarSkin && typeof user.avatarSkin === 'string' && MC.SkinStudio && typeof MC.SkinStudio.setSkin === 'function') {
+        MC.SkinStudio.setSkin(user.avatarSkin);
+      }
+    } catch (_) {}
+    this._hydratingProfile = false;
+  };
+
   Game.prototype._syncLocalCosmetics = function (broadcast) {
     var pixels = null;
-    if (MC.SkinStudio && typeof MC.SkinStudio.getActivePixels === 'function') {
+    var activeSkin = null;
+    if (MC.SkinStudio && typeof MC.SkinStudio.getActiveSkin === 'function') {
+      try {
+        activeSkin = MC.SkinStudio.getActiveSkin();
+        pixels = activeSkin ? activeSkin.pixels : null;
+      } catch (_) {}
+    } else if (MC.SkinStudio && typeof MC.SkinStudio.getActivePixels === 'function') {
       try { pixels = MC.SkinStudio.getActivePixels(); } catch (_) {}
     }
     if (pixels && this.renderer && typeof this.renderer.setPlayerSkinPixels === 'function') {
@@ -3104,14 +3844,34 @@
         netCosmetics = eq && eq.netPayload ? eq.netPayload : null;
       } catch (_) {}
     }
-    if (this.player && netCosmetics) {
-      this.player.cosmetics = netCosmetics;
+    if (this.player) {
+      if (netCosmetics) this.player.cosmetics = netCosmetics;
+      if (activeSkin && activeSkin.armModel) this.player.armModel = activeSkin.armModel;
+      if (activeSkin && activeSkin.id) {
+        this.player.skin = activeSkin.id;
+        this.player.playerSkin = activeSkin.id;
+      }
     }
 
-    if (broadcast) {
+    if (this.ui) {
+      if (typeof this.ui.refreshAccountBadge === 'function') {
+        try { this.ui.refreshAccountBadge(); } catch (_) {}
+      }
+      if (typeof this.ui.markInventoryDirty === 'function') {
+        try { this.ui.markInventoryDirty(); } catch (_) {}
+      }
+    }
+
+    if (broadcast && !this._hydratingProfile) {
       var skinPayload = null;
       if (MC.SkinStudio && typeof MC.SkinStudio.exportCompactJSON === 'function') {
-        try { skinPayload = MC.SkinStudio.exportCompactJSON(); } catch (_) {}
+        try {
+          skinPayload = MC.SkinStudio.exportCompactJSON(pixels || undefined, activeSkin ? {
+            id: activeSkin.id,
+            name: activeSkin.name,
+            armModel: activeSkin.armModel || 'classic'
+          } : undefined);
+        } catch (_) {}
       }
       if (MC.Multiplayer && typeof MC.Multiplayer.broadcastCosmetics === 'function') {
         try {
@@ -3121,7 +3881,9 @@
       if (MC.Platform && typeof MC.Platform.getUser === 'function' && MC.Platform.getUser() && typeof MC.Platform.syncProfile === 'function') {
         try {
           var patch = { cosmetics: netCosmetics || {} };
+          if (skinPayload) patch.avatarSkin = skinPayload;
           if (MC.Shop && typeof MC.Shop.getBalance === 'function') patch.coins = MC.Shop.getBalance();
+          if (MC.Shop && typeof MC.Shop.serializeState === 'function') patch.shop = MC.Shop.serializeState();
           MC.Platform.syncProfile(patch);
         } catch (_) {}
       }
@@ -3188,6 +3950,7 @@
       if (typeof this.world.ensureContainer === 'function') {
         this.world.ensureContainer(bx, by, bz, cType);
       }
+      this._audioCall('playClick');
       this.openModal('chest', [bx, by, bz]);
       return true;
     }
@@ -3317,7 +4080,9 @@
         this.player.darknessStrength = 0;
       }
       var lerpRate = darkTarget > this.player.darknessStrength ? 3.5 : 1.4;
-      this.player.darknessStrength += (darkTarget - this.player.darknessStrength) * Math.min(1, dt * lerpRate);
+      this.player.darknessStrength = (MC.PerfHighFPS && typeof MC.PerfHighFPS.expDamp === 'function')
+        ? MC.PerfHighFPS.expDamp(this.player.darknessStrength, darkTarget, lerpRate, dt)
+        : (this.player.darknessStrength + (darkTarget - this.player.darknessStrength) * (1.0 - Math.exp(-lerpRate * dt)));
       if (this.player.darknessStrength < 0.005) this.player.darknessStrength = 0;
       if (this.renderer && typeof this.renderer.setDarknessStrength === 'function') {
         this.renderer.setDarknessStrength(this.player.darknessStrength);
@@ -3534,6 +4299,10 @@
   Game.prototype.triggerEmote = function (emoteId, spec) {
     if (!emoteId) return;
     if (this.player) {
+      if ((this.player.cameraMode || 0) === 0) {
+        this._emotePrevCameraMode = 0;
+        this.setCameraMode(2, { fromEmote: true, silent: true });
+      }
       if (typeof this.player.triggerEmote === 'function') {
         this.player.triggerEmote(emoteId);
       } else {
@@ -3546,6 +4315,9 @@
     var label = (spec && spec.name) || String(emoteId).replace(/^emote_/, '');
     if (this.ui && typeof this.ui.showActionbar === 'function') {
       this.ui.showActionbar('* ' + this._getLocalPlayerName() + ' used ' + label + '!');
+    }
+    if (this.ui && typeof this.ui.addChatMessage === 'function') {
+      this.ui.addChatMessage('* ' + this._getLocalPlayerName() + ' performed ' + label, 'sys');
     }
   };
 
@@ -3575,6 +4347,9 @@
           var code = res.code || res.roomCode || (MC.Multiplayer.getStatus && MC.Multiplayer.getStatus().roomCode) || 'ROOM';
           self._recordShopEvent('online_room', 1);
           self._syncLocalCosmetics(true);
+          if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
+            MC.Advancements.emit('multiplayer_joined', { code: code, role: 'host' });
+          }
           if (self.ui) {
             self.ui.showToast('Hosting Online Room ' + code + '!');
             if (typeof self.ui.updateRoomHud === 'function' && typeof MC.Multiplayer.getStatus === 'function') {
@@ -3612,6 +4387,9 @@
         if (res && (res.ok || res.connected || res.code)) {
           self._recordShopEvent('online_room', 1);
           self._syncLocalCosmetics(true);
+          if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
+            MC.Advancements.emit('multiplayer_joined', { code: cleanCode, role: 'guest' });
+          }
           if (self.ui) {
             self.ui.showToast('Joined Online Room ' + cleanCode + '!');
             if (typeof self.ui.updateRoomHud === 'function' && typeof MC.Multiplayer.getStatus === 'function') {
@@ -3731,6 +4509,9 @@
       if (this._bpUndoStack.length > 20) this._bpUndoStack.shift();
     }
     this._audioCall('playPlace');
+    if (MC.Advancements && typeof MC.Advancements.emit === 'function') {
+      MC.Advancements.emit('blueprint_pasted', { name: this._activeBlueprint.name || 'Blueprint' });
+    }
     if (this.ui) {
       this.ui.showToast('Pasted "' + (this._activeBlueprint.name || 'Blueprint') + '" at ' + anchor.x + ', ' + anchor.y + ', ' + anchor.z + ' (Ctrl+Z to undo)');
     }
@@ -3854,12 +4635,15 @@
   };
 
   Game.prototype.useShopBlueprint = function (bpItem) {
-    if (!bpItem || !MC.Blueprints) return;
+    if (!bpItem) return;
     var bp = null;
-    if (bpItem.blueprintId && typeof MC.Blueprints.getById === 'function') {
+    if (MC.Shop && typeof MC.Shop.getShopBlueprint === 'function') {
+      bp = MC.Shop.getShopBlueprint(bpItem.blueprintId || bpItem.id);
+    }
+    if (!bp && bpItem.blueprintId && MC.Blueprints && typeof MC.Blueprints.getById === 'function') {
       bp = MC.Blueprints.getById(bpItem.blueprintId);
     }
-    if (!bp && typeof MC.Blueprints.getAll === 'function') {
+    if (!bp && MC.Blueprints && typeof MC.Blueprints.getAll === 'function') {
       var all = MC.Blueprints.getAll();
       if (all && all.length > 0) bp = all[0];
     }

@@ -1,135 +1,135 @@
-# OpenVoxel v4 (Open Minecraft)
+# OpenVoxel v3 (Open Minecraft)
 
-**[Play Live in Your Browser](https://openvoxel.space.fast/)** — `https://openvoxel.space.fast/`
+**[Play Live in Your Browser](https://open-minecraft.space.fast/)** — `https://open-minecraft.space.fast/`
 
-> **Note:** Built as an experiment pushing **Gemini 4 Neon** to engineer a full-featured, zero-dependency browser voxel game and online multiplayer platform.
+> **Note:** Built as an experiment pushing **Gemini 4 Neon** to engineer a full-featured, zero-dependency browser voxel sandbox.
 
-OpenVoxel v4 is an open-source browser voxel sandbox and online multiplayer platform built with pure JavaScript, WebGL2, Web Audio, Web Workers, WebRTC, and Spacefast Edge Functions — zero npm dependencies, zero CDNs, and playable both as a fast split-bundle web app (`dist/`) and as a self-contained single-file offline HTML build (`dist/standalone.html` / `index.html`).
+A zero-dependency, open-source browser voxel sandbox inspired by Minecraft. Built with pure JavaScript, WebGL2, Web Audio, and native browser APIs, and bundled into a single standalone HTML file (`dist/index.html` / `index.html`) that runs offline straight from disk with zero npm packages, CDNs, or external assets.
 
 ## Features
 
-- **World Modes & Shareable Links** — Create worlds in **Default**, **Superflat**, **Skyblock** (L-island, starter chest, sand/cactus island, ore asteroid), or **Amplified** terrain modes, and share seeds, modes, blueprints, or room invites via URL parameters.
-- **19 Biomes Across 3 Dimensions, Villages & Deep Dark** — **14 Overworld biomes**, **4 Nether biomes**, and **The End**. Explore Plains Villages with **5 Villager Professions** (Farmer, Librarian, Blacksmith, Cleric, Fletcher), tiered Emerald trading, Bells, and Iron Golems; Desert Pyramids; Dungeons; Nether Fortresses; Strongholds; and the **Deep Dark** biome featuring Deepslate, Sculk, Sculk Sensors, Sculk Shriekers, and the **Warden** boss (vibration detection, darkness heartbeat, and Sonic Boom attack).
-- **27 Articulated 3D Mobs, Bosses & Travel** — Includes Pig, Cow, Sheep, Chicken, Wolf, Horse, Rabbit, Squid, Villager, Iron Golem, Zombie, Baby Zombie, Chicken Jockey, Skeleton, Spider, Creeper, Enderman, Slime, Witch, Ghast, Zombified Piglin, Blaze, Magma Cube, Wither Skeleton, **Ender Dragon**, **Wither**, and **Warden**. Ride Oak Boats and Minecarts, glide with Elytra + Fireworks, fish, block with Shields, and shoot Bows.
-- **Automation Redstone & Mechanisms** — Full Redstone Dust, Torches, Levers, Buttons, Pressure Plates, Lamps, **Pistons & Sticky Pistons**, **Repeaters**, **Comparators**, **Observers**, **Hoppers**, **Dispensers**, **Droppers**, Rails & Powered Rails, Note Blocks, and Jukeboxes.
-- **Dynamic Lighting, Water Shaders & Worker Meshing** — WebGL2 chunked 16×128×16 3-pass greedy mesher (`174` blocks, `132` items, `242` procedural 16×16 textures in a 256-layer `TEXTURE_2D_ARRAY`, `178` recipes) offloaded to a **Web Worker meshing pool** (`mesh_worker.min.js`) with automatic Blob/main-thread fallback. Features held-item dynamic lighting, animated reflective/refractive water shaders, smooth vertex AO, dual sky/block lighting, and **Low / Medium / High** graphics presets.
-- **66 Real Sound Effects + Spatial Web Audio** — Ships `66` real encoded MP3 SFX clips (`assets/sfx/*.mp3` + `manifest.json`) with round-robin variation, pitch jitter, 3D stereo spatial panning, rain loop, cave reverb, underwater filtering, and automatic procedural Web Audio fallback when offline or opened via `file://`.
-- **Online Multiplayer & Public Lobbies** —
-  - **Online Rooms & Quick Match**: Serverless WebRTC signaling via Spacefast Functions (`/api/rooms`, `/api/rooms/[code]`), public lobby browser, shareable room codes, and automatic HTTP relay fallback if WebRTC fails.
-  - **Local & Serverless Co-op**: Preserves zero-dependency `BroadcastChannel` multi-tab rooms and copy/paste manual WebRTC P2P (`OV2:`) handshakes.
-  - Syncs 20 Hz smoothed 3D player avatars, custom skins, cosmetics, emotes, live block edits, mini-game events, and chat.
-- **3D Proximity Voice Chat** — Real-time peer-to-peer WebRTC voice routed through Web Audio HRTF `PannerNode` 3D spatialization with distance attenuation, dimension isolation, Push-to-Talk (`V`), instant mute (`M`), noise gate, speaking indicators, and per-peer volume/mute controls.
-- **3D Skin Studio** — Built-in 64×64 pixel-art skin editor with live rotatable 3D avatar preview, `12` starter skin presets, `6` drawing tools (Pencil 1px/2px, Eraser, Fill, Eyedropper, Shade), symmetry mirror mode, 40-step undo/redo, PNG & compact JSON export/import, local 20-slot wardrobe, and live multiplayer skin sync.
-- **Voxel Market Cosmetic Shop (100% Free)** — `33` unlockable cosmetics (Capes, Hats, Particle Trails, Emotes, Tool Skins) purchased purely with play-earned **Voxel Coins (VC)** — zero real money. Includes a 500 VC welcome bonus, unlimited free coin faucet (+1,000 VC), deterministic 50%-off Daily Featured Deals, 4 Daily Quests, and a 7-day Login Streak.
-- **Online Platform, Community Gallery, Leaderboards & Mini-Games** — Optional PBKDF2-authenticated accounts (`/api/auth`) with profile & cloud sync (`/api/profile`), Friend Codes & online presence, **Community Gallery** (`/api/gallery`) for publishing/browsing/liking/downloading Blueprints and Skins, **Top 50 Leaderboards** (`/api/leaderboard`), and built-in multiplayer **Mini-Games** (**Spleef**, **Build Battle**, and **Skywars**).
-- **Blueprints** — Capture, rotate (`0°`/`90°`/`180°`/`270°`), preview, paste, and undo voxel structures (`B`), with `5` built-in starter blueprints, JSON import/export, and one-click Community Gallery publishing.
-- **Survival Progression, Workstations & Persistence** — 30 Advancements (`L`), Enchanting Table, Anvil, Brewing Stand, Status Effects, Campfires, Signs, Ender Chests, 7-tab Creative catalog, Recipe Book, and IndexedDB Save v4 multi-world persistence with JSON export/import.
+- **19 Biomes Across 3 Dimensions & World Structures** — **14 Overworld biomes** (Ocean, Beach, Plains, Forest, Birch Forest, Taiga, Desert, Mountains, River, Jungle, Swamp with Witch Huts, Savanna, Badlands/Mesa, and Cherry Grove), **4 Nether biomes** (Nether Wastes, Crimson Forest, Warped Forest, Soul Sand Valley), and **The End**. Explore naturally generated Plains Villages, Desert Pyramids, Underground Dungeons, **Nether Fortresses** (with Nether Wart gardens & Blaze pads), and **Strongholds** (with Libraries & End Portal Rooms).
+- **The Nether, The End & Boss Battles** — Light a `4×5+` Obsidian frame with **Flint & Steel** to enter The Nether, or throw homing **Eyes of Ender** to locate a Stronghold and activate the End Portal. Battle both the **Ender Dragon** (End Crystals + Dragon Egg trophy) and the **Wither** (summoned via a Soul Sand + 3 Wither Skeleton Skull T-pattern, 300 HP, Wither Armor phase, and Nether Star drop).
+- **WebGL2 Voxel Engine & Box-UV 3D Models** — Chunked 16×128×16 greedy-meshed geometry across 3 passes (solid, cutout, translucent), smooth vertex AO with light tie-breaking, dual sky + block lighting (0–15), biome grass/foliage tinting, block metadata & directional 3D models (Stairs, Slabs, Doors, Trapdoors, Fences, Beds, Lanterns, Campfires, Signs, auto-connecting Glass Panes & Iron Bars, Sloped/Curved Rails, Pistons, Repeaters, Anvil, Brewing Stand, Enchanting Table, Ender Chest, Jukebox, Note Block), **148 blocks**, **128 items**, **204 procedural 16×16 textures** (256-layer `TEXTURE_2D_ARRAY`), **48-layer 64×64 entity/player skin atlas**, first-person held item/hand rendering, and **`F5` / `V` third-person camera** with 4 selectable player skins (Steve, Alex, Knight, Explorer).
+- **26 Articulated 3D Mobs, Companions & Travel** — Pig, Cow, Sheep, Chicken, tameable Wolf, Horse, Rabbit, Squid, trading Villager, Iron Golem, Zombie, Baby Zombie, Chicken Jockey, Skeleton, Spider, Creeper, Enderman, Slime, Witch, Ghast, Zombified Piglin, Blaze, Magma Cube, Wither Skeleton, Ender Dragon, and Wither. Includes melee + critical hits, Bow & Arrows, Shield blocking, **Fishing Rod** with bobber & loot table, **Oak Boats**, **Minecarts**, **Elytra** gliding with Firework Rocket boost, and **Name Tags**.
+- **Enchanting, Anvil, Brewing & Status Effects** — Full **Enchanting Table** (scaled by surrounding Bookshelves), **Anvil** (material repair, enchanted book merging/level-up, custom renaming), **Brewing Stand** (Blaze Powder fuel, 10s brew cycle, Potions & Milk Bucket cure), and active **Status Effects** (Speed, Strength, Regeneration, Fire Resistance, Night Vision, Invisibility, Absorption, Wither) with HUD timers and visual shader states.
+- **Redstone Mechanisms, Rails & Music** — Redstone Dust, Redstone Torches, Levers, Stone Buttons, Pressure Plates, Redstone Lamps, **Pistons & Sticky Pistons** (12-block push/pull with Obsidian immunity), **Redstone Repeaters** (1–4 tick delay & signal refresh), **Rails & Powered Rails**, **Note Blocks** (25 pitches + under-block instruments), and **Jukeboxes** with playable procedural **Music Discs**.
+- **Advancements, Creative Catalog & Storage** — **30 Advancements** across 5 tabs (Story, Nether, The End, Adventure, Husbandry) with top-right slide-in toast notifications (`L`), searchable 7-tab **Creative Mode Inventory**, 36-slot Survival inventory + 4 armor slots, 2×2 / 3×3 crafting (**167 recipes** + Recipe Book), Furnaces, Chests, persistent **Ender Chests**, 4-slot cooking **Campfires**, and editable **Signs**.
+- **Zero-Dependency Multiplayer** — Built-in multiplayer with no external servers:
+  - **Mode 1 — Local Multi-Tab Room (`BroadcastChannel`)**: Host or join a room instantly across browser tabs on the same origin.
+  - **Mode 2 — Serverless P2P WebRTC (`RTCPeerConnection` + `RTCDataChannel`)**: Connect directly over LAN/direct ICE using compact copy/paste `OV2:` Offer/Answer handshake codes (`iceServers: []`, strictly zero external URLs).
+  - Syncs 20 Hz smoothed 3D player avatars, floating nametags, live block edits, and chat across peers.
+- **Spatial Procedural Web Audio** — Zero audio files; synthesized footsteps, mining/placement, combat/crit hits, 26-mob vocalizations, 3D spatial panning/attenuation, cave reverb, underwater lowpass filtering, Note Block instruments, Music Disc playback, ambient music, and independent SFX/Music volume controls.
+- **Multi-World Save v4 Persistence** — Create, load, delete, export, and import worlds as JSON via IndexedDB (`open-minecraft-db`) with automatic `localStorage` and in-memory fallback. Preserves Overworld, Nether, and End edits, block metadata, Ender Chest, Advancements, Signs, Armor, XP, and spawn points while remaining backwards-compatible with v1–v3 worlds.
 
 ## How to Play
 
-- **Play Online (Full Multiplayer, Voice, Gallery & Leaderboards):** Open **[https://openvoxel.space.fast/](https://openvoxel.space.fast/)**.
-- **Play Offline (Zero Server Required):** Open `index.html` (or `dist/standalone.html`) directly in any modern browser (Chrome, Edge, Firefox, Safari).
+Play instantly online at **[https://open-minecraft.space.fast/](https://open-minecraft.space.fast/)**, or run offline with no build step or local server required:
 
-## Build & Test
+1. Open `index.html` (or `dist/index.html`) directly in any modern browser (Chrome, Edge, Firefox, Safari).
+2. Choose **Create World** (name, optional seed, Survival or Creative mode) or load an existing world.
+3. Click the viewport to lock the mouse cursor and start playing.
+
+## How to Rebuild & Test
 
 Requires Node.js 18+ with zero external dependencies:
 
 ```bash
-# 1. Multi-file minified production bundle -> dist/
 node build.mjs
-
-# 2. Self-contained single-file offline bundle -> dist/standalone.html
-node build.mjs --single-file
+node tests/run_tests.mjs
 ```
 
-`node build.mjs` syntax-checks all 26 `src/*.js` modules, verifies zero external URLs/CDNs, minifies CSS/JS, builds `dist/index.html`, `dist/assets/style.min.css`, `dist/assets/game.min.js`, and `dist/assets/mesh_worker.min.js`, and copies `assets/sfx/` (67 files) and `functions/` (6 API handlers) into `dist/`.
+`build.mjs`:
+1. Syntax-checks all 18 `src/*.js` modules with `node --check`.
+2. Validates there are no stray `</script>` tags, no external HTTP/CDN URLs, no external `<link>` tags, and no external `src=` attributes.
+3. Inlines all 18 modules in exact load order into `src/shell.html`.
+4. Writes the standalone single-file bundle to `dist/index.html` (and prints per-module and total line/byte stats).
 
-### Automated Test Suites (133/133 Tests)
+`tests/run_tests.mjs` runs **32 automated tests across 17 suites** covering Registry, Noise, WorldGen, Dual-Channel Lighting, World & 3-Pass Mesher, Inventory/Crafting/Furnace/Chest, Player, Entities, Storage, Armor/XP/Bow, Interactive Blocks/Buckets/Portals, Structures/Nether/Custom Mesher, Anvil/Brewing/Status Effects, Advancements, Pistons/Repeaters/Rails/Minecarts/Music, Wither/Stronghold/Fortress/19 Biomes, and Save v4 + Multiplayer.
 
-```bash
-node tests/run_tests.mjs             # 32 tests — Core engine, lighting, mesher, mobs, bosses, portals, save v4
-node tests/test_v4_integration.mjs   # 10 tests — Full 26-module v4 integration & command/UI hooks
-node tests/test_modes_blueprints.mjs #  8 tests — World modes (Superflat/Skyblock/Amplified) & Blueprints
-node tests/test_audio_v4.mjs         #  6 tests — 66 MP3 SFX manifest, spatial playback & offline fallback
-node tests/test_worker_meshing.mjs   #  7 tests — Split/single-file builds & Web Worker bit-for-bit mesh parity
-node tests/test_multiplayer_v4.mjs   #  8 tests — Spacefast lobby API, WebRTC signaling, HTTP relay & audio tracks
-node tests/test_voice_v4.mjs         # 17 tests — HRTF 3D proximity voice, PTT/mute, distance & dimension gating
-node tests/test_skin_studio.mjs      # 10 tests — 64x64 Skin Studio tools, UV regions, PNG/JSON & 3D preview
-node tests/test_shop_v4.mjs          # 12 tests — Voxel Market catalog, VC economy, daily deals, quests & streaks
-node tests/test_platform_v4.mjs      # 23 tests — Auth/PBKDF2, profiles, friends, gallery, leaderboards & mini-games
-```
+## Architecture (`src/`)
 
-Browser end-to-end QA script: `tests/qa_v4_chrome.mjs`.
-
-## Architecture
-
-### Client Modules (`src/`, bundled in exact load order)
+All modules share the global `window.MC` namespace via plain browser IIFEs and are bundled in the exact order below:
 
 | # | Module | Responsibility |
 |---|--------|----------------|
-| 1 | `src/registry.js` | 174 blocks, 132 items, 242 textures, 19 biomes, 178 crafting recipes, smelting/fuel/brewing tables. |
-| 2 | `src/graphics_presets.js` | Low/Medium/High graphics presets and dynamic held-item light metadata. |
-| 3 | `src/world_modes.js` | Default, Superflat, Skyblock, and Amplified world modes plus shareable URL parameter parsing. |
-| 4 | `src/noise.js` | Seeded PRNG and 2D/3D noise/FBM utilities. |
-| 5 | `src/worldgen.js` | 19-biome Overworld/Nether/End generation, Villages, Deep Dark, Strongholds, Fortresses, Superflat, and Skyblock. |
-| 6 | `src/lighting.js` | Dual 4-bit sky & block light BFS propagation and cross-chunk relighting. |
-| 7 | `src/world.js` | Chunk streaming, block metadata, fluids, Redstone automation (Hoppers/Observers/Dispensers/Droppers/Comparators/Pistons/Repeaters), block entities, and structure locators. |
-| 8 | `src/blueprints.js` | Structure capture, rotation, validation, paste/undo, 5 built-ins, and JSON serialization. |
-| 9 | `src/mesher.js` | Per-chunk 3-pass greedy mesher with smooth vertex AO, biome tinting, and custom 3D block shapes. |
-| 10 | `src/mesh_worker.js` | Off-thread Web Worker chunk meshing pool with deduplication and graceful fallback. |
-| 11 | `src/textures.js` | Procedural 16×16 256-layer `TEXTURE_2D_ARRAY`, entity/skin atlas, and UI icons. |
-| 12 | `src/models.js` | Articulated 3D box-UV rigs for all 27 mobs, player avatars, armor, capes, hats, boats, minecarts, and elytra. |
-| 13 | `src/renderer.js` | WebGL2 renderer: dynamic lighting, animated water shaders, sky/clouds, particle trails, floating nametags, and held viewmodel. |
-| 14 | `src/audio.js` | 66-clip MP3 SFX engine with spatial panning, pitch jitter, rain loop, and procedural Web Audio fallback. |
-| 15 | `src/inventory.js` | 36-slot inventory, armor, crafting, Furnace/Chest/Ender Chest, Anvil, and Brewing Stand. |
-| 16 | `src/advancements.js` | 30 advancements across 5 tabs with semantic triggers, toasts, and persistence. |
-| 17 | `src/entities.js` | 27 articulated mobs (incl. Warden, Wither, Ender Dragon, 5 Villager professions), combat, vehicles, and particles. |
-| 18 | `src/player.js` | First-person AABB physics, DDA raycasting, mining/placement, combat, shields, elytra, status effects, and flight. |
-| 19 | `src/storage.js` | Save v4 multi-world persistence via IndexedDB with `localStorage`/memory fallback and JSON export/import. |
-| 20 | `src/multiplayer.js` | Online lobbies, WebRTC signaling & DataChannels, HTTP relay fallback, audio track handoff, BroadcastChannel, and P2P handshakes. |
-| 21 | `src/online_platform.js` | Online Platform client SDK (Auth, Profiles, Friends, Gallery, Leaderboards) and Mini-Games engine (Spleef, Build Battle, Skywars). |
-| 22 | `src/voice.js` | WebRTC + Web Audio HRTF 3D proximity voice chat with PTT, mute, distance/dimension gating, and per-peer controls. |
-| 23 | `src/skin_studio.js` | 64×64 pixel-art Skin Studio with live 3D preview, 12 starter presets, 6 tools, wardrobe, and PNG/JSON I/O. |
-| 24 | `src/shop.js` | Free Voxel Market cosmetic shop (33 items), VC rewards/faucet, daily deals, quests, and login streaks. |
-| 25 | `src/ui.js` | Title menu, HUD, Creative catalog, workstation/v4 modals, settings, pause menu, and slash command processor. |
-| 26 | `src/main.js` | Bootstrap, fixed-timestep loop, camera modes, input bindings, autosave, and multiplayer/v4 subsystem orchestration. |
-
-### Backend Functions (`functions/api/`) & Assets (`assets/`)
-
-- `functions/api/rooms.js` & `functions/api/rooms/[code].js` — Public lobby directory, room lifecycle, WebRTC SDP/ICE signaling, heartbeat/TTL cleanup, and HTTP relay fallback.
-- `functions/api/auth.js` — Account registration/login with PBKDF2 password hashing, HttpOnly session cookies, and guest progress migration.
-- `functions/api/profile.js` — Profile sync, Friend Code lookup, friend list, and room presence.
-- `functions/api/gallery.js` — Community Blueprint & Skin gallery with auto-seeded starter items, search/filter, likes, and downloads.
-- `functions/api/leaderboard.js` — Top 50 leaderboards with user rank lookup and anti-spam bounds.
-- `assets/sfx/` — 66 MP3 sound effects and `manifest.json`.
+| 1 | `src/registry.js` | 148 block IDs (`MC.BLOCKS`), 128 item IDs (`MC.ITEMS`), 204 texture IDs (`MC.TEX`), 19 biomes, 167 crafting recipes, smelting/fuel/brewing tables, and `MC.Registry.isBlock`. |
+| 2 | `src/noise.js` | Seeded PRNG and 2D/3D simplex/value/FBM noise utilities. |
+| 3 | `src/worldgen.js` | 19-biome terrain across Overworld, Nether, and End; caves, ores, trees, flora, Villages, Desert Pyramids, Dungeons, Nether Fortresses, and Strongholds. |
+| 4 | `src/lighting.js` | Dual 4-bit sky light and block light BFS flood-fill and cross-chunk incremental relighting. |
+| 5 | `src/world.js` | Chunk storage/streaming, `chunk.meta` block metadata, fluid ticks, Redstone/Pistons/Repeaters/Rails, Brewing/Campfire/Jukebox/Note Block/Sign block entities, Wither summon detection, and Stronghold locator. |
+| 6 | `src/mesher.js` | Per-chunk 3-pass greedy mesh builder with face culling, biome tinting, smooth AO + light tie-breaking, and custom 3D block geometry. |
+| 7 | `src/textures.js` | Procedural 16×16 pixel-art `TEXTURE_2D_ARRAY` generator (256-layer atlas), 48-layer 64×64 entity/player skin atlas, and 32×32 UI item/block icons. |
+| 8 | `src/models.js` | Dedicated 3D box-UV articulated rigs for all 26 mobs, player skins & armor, boats, minecarts, elytra, bobber, projectiles, and inventory paperdoll. |
+| 9 | `src/renderer.js` | WebGL2 renderer: chunk VAOs, sky dome, clouds, water/lava shaders, status-effect visual states, custom selection/crack overlays, 3D entity/avatar batching, floating nametags, particles, and held item/hand viewmodel. |
+| 10 | `src/audio.js` | Spatial procedural Web Audio engine with 3D panning, cave reverb, underwater lowpass, 26-mob SFX, Note Block instruments, Music Discs, and ambient music. |
+| 11 | `src/inventory.js` | 36-slot inventory, 4 armor slots, 9-slot hotbar, 2×2 / 3×3 recipe matcher, Furnace/Chest/Ender Chest state, `MC.Anvil`, and `MC.Brewing`. |
+| 12 | `src/advancements.js` | 30 advancements across 5 tabs, prerequisite tree, semantic `emit()` triggers, toast queue, and save state export/import. |
+| 13 | `src/entities.js` | 26 articulated mobs (including Ender Dragon & Wither bosses), AI, ranged & melee combat, Boats, Minecarts, Eye of Ender, Fishing Bobber, drops, primed TNT, and particles. |
+| 14 | `src/player.js` | First-person AABB physics, DDA voxel raycasting, mining/placement, Shield blocking, Bow, Fishing, Elytra gliding, Status Effects, swimming, climbing, and Creative flight. |
+| 15 | `src/storage.js` | Multi-world persistence (`MC.Storage`, save format v4 with v1–v3 backwards compatibility) via IndexedDB with `localStorage`/in-memory fallback and JSON export/import. |
+| 16 | `src/multiplayer.js` | Zero-dependency multiplayer (`MC.Multiplayer`): Mode 1 `BroadcastChannel` local rooms and Mode 2 serverless P2P WebRTC (`OV2:` Offer/Answer codes), 20 Hz state sync, block edits, and chat. |
+| 17 | `src/ui.js` | Title/world-select menu, HUD (hearts, armor, hunger, oxygen, XP, status effects, actionbar), Creative catalog, Crafting/Furnace/Chest/Ender Chest/Enchanting/Anvil/Brewing/Trading/Sign/Advancements/Multiplayer modals, settings, pause menu, and chat/command processor. |
+| 18 | `src/main.js` | Application bootstrap, fixed-timestep simulation + render loop, `F5`/`V` camera modes, input handling, autosave, and world lifecycle. |
 
 ## Controls
 
 | Input | Action |
 |-------|--------|
-| `W` `A` `S` `D` / Arrow keys | Move |
+| `W` `A` `S` `D` (or Arrow keys) | Move |
 | `Mouse` | Look around |
-| `Space` | Jump / Swim up (double-tap in Creative to fly; tap mid-air with Elytra to glide) |
-| `Shift` | Sneak / Edge-guard / Descend / Dismount |
+| `Space` | Jump / Swim up (double-tap in Creative to toggle flight; tap mid-air with Elytra equipped to glide) |
+| `Shift` | Sneak / Edge-guard / Descend (flying) / Dismount Boat or Minecart |
 | `Ctrl` / double-tap `W` | Sprint |
-| `Left Click` | Break block / Attack mob |
-| `Right Click` | Place block / Interact / Trade / Eat / Bow / Shield / Fish / Bucket |
+| `Left Click` (hold) | Break block / Attack mob |
+| `Right Click` (tap/hold) | Place block / Interact (Crafting Table, Furnace, Chest, Ender Chest, Enchanting Table, Anvil, Brewing Stand, Villager, Door, Trapdoor, Bed, Lever, Button, Repeater, Jukebox, Note Block, Sign) / Eat or Drink / Draw Bow / Raise Shield / Cast Fishing Rod / Throw Eye of Ender / Use Bucket or Flint & Steel / Equip Armor |
 | `1`–`9` or `Scroll Wheel` | Select hotbar slot |
-| `E` | Inventory / Creative Catalog |
-| `B` | Blueprints Panel (`R` rotate, `Enter` paste, `Ctrl+Z` undo while previewing) |
-| `G` | Emote Wheel |
-| `L` | Advancements |
+| `E` | Open / close Inventory (2×2 Crafting in Survival; 7-tab Creative Catalog in Creative) |
+| `L` | Open / close Advancements screen |
 | `Q` | Drop selected item |
-| `V` | Push-to-Talk (when Voice Chat is enabled) or cycle camera (`F5` always cycles camera) |
-| `M` | Toggle Voice Chat mute |
+| `F5` or `V` | Cycle camera perspective (First-Person → Third-Person Back → Third-Person Front) |
 | `T` or `/` | Open chat / slash command bar |
-| `F3` | Toggle debug HUD |
-| `Esc` | Pause menu / close modal |
+| `F3` | Toggle debug HUD (FPS, XYZ, chunk, biome, light, camera mode) |
+| `Esc` | Pause menu / close modal / release pointer |
+
+## Multiplayer (Zero-Dependency)
+
+Open the **Multiplayer** dialog from the Title screen or Pause menu:
+
+1. **Local Multi-Tab (`BroadcastChannel`)** — Enter a room name and click **Host** in one tab and **Join** in another tab of the same browser (same origin) for instant local co-op.
+2. **Serverless P2P WebRTC** — Click **Create Offer** on the host, copy the `OV2:...` offer token to the guest, paste the guest's `OV2:...` answer token back on the host, and connect directly with no signaling server or external STUN/TURN URLs.
+
+## Crafting, Smelting, Anvil & Brewing Highlights
+
+- **Tools, Weapons & Armor** — Wooden, Stone, Iron, and Diamond Pickaxes, Axes, Shovels, Swords, and Hoes; Leather, Iron, and Diamond Armor; Bow & Arrows; Shield; Flint & Steel; Bucket; Fishing Rod.
+- **Workstations & Utility** — Crafting Table, Furnace, Chest, Ender Chest, Bed, Enchanting Table, Bookshelf, Anvil, Brewing Stand, Campfire, Lantern, Oak Sign, Jukebox, Note Block, Oak Boat, Minecart.
+- **Redstone & Building** — Redstone Torch, Lever, Stone Button, Pressure Plate, Redstone Lamp, Piston, Sticky Piston, Redstone Repeater, Rail, Powered Rail, Stairs, Slabs, Doors, Trapdoors, Fences, Glass Panes, Iron Bars, Carpets, TNT.
+- **Furnace Smelting** — Iron/Gold Ore → Ingots, Sand → Glass, Cobblestone → Stone, Logs → Coal (Charcoal), Raw meats/fish → Cooked food (fuels include Coal, Wood, Sticks, and Lava Buckets which cleanly return an empty Bucket).
+- **Brewing & Anvil** — Power a Brewing Stand with Blaze Powder and brew Nether Wart + ingredients into Speed, Strength, Regeneration, Fire Resistance, Night Vision, or Invisibility potions; combine enchanted books, repair tools, and rename gear on an Anvil.
+
+*(Open the in-game **Recipe Book** inside any Crafting screen to browse and auto-fill all 167 recipes.)*
 
 ## Slash Commands
 
-Press `/` or `T` to run commands including:
-`/help`, `/time set <day|noon|sunset|night|midnight|0..1>`, `/gamemode <survival|creative>`, `/weather <clear|rain|snow>`, `/tp <x> <y> <z>`, `/give <item> [count]`, `/spawn <mob> [count]` (including `warden`, `wither`, `ender_dragon`), `/locate <stronghold|fortress|village|deep_dark>`, `/mode <default|superflat|skyblock|amplified>`, `/blueprint`, `/shop`, `/skins`, `/online`, `/voice [on|off|mute|ptt|open]`, `/biome`, `/effect`, `/advancement`, `/dimension <overworld|nether|end>`, `/portal [nether|end]`, `/enchant`, `/xp`, `/seed`, `/save`.
+Press `/` or `T` to open the command bar:
+
+- `/help` — List available commands
+- `/time set <day|noon|sunset|night|midnight|0..1>` — Change time of day
+- `/gamemode <survival|creative|s|c>` — Switch game mode
+- `/weather <clear|rain|snow>` — Change weather
+- `/tp <x> <y> <z>` — Teleport player (supports `~` relative coordinates)
+- `/give <item> [count]` — Add blocks or items to your inventory
+- `/spawn <mob> [count]` — Spawn any of the 26 mobs (e.g., `pig`, `wolf`, `villager`, `wither`, `wither_skeleton`, `ender_dragon`)
+- `/locate <stronghold|fortress>` — Locate the nearest Stronghold or Nether Fortress
+- `/biome` — Display the biome at your current coordinates
+- `/effect <speed|strength|regeneration|fire_resistance|night_vision|invisibility|absorption|wither|clear> [sec] [amp]` — Apply or clear status effects
+- `/advancement <grant|revoke> <id|all>` — Grant or revoke advancements
+- `/dimension <overworld|nether|end>` — Travel between dimensions
+- `/portal [nether|end]` — Build and ignite a Nether or End Portal in front of you
+- `/enchant <sharpness|knockback|efficiency|unbreaking|protection|power> <level>` — Enchant the held item
+- `/xp <amount>` — Grant experience points
+- `/seed` — Display the current world seed
+- `/save` — Save the current world immediately
 
 ## License
 

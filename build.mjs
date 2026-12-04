@@ -20,6 +20,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { generateMcAssetsCss } from './tools/mc_assets.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,6 +40,7 @@ const DIST_STANDALONE_OUT = path.join(DIST_DIR, 'standalone.html');
 const ORDERED_MODULES = [
   { name: 'registry.js', required: true },
   { name: 'graphics_presets.js', required: false },
+  { name: 'perf_highfps.js', required: false },
   { name: 'world_modes.js', required: false },
   { name: 'noise.js', required: true },
   { name: 'worldgen.js', required: true },
@@ -49,15 +51,20 @@ const ORDERED_MODULES = [
   { name: 'mesh_worker.js', required: false },
   { name: 'textures.js', required: true },
   { name: 'models.js', required: true },
+  { name: 'atmosphere.js', required: false },
   { name: 'renderer.js', required: true },
   { name: 'audio.js', required: true },
   { name: 'inventory.js', required: true },
   { name: 'advancements.js', required: true },
   { name: 'entities.js', required: true },
+  { name: 'combat_polish.js', required: false },
   { name: 'player.js', required: true },
+  { name: 'input_polish.js', required: false },
   { name: 'storage.js', required: true },
   { name: 'multiplayer.js', required: true },
+  { name: 'messaging.js', required: false },
   { name: 'online_platform.js', required: false },
+  { name: 'cloud_worlds.js', required: false },
   { name: 'voice.js', required: false },
   { name: 'skin_studio.js', required: false },
   { name: 'shop.js', required: false },
@@ -820,7 +827,8 @@ function main() {
   const minifierLabel = externalMinifier || 'builtin-lexical-safe';
 
   const shellHtmlRaw = fs.readFileSync(SHELL_PATH, 'utf8');
-  const { cssRaw, htmlWithPlaceholder } = extractInlineStyles(shellHtmlRaw);
+  const { cssRaw: shellCssRaw, htmlWithPlaceholder } = extractInlineStyles(shellHtmlRaw);
+  const cssRaw = `${generateMcAssetsCss()}\n${shellCssRaw}`;
   const cssMin = minifyCss(cssRaw);
 
   const rawJsConcat = modules

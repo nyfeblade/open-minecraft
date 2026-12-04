@@ -33,16 +33,24 @@
     rightLeg: makeBoxUV(0, 16, 4, 12, 4, 'R. Leg', false),
     leftLeg: makeBoxUV(16, 48, 4, 12, 4, 'L. Leg', false),
     hat: makeBoxUV(32, 0, 8, 8, 8, 'Hat', true),
-    jacket: makeBoxUV(16, 32, 8, 12, 4, 'Jacket', true)
+    jacket: makeBoxUV(16, 32, 8, 12, 4, 'Jacket', true),
+    rightSleeve: makeBoxUV(40, 32, 4, 12, 4, 'R. Sleeve', true),
+    leftSleeve: makeBoxUV(48, 48, 4, 12, 4, 'L. Sleeve', true),
+    rightPants: makeBoxUV(0, 32, 4, 12, 4, 'R. Pant', true),
+    leftPants: makeBoxUV(0, 48, 4, 12, 4, 'L. Pant', true)
   };
 
-  var PART_ORDER = ['head', 'body', 'rightArm', 'leftArm', 'rightLeg', 'leftLeg', 'hat', 'jacket'];
+  var PART_ORDER = ['head', 'body', 'rightArm', 'leftArm', 'rightLeg', 'leftLeg', 'hat', 'jacket', 'rightSleeve', 'leftSleeve', 'rightPants', 'leftPants'];
   var FACE_ORDER = ['front', 'back', 'left', 'right', 'top', 'bottom'];
   var MIRROR_PART_PAIR = {
     rightArm: 'leftArm',
     leftArm: 'rightArm',
     rightLeg: 'leftLeg',
-    leftLeg: 'rightLeg'
+    leftLeg: 'rightLeg',
+    rightSleeve: 'leftSleeve',
+    leftSleeve: 'rightSleeve',
+    rightPants: 'leftPants',
+    leftPants: 'rightPants'
   };
 
   function clampByte(n) {
@@ -483,19 +491,39 @@
 
   // ---- 12 Data-Driven Built-in Starter Skins ----
   var PRESET_SPECS = [
-    { id: 'steve', name: 'Classic Explorer', tag: 'Classic', skin: '#c89b74', hair: '#4a301e', eye: '#3857c8', shirt: '#1fa6b8', trim: '#147a89', pants: '#3b4a9c', boots: '#5b5b60', hat: '#4a301e', hairStyle: 'short', outfit: 'tee', accent: '#7c5335' },
-    { id: 'alex', name: 'Forest Ranger', tag: 'Ranger', skin: '#e6b898', hair: '#c46224', eye: '#3c8f3b', shirt: '#5b8f42', trim: '#8a5a32', pants: '#5c4632', boots: '#3f352c', hat: '#c46224', hairStyle: 'long', outfit: 'tunic', accent: '#d9a441' },
-    { id: 'knight', name: 'Iron Paladin', tag: 'Armor', skin: '#d8ab88', hair: '#6d737d', eye: '#3e8ed0', shirt: '#9ea6b2', trim: '#d9a638', pants: '#737a86', boots: '#484d56', hat: '#b4bcc8', hairStyle: 'helmet', outfit: 'armor', accent: '#d9a638' },
-    { id: 'wizard', name: 'Arcane Mage', tag: 'Magic', skin: '#dfb896', hair: '#d8dde6', eye: '#8f4dff', shirt: '#3a2d82', trim: '#e0b341', pants: '#271e5c', boots: '#3c2a24', hat: '#4a38a8', hairStyle: 'wizard', outfit: 'robe', accent: '#7be3ff' },
-    { id: 'astronaut', name: 'Starfarer', tag: 'Space', skin: '#d4a37f', hair: '#2a2f3a', eye: '#3cc8ff', shirt: '#e6ebf2', trim: '#e8682c', pants: '#cfd7e3', boots: '#5c6675', hat: '#f0f4fa', hairStyle: 'visor', outfit: 'suit', accent: '#2596be' },
-    { id: 'cyber_ninja', name: 'Neon Shinobi', tag: 'Cyber', skin: '#cfa27e', hair: '#181c26', eye: '#00f5d4', shirt: '#1d2230', trim: '#ff2a85', pants: '#151924', boots: '#282f42', hat: '#111520', hairStyle: 'mask', outfit: 'ninja', accent: '#00f5d4' },
-    { id: 'creeper_hoodie', name: 'Creeper Fan', tag: 'Street', skin: '#e0b18c', hair: '#3b2b20', eye: '#2a9d48', shirt: '#4cb848', trim: '#1d4d1b', pants: '#2c3240', boots: '#d4d9e2', hat: '#3ea33a', hairStyle: 'hood', outfit: 'creeper', accent: '#121814' },
-    { id: 'emerald_merchant', name: 'Guild Trader', tag: 'Guild', skin: '#d19b72', hair: '#543520', eye: '#18b86a', shirt: '#19754d', trim: '#e8bf48', pants: '#4d3625', boots: '#2e2219', hat: '#145c3c', hairStyle: 'cap', outfit: 'coat', accent: '#2ee68a' },
-    { id: 'deep_diver', name: 'Sculk Seeker', tag: 'Deep', skin: '#b8947c', hair: '#152936', eye: '#1ee3cf', shirt: '#133240', trim: '#1ee3cf', pants: '#0e2430', boots: '#3a4a52', hat: '#183f4f', hairStyle: 'diver', outfit: 'diver', accent: '#0cb8a6' },
-    { id: 'royal_warden', name: 'Obsidian Monarch', tag: 'Royal', skin: '#c49c82', hair: '#21182e', eye: '#c06bff', shirt: '#2b1d3d', trim: '#f2c14e', pants: '#1c1329', boots: '#3d2c1e', hat: '#f2c14e', hairStyle: 'crown', outfit: 'monarch', accent: '#a23bff' },
-    { id: 'pirate', name: 'Sky Corsair', tag: 'Sky', skin: '#c9936a', hair: '#2b1c14', eye: '#2b4b70', shirt: '#8f2630', trim: '#e6c260', pants: '#362d2a', boots: '#241b17', hat: '#8f2630', hairStyle: 'bandana', outfit: 'corsair', accent: '#f2efe9' },
-    { id: 'chef', name: 'Bakery Master', tag: 'Craft', skin: '#e2b391', hair: '#5c3c24', eye: '#4a3525', shirt: '#f5f5f2', trim: '#c93838', pants: '#3b4252', boots: '#262930', hat: '#ffffff', hairStyle: 'toque', outfit: 'apron', accent: '#d99a4e' }
+    { id: 'steve', name: 'Classic Explorer', tag: 'Classic', armModel: 'classic', skin: '#c89b74', hair: '#4a301e', eye: '#3857c8', shirt: '#1fa6b8', trim: '#147a89', pants: '#3b4a9c', boots: '#5b5b60', hat: '#4a301e', hairStyle: 'short', outfit: 'tee', accent: '#7c5335' },
+    { id: 'alex', name: 'Forest Ranger', tag: 'Ranger', armModel: 'slim', skin: '#e6b898', hair: '#c46224', eye: '#3c8f3b', shirt: '#5b8f42', trim: '#8a5a32', pants: '#5c4632', boots: '#3f352c', hat: '#c46224', hairStyle: 'long', outfit: 'tunic', accent: '#d9a441' },
+    { id: 'knight', name: 'Iron Paladin', tag: 'Armor', armModel: 'classic', skin: '#d8ab88', hair: '#6d737d', eye: '#3e8ed0', shirt: '#9ea6b2', trim: '#d9a638', pants: '#737a86', boots: '#484d56', hat: '#b4bcc8', hairStyle: 'helmet', outfit: 'armor', accent: '#d9a638' },
+    { id: 'wizard', name: 'Arcane Mage', tag: 'Magic', armModel: 'classic', skin: '#dfb896', hair: '#d8dde6', eye: '#8f4dff', shirt: '#3a2d82', trim: '#e0b341', pants: '#271e5c', boots: '#3c2a24', hat: '#4a38a8', hairStyle: 'wizard', outfit: 'robe', accent: '#7be3ff' },
+    { id: 'astronaut', name: 'Starfarer', tag: 'Space', armModel: 'classic', skin: '#d4a37f', hair: '#2a2f3a', eye: '#3cc8ff', shirt: '#e6ebf2', trim: '#e8682c', pants: '#cfd7e3', boots: '#5c6675', hat: '#f0f4fa', hairStyle: 'visor', outfit: 'suit', accent: '#2596be' },
+    { id: 'cyber_ninja', name: 'Neon Shinobi', tag: 'Cyber', armModel: 'slim', skin: '#cfa27e', hair: '#181c26', eye: '#00f5d4', shirt: '#1d2230', trim: '#ff2a85', pants: '#151924', boots: '#282f42', hat: '#111520', hairStyle: 'mask', outfit: 'ninja', accent: '#00f5d4' },
+    { id: 'creeper_hoodie', name: 'Creeper Fan', tag: 'Street', armModel: 'classic', skin: '#e0b18c', hair: '#3b2b20', eye: '#2a9d48', shirt: '#4cb848', trim: '#1d4d1b', pants: '#2c3240', boots: '#d4d9e2', hat: '#3ea33a', hairStyle: 'hood', outfit: 'creeper', accent: '#121814' },
+    { id: 'emerald_merchant', name: 'Guild Trader', tag: 'Guild', armModel: 'classic', skin: '#d19b72', hair: '#543520', eye: '#18b86a', shirt: '#19754d', trim: '#e8bf48', pants: '#4d3625', boots: '#2e2219', hat: '#145c3c', hairStyle: 'cap', outfit: 'coat', accent: '#2ee68a' },
+    { id: 'deep_diver', name: 'Sculk Seeker', tag: 'Deep', armModel: 'classic', skin: '#b8947c', hair: '#152936', eye: '#1ee3cf', shirt: '#133240', trim: '#1ee3cf', pants: '#0e2430', boots: '#3a4a52', hat: '#183f4f', hairStyle: 'diver', outfit: 'diver', accent: '#0cb8a6' },
+    { id: 'royal_warden', name: 'Obsidian Monarch', tag: 'Royal', armModel: 'classic', skin: '#c49c82', hair: '#21182e', eye: '#c06bff', shirt: '#2b1d3d', trim: '#f2c14e', pants: '#1c1329', boots: '#3d2c1e', hat: '#f2c14e', hairStyle: 'crown', outfit: 'monarch', accent: '#a23bff' },
+    { id: 'pirate', name: 'Sky Corsair', tag: 'Sky', armModel: 'classic', skin: '#c9936a', hair: '#2b1c14', eye: '#2b4b70', shirt: '#8f2630', trim: '#e6c260', pants: '#362d2a', boots: '#241b17', hat: '#8f2630', hairStyle: 'bandana', outfit: 'corsair', accent: '#f2efe9' },
+    { id: 'chef', name: 'Bakery Master', tag: 'Craft', armModel: 'classic', skin: '#e2b391', hair: '#5c3c24', eye: '#4a3525', shirt: '#f5f5f2', trim: '#c93838', pants: '#3b4252', boots: '#262930', hat: '#ffffff', hairStyle: 'toque', outfit: 'apron', accent: '#d99a4e' }
   ];
+
+  // ---- 5 Exclusive Voxel Market Shop Skin Packs ----
+  var SHOP_SKIN_SPECS = [
+    { id: 'cyber_samurai', name: 'Cyber Samurai', tag: 'Shop', armModel: 'classic', skin: '#1e2433', hair: '#0c101a', eye: '#06b6d4', shirt: '#161b26', trim: '#ef4444', pants: '#111622', boots: '#0b0f18', hat: '#1f2937', hairStyle: 'visor', outfit: 'ninja', accent: '#22d3ee' },
+    { id: 'warden_armor', name: 'Warden Armor', tag: 'Shop', armModel: 'classic', skin: '#0f2833', hair: '#081b24', eye: '#22d3ee', shirt: '#0c2330', trim: '#14b8a6', pants: '#091b24', boots: '#06131a', hat: '#133545', hairStyle: 'diver', outfit: 'armor', accent: '#38f8e8' },
+    { id: 'crystal_golem', name: 'Amethyst Golem', tag: 'Shop', armModel: 'classic', skin: '#7c3aed', hair: '#4c1d95', eye: '#f472b6', shirt: '#5b21b6', trim: '#c084fc', pants: '#4c1d95', boots: '#3b0764', hat: '#a855f7', hairStyle: 'crown', outfit: 'monarch', accent: '#f5d0fe' },
+    { id: 'shadow_phantom', name: 'Shadow Phantom', tag: 'Shop', armModel: 'slim', skin: '#141326', hair: '#090914', eye: '#818cf8', shirt: '#18182e', trim: '#4338ca', pants: '#0f0f20', boots: '#070712', hat: '#1e1b4b', hairStyle: 'hood', outfit: 'robe', accent: '#a5b4fc' },
+    { id: 'solar_knight', name: 'Solar Knight', tag: 'Shop', armModel: 'classic', skin: '#e8c49a', hair: '#b45309', eye: '#fef08a', shirt: '#f59e0b', trim: '#fef9c3', pants: '#b45309', boots: '#78350f', hat: '#fbbf24', hairStyle: 'helmet', outfit: 'armor', accent: '#fffbeb' }
+  ];
+
+  function findAnyPresetSpec(id) {
+    if (!id) return null;
+    for (var i = 0; i < PRESET_SPECS.length; i++) {
+      if (PRESET_SPECS[i].id === id) return { spec: PRESET_SPECS[i], seed: i + 1, isShop: false };
+    }
+    for (var j = 0; j < SHOP_SKIN_SPECS.length; j++) {
+      if (SHOP_SKIN_SPECS[j].id === id) return { spec: SHOP_SKIN_SPECS[j], seed: 100 + j + 1, isShop: true };
+    }
+    return null;
+  }
 
   function paintShadedFace(buf, rect, baseHex, seed) {
     var base = hexToRgba(baseHex);
@@ -635,18 +663,51 @@
       fillRect(buf, bx + 2, by, 4, 2, spec.skin); // collar
     }
 
-    // 5. Sleeves, hands, and boots
-    [raf, laf].forEach(function (af) {
+    // 5. Sleeves, hands, and boots + sleeve/pant overlay details
+    var rsf = UV_REGIONS.rightSleeve.faces;
+    var lsf = UV_REGIONS.leftSleeve.faces;
+    [raf, laf].forEach(function (af, armIdx) {
       var handH = (spec.outfit === 'suit' || spec.outfit === 'armor' || spec.outfit === 'diver') ? 3 : 5;
       var handCol = (spec.outfit === 'suit' || spec.outfit === 'armor' || spec.outfit === 'ninja' || spec.outfit === 'diver') ? spec.boots : spec.skin;
+      var sf = armIdx === 0 ? rsf : lsf;
       FACE_ORDER.forEach(function (fn) {
         if (fn === 'top' || fn === 'bottom') return;
         var r = af[fn];
         fillRect(buf, r.x, r.y + r.h - handH, r.w, handH, handCol);
         fillRect(buf, r.x, r.y + r.h - handH - 1, r.w, 1, spec.trim);
+        // Distinct 3D sleeve cuff & shoulder pauldron on overlay layer
+        if (spec.outfit === 'armor' || spec.outfit === 'monarch' || spec.outfit === 'ninja' || spec.outfit === 'suit' || spec.outfit === 'robe' || spec.outfit === 'diver') {
+          var sr = sf[fn];
+          fillRect(buf, sr.x, sr.y, sr.w, 3, spec.trim);
+          fillRect(buf, sr.x, sr.y + sr.h - handH - 2, sr.w, 2, spec.accent);
+        }
       });
       fillRect(buf, af.bottom.x, af.bottom.y, af.bottom.w, af.bottom.h, handCol);
     });
+    // Distinct bespoke accents for exclusive shop skins
+    if (spec.id === 'cyber_samurai') {
+      fillRect(buf, hatF.front.x + 1, hatF.front.y + 3, 6, 2, '#22d3ee');
+      fillRect(buf, hatF.front.x + 2, hatF.front.y, 4, 1, '#ef4444');
+      fillRect(buf, jacF.front.x + 1, jacF.front.y + 2, 6, 1, '#22d3ee');
+      fillRect(buf, jacF.front.x + 2, jacF.front.y + 5, 4, 1, '#ef4444');
+    } else if (spec.id === 'warden_armor') {
+      fillRect(buf, jacF.front.x + 1, jacF.front.y + 3, 6, 4, '#09232e');
+      fillRect(buf, jacF.front.x + 2, jacF.front.y + 4, 4, 2, '#38f8e8');
+      fillRect(buf, jacF.front.x + 1, jacF.front.y + 2, 6, 1, '#22d3ee');
+      fillRect(buf, jacF.front.x + 1, jacF.front.y + 7, 6, 1, '#22d3ee');
+    } else if (spec.id === 'crystal_golem') {
+      fillRect(buf, jacF.front.x + 2, jacF.front.y + 2, 4, 5, '#e879f9');
+      fillRect(buf, jacF.front.x + 3, jacF.front.y + 3, 2, 3, '#fdf4ff');
+      fillRect(buf, hatF.top.x + 2, hatF.top.y + 2, 4, 4, '#f0abfc');
+    } else if (spec.id === 'shadow_phantom') {
+      fillRect(buf, hf.front.x + 1, hf.front.y + 4, 2, 1, '#a5b4fc');
+      fillRect(buf, hf.front.x + 5, hf.front.y + 4, 2, 1, '#a5b4fc');
+      fillRect(buf, jacF.front.x + 2, jacF.front.y + 1, 4, 9, '#312e81');
+    } else if (spec.id === 'solar_knight') {
+      fillRect(buf, jacF.front.x + 2, jacF.front.y + 2, 4, 4, '#fef08a');
+      fillRect(buf, jacF.front.x + 3, jacF.front.y + 1, 2, 6, '#ffffff');
+      fillRect(buf, hatF.front.x + 3, hatF.front.y, 2, 3, '#fef08a');
+    }
     [rlf, llf].forEach(function (lf) {
       FACE_ORDER.forEach(function (fn) {
         if (fn === 'top' || fn === 'bottom') return;
@@ -662,23 +723,27 @@
   var PRESET_CACHE = {};
   function getPresetPixels(id) {
     if (!PRESET_CACHE[id]) {
-      var idx = PRESET_SPECS.findIndex(function (p) { return p.id === id; });
-      if (idx < 0) return null;
-      PRESET_CACHE[id] = renderPresetSkin(PRESET_SPECS[idx], idx + 1);
+      var found = findAnyPresetSpec(id);
+      if (!found) return null;
+      PRESET_CACHE[id] = renderPresetSkin(found.spec, found.seed);
     }
     return cloneBuffer(PRESET_CACHE[id]);
   }
 
   // ---- Interactive 3D Software Preview (Pure Projection + 2D Canvas Painter) ----
   var PREVIEW_BOXES = [
-    { part: 'rightLeg', w: 4, h: 12, d: 4, px: -2, py: -4, pz: 0, cx: 0, cy: -6, cz: 0, swing: 1, overlay: false },
-    { part: 'leftLeg', w: 4, h: 12, d: 4, px: 2, py: -4, pz: 0, cx: 0, cy: -6, cz: 0, swing: -1, overlay: false },
-    { part: 'body', w: 8, h: 12, d: 4, px: 0, py: 2, pz: 0, cx: 0, cy: 0, cz: 0, swing: 0, overlay: false },
-    { part: 'jacket', w: 8.6, h: 12.6, d: 4.6, px: 0, py: 2, pz: 0, cx: 0, cy: 0, cz: 0, swing: 0, overlay: true },
-    { part: 'rightArm', w: 4, h: 12, d: 4, px: -6, py: 6, pz: 0, cx: 0, cy: -4, cz: 0, swing: -0.9, overlay: false },
-    { part: 'leftArm', w: 4, h: 12, d: 4, px: 6, py: 6, pz: 0, cx: 0, cy: -4, cz: 0, swing: 0.9, overlay: false },
-    { part: 'head', w: 8, h: 8, d: 8, px: 0, py: 8, pz: 0, cx: 0, cy: 4, cz: 0, swing: 0, isHead: true, overlay: false },
-    { part: 'hat', w: 8.9, h: 8.9, d: 8.9, px: 0, py: 8, pz: 0, cx: 0, cy: 4, cz: 0, swing: 0, isHead: true, overlay: true }
+    { part: 'rightLeg', w: 4, h: 12, d: 4, px: -2, py: -4, pz: 0, cx: 0, cy: -6, cz: 0, swing: 1, limb: 'rightLeg', overlay: false },
+    { part: 'rightPants', w: 4.5, h: 12.5, d: 4.5, px: -2, py: -4, pz: 0, cx: 0, cy: -6, cz: 0, swing: 1, limb: 'rightLeg', overlay: true },
+    { part: 'leftLeg', w: 4, h: 12, d: 4, px: 2, py: -4, pz: 0, cx: 0, cy: -6, cz: 0, swing: -1, limb: 'leftLeg', overlay: false },
+    { part: 'leftPants', w: 4.5, h: 12.5, d: 4.5, px: 2, py: -4, pz: 0, cx: 0, cy: -6, cz: 0, swing: -1, limb: 'leftLeg', overlay: true },
+    { part: 'body', w: 8, h: 12, d: 4, px: 0, py: 2, pz: 0, cx: 0, cy: 0, cz: 0, swing: 0, limb: 'body', overlay: false },
+    { part: 'jacket', w: 8.6, h: 12.6, d: 4.6, px: 0, py: 2, pz: 0, cx: 0, cy: 0, cz: 0, swing: 0, limb: 'body', overlay: true },
+    { part: 'rightArm', w: 4, h: 12, d: 4, px: -6, py: 6, pz: 0, cx: 0, cy: -4, cz: 0, swing: -0.9, limb: 'rightArm', isArm: true, armSide: -1, overlay: false },
+    { part: 'rightSleeve', w: 4.5, h: 12.5, d: 4.5, px: -6, py: 6, pz: 0, cx: 0, cy: -4, cz: 0, swing: -0.9, limb: 'rightArm', isArm: true, armSide: -1, overlay: true },
+    { part: 'leftArm', w: 4, h: 12, d: 4, px: 6, py: 6, pz: 0, cx: 0, cy: -4, cz: 0, swing: 0.9, limb: 'leftArm', isArm: true, armSide: 1, overlay: false },
+    { part: 'leftSleeve', w: 4.5, h: 12.5, d: 4.5, px: 6, py: 6, pz: 0, cx: 0, cy: -4, cz: 0, swing: 0.9, limb: 'leftArm', isArm: true, armSide: 1, overlay: true },
+    { part: 'head', w: 8, h: 8, d: 8, px: 0, py: 8, pz: 0, cx: 0, cy: 4, cz: 0, swing: 0, limb: 'head', isHead: true, overlay: false },
+    { part: 'hat', w: 8.9, h: 8.9, d: 8.9, px: 0, py: 8, pz: 0, cx: 0, cy: 4, cz: 0, swing: 0, limb: 'head', isHead: true, overlay: true }
   ];
 
   var BOX_FACE_CORNERS = {
@@ -694,6 +759,194 @@
     front: [0, 0, 1], back: [0, 0, -1], right: [-1, 0, 0], left: [1, 0, 0], top: [0, 1, 0], bottom: [0, -1, 0]
   };
 
+  function resolveCosmeticSpec(specOrId) {
+    if (!specOrId) return null;
+    if (typeof specOrId === 'object') return specOrId;
+    if (typeof specOrId === 'string' && globalScope.MC && globalScope.MC.Shop && typeof globalScope.MC.Shop.getVisualSpec === 'function') {
+      return globalScope.MC.Shop.getVisualSpec(specOrId);
+    }
+    return null;
+  }
+
+  function computeEmotePose(emote, t) {
+    var pose = {
+      bodyY: 0, bodyRx: 0, bodyRz: 0,
+      headRx: 0, headRy: 0,
+      rArmRx: 0, rArmRz: 0,
+      lArmRx: 0, lArmRz: 0,
+      rLegRx: 0, lLegRx: 0,
+      sitSeat: false
+    };
+    if (!emote) return pose;
+    if (emote === 'wave') {
+      pose.rArmRx = -0.35;
+      pose.rArmRz = -2.45 + Math.sin(t * 9.0) * 0.35;
+      pose.lArmRx = 0.12;
+      pose.headRy = Math.sin(t * 4.5) * 0.12;
+    } else if (emote === 'dance') {
+      var beat = Math.sin(t * 7.5);
+      pose.bodyY = Math.abs(Math.cos(t * 7.5)) * 1.4;
+      pose.bodyRz = beat * 0.14;
+      pose.rArmRx = -0.55 + beat * 0.45;
+      pose.rArmRz = -2.1 + beat * 0.35;
+      pose.lArmRx = -0.55 - beat * 0.45;
+      pose.lArmRz = 1.6 + beat * 0.4;
+      pose.rLegRx = beat * 0.55;
+      pose.lLegRx = -beat * 0.55;
+    } else if (emote === 'cheer') {
+      var hop = Math.abs(Math.sin(t * 6.0));
+      pose.bodyY = hop * 3.0;
+      pose.rArmRx = -0.25;
+      pose.rArmRz = -2.65 - hop * 0.18;
+      pose.lArmRx = -0.25;
+      pose.lArmRz = 2.65 + hop * 0.18;
+      pose.rLegRx = hop * 0.35;
+      pose.lLegRx = -hop * 0.35;
+    } else if (emote === 'sit') {
+      pose.bodyY = -3.8;
+      pose.rLegRx = -1.42;
+      pose.lLegRx = -1.42;
+      pose.rArmRx = -0.35;
+      pose.lArmRx = -0.35;
+      pose.sitSeat = true;
+    } else if (emote === 'backflip') {
+      var phase = (t * 1.15) % 1.0;
+      pose.bodyRx = -phase * Math.PI * 2;
+      pose.bodyY = Math.sin(phase * Math.PI) * 5.0;
+      pose.rLegRx = -0.95;
+      pose.lLegRx = -0.95;
+      pose.rArmRx = -0.9;
+      pose.lArmRx = -0.9;
+    } else if (emote === 'salute') {
+      pose.rArmRx = -1.95;
+      pose.rArmRz = -0.52;
+      pose.lArmRx = 0.05;
+      pose.headRx = -0.06;
+    }
+    return pose;
+  }
+
+  function buildHatVoxelBoxes(hatSpec, headY) {
+    if (!hatSpec) return [];
+    var boxes = [];
+    var p = hexToRgba(hatSpec.primaryColor || '#facc15');
+    var a = hexToRgba(hatSpec.accentColor || '#ef4444');
+    var gType = hatSpec.geometryType || 'crown';
+    var add = function (x, y, z, w, h, d, col, em) {
+      boxes.push({ x: x, y: headY + y, z: z, w: w, h: h, d: d, color: col, emissive: em || 0, attach: 'head' });
+    };
+    if (gType === 'crown') {
+      add(0, 8.6, 0, 8.8, 1.8, 8.8, p, 0.25);
+      add(-3.4, 10.3, 3.4, 1.8, 2.2, 1.8, p, 0.3);
+      add(3.4, 10.3, 3.4, 1.8, 2.2, 1.8, p, 0.3);
+      add(-3.4, 10.3, -3.4, 1.8, 2.2, 1.8, p, 0.3);
+      add(3.4, 10.3, -3.4, 1.8, 2.2, 1.8, p, 0.3);
+      add(0, 10.8, 3.5, 2.2, 3.0, 1.6, p, 0.35);
+      add(0, 9.0, 4.5, 1.8, 1.6, 0.8, a, 0.4);
+    } else if (gType === 'wizard_cone') {
+      add(0, 8.4, 0, 13.0, 1.2, 13.0, p, 0);
+      add(0, 9.6, 0, 8.4, 1.6, 8.4, a, 0.25);
+      add(0, 11.6, -0.4, 6.4, 3.2, 6.4, p, 0);
+      add(0, 14.3, -1.1, 4.2, 2.8, 4.2, p, 0);
+      add(0, 16.4, -2.0, 2.2, 2.2, 2.2, p, 0.25);
+      add(1.8, 11.8, 3.0, 1.1, 1.1, 0.6, a, 0.5);
+    } else if (gType === 'viking_helm') {
+      var band = shiftColor(p, -34);
+      add(0, 7.9, 0, 9.2, 2.6, 9.2, p, 0);
+      add(0, 9.6, 0, 7.0, 1.6, 7.0, p, 0);
+      add(0, 8.8, 0, 1.8, 3.4, 9.5, band, 0);
+      add(-5.8, 8.8, 0.3, 3.0, 1.6, 1.6, a, 0);
+      add(-7.2, 10.6, 0.6, 1.6, 3.2, 1.6, a, 0);
+      add(5.8, 8.8, 0.3, 3.0, 1.6, 1.6, a, 0);
+      add(7.2, 10.6, 0.6, 1.6, 3.2, 1.6, a, 0);
+    } else if (gType === 'halo_ring') {
+      add(0, 11.8, 3.9, 8.2, 1.1, 1.2, p, 0.75);
+      add(0, 11.8, -3.9, 8.2, 1.1, 1.2, p, 0.75);
+      add(3.9, 11.8, 0, 1.2, 1.1, 7.0, p, 0.75);
+      add(-3.9, 11.8, 0, 1.2, 1.1, 7.0, p, 0.75);
+    } else if (gType === 'top_hat') {
+      add(0, 8.4, 0, 12.0, 1.1, 12.0, p, 0);
+      add(0, 9.8, 0, 8.0, 1.6, 8.0, a, 0);
+      add(0, 13.0, 0, 7.6, 5.2, 7.6, p, 0);
+    } else if (gType === 'cat_ears') {
+      add(0, 8.3, 0, 8.8, 1.1, 2.2, p, 0.2);
+      add(-3.0, 10.2, 0.3, 2.5, 3.2, 1.6, p, 0.35);
+      add(-3.0, 10.0, 1.0, 1.4, 1.8, 0.6, a, 0.65);
+      add(3.0, 10.2, 0.3, 2.5, 3.2, 1.6, p, 0.35);
+      add(3.0, 10.0, 1.0, 1.4, 1.8, 0.6, a, 0.65);
+    } else if (gType === 'space_visor') {
+      add(0, 4.2, 0, 9.6, 9.6, 9.6, [p[0], p[1], p[2], 145], 0.1);
+      add(0, 4.5, 4.9, 7.6, 4.4, 0.7, [a[0], a[1], a[2], 225], 0.35);
+    }
+    return boxes;
+  }
+
+  function buildCapeVoxelBoxes(capeSpec, animTime) {
+    if (!capeSpec) return [];
+    var boxes = [];
+    var p = hexToRgba(capeSpec.primaryColor || '#b91c1c');
+    var a = hexToRgba(capeSpec.accentColor || '#fbbf24');
+    var dark = shiftColor(p, -45);
+    var pat = capeSpec.pattern || 'heraldic';
+    var sway = 0.16 + Math.sin((animTime || 0) * 2.8) * 0.06;
+    var add = function (lx, lyDown, lzBack, w, h, d, col, em) {
+      boxes.push({
+        lx: lx, lyDown: lyDown, lzBack: lzBack,
+        w: w, h: h, d: d, color: col, emissive: em || 0,
+        attach: 'cape', capePitch: sway
+      });
+    };
+    add(0, 8.0, 0, 9.6, 15.6, 1.0, p, 0);
+    add(0, 0.7, 0.1, 10.0, 1.4, 1.2, a, 0.15);
+    add(0, 15.2, 0.15, 9.6, 1.1, 0.9, a, 0.12);
+    if (pat === 'heraldic') {
+      add(-4.0, 8.0, 0.35, 1.0, 13.0, 0.5, a, 0.15);
+      add(4.0, 8.0, 0.35, 1.0, 13.0, 0.5, a, 0.15);
+      add(0, 8.5, 0.45, 4.8, 1.6, 0.5, a, 0.25);
+      add(-1.8, 6.8, 0.45, 1.2, 2.2, 0.5, a, 0.25);
+      add(0, 6.5, 0.45, 1.4, 2.8, 0.5, a, 0.3);
+      add(1.8, 6.8, 0.45, 1.2, 2.2, 0.5, a, 0.25);
+    } else if (pat === 'starfield') {
+      var sw = [255, 250, 220, 255];
+      add(0, 7.6, 0.45, 1.4, 4.8, 0.5, a, 0.65);
+      add(0, 7.6, 0.45, 4.4, 1.4, 0.5, a, 0.65);
+      add(0, 7.6, 0.55, 1.8, 1.8, 0.4, sw, 0.85);
+      add(-2.6, 3.6, 0.45, 1.0, 1.0, 0.4, sw, 0.75);
+      add(2.8, 4.8, 0.45, 1.0, 1.0, 0.4, a, 0.7);
+      add(-2.4, 11.4, 0.45, 1.0, 1.0, 0.4, a, 0.7);
+      add(2.5, 11.0, 0.45, 1.0, 1.0, 0.4, sw, 0.8);
+    } else if (pat === 'dragon_scales') {
+      add(-1.9, 5.4, 0.45, 2.0, 1.2, 0.5, a, 0.8);
+      add(1.9, 5.4, 0.45, 2.0, 1.2, 0.5, a, 0.8);
+      add(0, 8.8, 0.42, 6.0, 1.1, 0.5, a, 0.5);
+      add(-2.6, 10.6, 0.42, 2.2, 1.2, 0.5, a, 0.45);
+      add(2.6, 10.6, 0.42, 2.2, 1.2, 0.5, a, 0.45);
+      add(0, 12.6, 0.42, 3.4, 1.2, 0.5, a, 0.55);
+    } else if (pat === 'creeper_grid') {
+      var cr = [15, 36, 18, 255];
+      add(-1.9, 5.4, 0.45, 2.0, 2.0, 0.5, cr, 0);
+      add(1.9, 5.4, 0.45, 2.0, 2.0, 0.5, cr, 0);
+      add(0, 7.8, 0.45, 2.0, 2.4, 0.5, cr, 0);
+      add(-1.7, 9.2, 0.45, 1.5, 2.8, 0.5, cr, 0);
+      add(1.7, 9.2, 0.45, 1.5, 2.8, 0.5, cr, 0);
+    } else if (pat === 'flame_gradient') {
+      var mid = [245, 122, 20, 255];
+      add(0, 5.2, 0.45, 3.6, 3.6, 0.5, a, 0.65);
+      add(0, 9.6, 0.42, 8.4, 2.8, 0.45, mid, 0.4);
+      add(-2.6, 12.2, 0.45, 2.2, 3.6, 0.5, a, 0.6);
+      add(0, 11.8, 0.45, 2.6, 4.2, 0.5, a, 0.75);
+      add(2.6, 12.2, 0.45, 2.2, 3.6, 0.5, a, 0.6);
+    } else if (pat === 'sculk_veins') {
+      add(0, 7.6, 0.45, 3.0, 4.0, 0.5, a, 0.8);
+      add(0, 7.6, 0.55, 1.4, 2.0, 0.4, dark, 0);
+      add(-2.8, 5.0, 0.42, 2.4, 0.9, 0.45, a, 0.65);
+      add(2.8, 5.0, 0.42, 2.4, 0.9, 0.45, a, 0.65);
+      add(-2.8, 10.2, 0.42, 2.4, 0.9, 0.45, a, 0.65);
+      add(2.8, 10.2, 0.42, 2.4, 0.9, 0.45, a, 0.65);
+    }
+    return boxes;
+  }
+
   function projectPreview(yaw, pitch, animTime, opts) {
     opts = opts || {};
     var width = opts.width || 240;
@@ -702,11 +955,12 @@
     var showOverlay = opts.showOverlay !== false;
     var animMode = opts.animMode || 'idle';
     var t = Number(animTime) || 0;
-    var walkAmp = animMode === 'walk' ? 0.62 : 0.05;
+    var emotePose = opts.emote ? computeEmotePose(opts.emote, t) : null;
+    var walkAmp = emotePose ? 0 : (animMode === 'walk' ? 0.62 : 0.05);
     var walkFreq = animMode === 'walk' ? 5.2 : 1.8;
     var limbAngle = Math.sin(t * walkFreq) * walkAmp;
-    var headBobY = animMode === 'walk' ? Math.abs(Math.cos(t * walkFreq)) * 0.45 : Math.sin(t * 1.6) * 0.25;
-    var headYawOff = animMode === 'idle' ? Math.sin(t * 0.9) * 0.08 : 0;
+    var headBobY = emotePose ? emotePose.bodyY : (animMode === 'walk' ? Math.abs(Math.cos(t * walkFreq)) * 0.45 : Math.sin(t * 1.6) * 0.25);
+    var headYawOff = emotePose ? emotePose.headRy : (animMode === 'idle' ? Math.sin(t * 0.9) * 0.08 : 0);
 
     var cy = Math.cos(yaw || 0), sy = Math.sin(yaw || 0);
     var cp = Math.cos(pitch || 0), sp = Math.sin(pitch || 0);
@@ -715,14 +969,125 @@
     var light = [0.32, 0.74, 0.59]; // normalized key light
     var outFaces = [];
 
+    var bRx = emotePose ? emotePose.bodyRx : 0;
+    var bRz = emotePose ? emotePose.bodyRz : 0;
+    var cbRx = Math.cos(bRx), sbRx = Math.sin(bRx);
+    var cbRz = Math.cos(bRz), sbRz = Math.sin(bRz);
+
+    function toCamera(wx, wy, wz) {
+      // Optional whole-body emote rotation around torso center (0, 2, 0)
+      var tx = wx, ty = wy - 2, tz = wz;
+      if (bRz) {
+        var rzx = tx * cbRz - ty * sbRz;
+        var rzy = tx * sbRz + ty * cbRz;
+        tx = rzx; ty = rzy;
+      }
+      if (bRx) {
+        var rxy = ty * cbRx - tz * sbRx;
+        var rxz = ty * sbRx + tz * cbRx;
+        ty = rxy; tz = rxz;
+      }
+      wy = ty + 2 + headBobY;
+      wx = tx; wz = tz;
+      var ox = wx * cy + wz * sy;
+      var oz = -wx * sy + wz * cy;
+      var oy = wy * cp - oz * sp;
+      var vz = wy * sp + oz * cp;
+      var scale = focal / (camDist - vz);
+      return { x: width * 0.5 + ox * scale, y: height * 0.52 - oy * scale, z: vz };
+    }
+
+    function projectSolidBox(cx, cyPos, cz, w, h, d, colorRgba, emissive, rx, ry, rz, pivotX, pivotY, pivotZ, fixedWorld) {
+      var hx = w * 0.5, hh = h * 0.5, hd = d * 0.5;
+      var crx = Math.cos(rx || 0), srx = Math.sin(rx || 0);
+      var cry = Math.cos(ry || 0), sry = Math.sin(ry || 0);
+      var crz = Math.cos(rz || 0), srz = Math.sin(rz || 0);
+      for (var fi = 0; fi < FACE_ORDER.length; fi++) {
+        var faceName = FACE_ORDER[fi];
+        var corners = BOX_FACE_CORNERS[faceName];
+        var pts = [];
+        var depthSum = 0;
+        for (var ci = 0; ci < 4; ci++) {
+          var lx = cx + corners[ci][0] * hx;
+          var ly = cyPos + corners[ci][1] * hh;
+          var lz = cz + corners[ci][2] * hd;
+          // Z -> X -> Y local rotation around joint
+          var x0 = lx * crz - ly * srz;
+          var y0 = lx * srz + ly * crz;
+          var y1 = y0 * crx - lz * srx;
+          var z1 = y0 * srx + lz * crx;
+          var x2 = x0 * cry + z1 * sry;
+          var z2 = -x0 * sry + z1 * cry;
+          var wx = (pivotX || 0) + x2;
+          var wy = (pivotY || 0) + y1;
+          var wz = (pivotZ || 0) + z2;
+          var pt;
+          if (fixedWorld) {
+            var ox = wx * cy + wz * sy;
+            var oz = -wx * sy + wz * cy;
+            var oy = wy * cp - oz * sp;
+            var vz = wy * sp + oz * cp;
+            var sc = focal / (camDist - vz);
+            pt = { x: width * 0.5 + ox * sc, y: height * 0.52 - oy * sc, z: vz };
+          } else {
+            pt = toCamera(wx, wy, wz);
+          }
+          pts.push(pt);
+          depthSum += pt.z;
+        }
+        var cross = (pts[1].x - pts[0].x) * (pts[3].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[3].x - pts[0].x);
+        if (cross <= 0) continue;
+        var n = FACE_NORMALS[faceName];
+        var nx0 = n[0] * crz - n[1] * srz;
+        var ny0 = n[0] * srz + n[1] * crz;
+        var ny1 = ny0 * crx - n[2] * srx;
+        var nz1 = ny0 * srx + n[2] * crx;
+        var nx2 = nx0 * cry + nz1 * sry;
+        var nz2 = -nx0 * sry + nz1 * cry;
+        var nox = nx2 * cy + nz2 * sy;
+        var noz = -nx2 * sy + nz2 * cy;
+        var noy = ny1 * cp - noz * sp;
+        var nvz = ny1 * sp + noz * cp;
+        var ndl = Math.max(0, nox * light[0] + noy * light[1] + nvz * light[2]);
+        var shade = Math.min(1.18, 0.62 + ndl * 0.42 + (emissive || 0) * 0.35);
+        outFaces.push({
+          part: 'cosmetic',
+          face: faceName,
+          isOverlay: true,
+          solidColor: colorRgba,
+          quad: pts,
+          depth: depthSum * 0.25 + 0.12,
+          shade: shade
+        });
+      }
+    }
+
+    // Optional grass block seat for Sit emote
+    if (emotePose && emotePose.sitSeat) {
+      projectSolidBox(0, -11.6, 0, 12, 6.4, 12, [125, 89, 60, 255], 0, 0, 0, 0, 0, 0, 0, true);
+      projectSolidBox(0, -7.8, 0, 12.1, 1.6, 12.1, [93, 160, 56, 255], 0, 0, 0, 0, 0, 0, 0, true);
+    }
+
+    var isSlim = (opts.armModel || storeState.armModel) === 'slim';
     for (var bi = 0; bi < PREVIEW_BOXES.length; bi++) {
       var b = PREVIEW_BOXES[bi];
       if (b.overlay && !showOverlay) continue;
       var rx = b.swing ? limbAngle * b.swing : 0;
-      var crx = Math.cos(rx), srx = Math.sin(rx);
+      var rz = 0;
       var hy = b.isHead ? headYawOff : 0;
+      if (emotePose) {
+        if (b.limb === 'rightArm') { rx = emotePose.rArmRx; rz = emotePose.rArmRz; }
+        else if (b.limb === 'leftArm') { rx = emotePose.lArmRx; rz = emotePose.lArmRz; }
+        else if (b.limb === 'rightLeg') { rx = emotePose.rLegRx; }
+        else if (b.limb === 'leftLeg') { rx = emotePose.lLegRx; }
+        else if (b.limb === 'head') { rx = emotePose.headRx; hy = emotePose.headRy; }
+      }
+      var crx = Math.cos(rx), srx = Math.sin(rx);
+      var crz = Math.cos(rz), srz = Math.sin(rz);
       var chy = Math.cos(hy), shy = Math.sin(hy);
-      var hx = b.w * 0.5, hh = b.h * 0.5, hd = b.d * 0.5;
+      var bw = (b.isArm && isSlim) ? (b.w - 1) : b.w;
+      var bpx = (b.isArm && isSlim) ? (b.armSide * 5.5) : b.px;
+      var hx = bw * 0.5, hh = b.h * 0.5, hd = b.d * 0.5;
       var uvFaces = UV_REGIONS[b.part].faces;
 
       for (var fi = 0; fi < FACE_ORDER.length; fi++) {
@@ -735,25 +1100,17 @@
           var lx = b.cx + corners[ci][0] * hx;
           var ly = b.cy + corners[ci][1] * hh;
           var lz = b.cz + corners[ci][2] * hd;
-          // Limb X swing around joint
-          var y1 = ly * crx - lz * srx;
-          var z1 = ly * srx + lz * crx;
+          // Limb Z abduction then X swing around joint
+          var x0 = lx * crz - ly * srz;
+          var y0 = lx * srz + ly * crz;
+          var y1 = y0 * crx - lz * srx;
+          var z1 = y0 * srx + lz * crx;
           // Head subtle Y sway
-          var x2 = lx * chy + z1 * shy;
-          var z2 = -lx * shy + z1 * chy;
-          // Translate to character space
-          var wx = b.px + x2;
-          var wy = b.py + y1 + headBobY;
-          var wz = b.pz + z2;
-          // Orbit yaw (Y) then pitch (X)
-          var ox = wx * cy + wz * sy;
-          var oz = -wx * sy + wz * cy;
-          var oy = wy * cp - oz * sp;
-          var vz = wy * sp + oz * cp;
-
-          var scale = focal / (camDist - vz);
-          pts.push({ x: width * 0.5 + ox * scale, y: height * 0.52 - oy * scale, z: vz });
-          depthSum += vz;
+          var x2 = x0 * chy + z1 * shy;
+          var z2 = -x0 * shy + z1 * chy;
+          var pt = toCamera(bpx + x2, b.py + y1, b.pz + z2);
+          pts.push(pt);
+          depthSum += pt.z;
         }
 
         // 2D signed screen area backface cull (> 0 means front-facing)
@@ -762,10 +1119,12 @@
 
         // Rotate face normal for directional voxel shading
         var n = FACE_NORMALS[faceName];
-        var ny1 = n[1] * crx - n[2] * srx;
-        var nz1 = n[1] * srx + n[2] * crx;
-        var nx2 = n[0] * chy + nz1 * shy;
-        var nz2 = -n[0] * shy + nz1 * chy;
+        var nx0 = n[0] * crz - n[1] * srz;
+        var ny0 = n[0] * srz + n[1] * crz;
+        var ny1 = ny0 * crx - n[2] * srx;
+        var nz1 = ny0 * srx + n[2] * crx;
+        var nx2 = nx0 * chy + nz1 * shy;
+        var nz2 = -nx0 * shy + nz1 * chy;
         var nox = nx2 * cy + nz2 * sy;
         var noz = -nx2 * sy + nz2 * cy;
         var noy = ny1 * cp - noz * sp;
@@ -785,6 +1144,28 @@
       }
     }
 
+    // Optional 3D Cosmetics (Cape & Hat) attached to character
+    var cos = opts.cosmetics || null;
+    if (cos) {
+      var capeSpec = resolveCosmeticSpec(cos.cape);
+      if (capeSpec) {
+        var cBoxes = buildCapeVoxelBoxes(capeSpec, t);
+        for (var cbi = 0; cbi < cBoxes.length; cbi++) {
+          var cb = cBoxes[cbi];
+          projectSolidBox(cb.lx, -cb.lyDown, -cb.lzBack, cb.w, cb.h, cb.d, cb.color, cb.emissive, -cb.capePitch, 0, 0, 0, 7.6, -2.5, false);
+        }
+      }
+      var hatSpec = resolveCosmeticSpec(cos.hat);
+      if (hatSpec) {
+        var hBoxes = buildHatVoxelBoxes(hatSpec, 0);
+        var hRx = emotePose ? emotePose.headRx : 0;
+        for (var hbi = 0; hbi < hBoxes.length; hbi++) {
+          var hb = hBoxes[hbi];
+          projectSolidBox(hb.x, hb.y, hb.z, hb.w, hb.h, hb.d, hb.color, hb.emissive, hRx, headYawOff, 0, 0, 8, 0, false);
+        }
+      }
+    }
+
     outFaces.sort(function (a, b) { return a.depth - b.depth; });
     return { width: width, height: height, yaw: yaw || 0, pitch: pitch || 0, animTime: t, faces: outFaces };
   }
@@ -797,6 +1178,45 @@
     return [tx0 + (tx1 - tx0) * v, ty0 + (ty1 - ty0) * v];
   }
 
+  function drawPreviewTrailParticles(ctx, width, height, trailSpec, animTime) {
+    if (!trailSpec || !ctx) return;
+    var cols = (Array.isArray(trailSpec.colors) && trailSpec.colors.length) ? trailSpec.colors : ['#fde047', '#f59e0b', '#ffffff'];
+    var style = trailSpec.style || 'sparkle';
+    var t = Number(animTime) || 0;
+    var px = Math.max(2, Math.round(Math.min(width, height) / 68));
+    for (var i = 0; i < 9; i++) {
+      var phase = ((t * 0.55 + i * 0.111) % 1.0);
+      var angle = i * 2.399 + t * 0.7;
+      var rad = width * (0.24 + (i % 3) * 0.08);
+      var x = Math.round(width * 0.5 + Math.cos(angle) * rad);
+      var y = Math.round(height * (0.82 - phase * 0.64));
+      var col = cols[i % cols.length];
+      ctx.fillStyle = col;
+      if (style === 'music_note') {
+        ctx.fillRect(x, y, px * 2, px * 2);
+        ctx.fillRect(x + px * 2, y - px * 3, px, px * 4);
+        ctx.fillRect(x + px * 2, y - px * 3, px * 2, px);
+      } else if (style === 'sparkle' || style === 'snowflake') {
+        ctx.fillRect(x, y - px * 2, px, px * 5);
+        ctx.fillRect(x - px * 2, y, px * 5, px);
+        if (style === 'snowflake') {
+          ctx.fillRect(x - px, y - px, px, px);
+          ctx.fillRect(x + px, y + px, px, px);
+        }
+      } else if (style === 'ember') {
+        ctx.fillRect(x, y, px * 2, px * 3);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(x, y + px, px, px);
+      } else if (style === 'petal') {
+        ctx.fillRect(x, y, px * 2, px);
+        ctx.fillRect(x + px, y + px, px * 2, px);
+      } else {
+        ctx.fillRect(x, y - px, px, px * 3);
+        ctx.fillRect(x - px, y, px * 3, px);
+      }
+    }
+  }
+
   function render3DPreview(canvas, pixels, opts) {
     opts = opts || {};
     var width = (canvas && canvas.width) || opts.width || 240;
@@ -805,32 +1225,61 @@
       opts.yaw !== undefined ? opts.yaw : 0.45,
       opts.pitch !== undefined ? opts.pitch : 0.18,
       opts.animTime || 0,
-      { width: width, height: height, zoom: opts.zoom || 1, showOverlay: opts.showOverlay !== false, animMode: opts.animMode || 'idle' }
+      {
+        width: width,
+        height: height,
+        zoom: opts.zoom || 1,
+        showOverlay: opts.showOverlay !== false,
+        animMode: opts.animMode || 'idle',
+        armModel: opts.armModel,
+        cosmetics: opts.cosmetics,
+        emote: opts.emote
+      }
     );
     var ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
     if (!ctx) return proj;
+    if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = false;
     var buf = pixels || getActivePixels();
 
     ctx.clearRect(0, 0, width, height);
     if (opts.background !== 'transparent') {
-      var grad = ctx.createLinearGradient(0, 0, 0, height);
-      grad.addColorStop(0, '#121826');
-      grad.addColorStop(1, '#090d16');
-      ctx.fillStyle = grad;
+      ctx.fillStyle = '#181818';
       ctx.fillRect(0, 0, width, height);
-      // Ground shadow ellipse
-      ctx.fillStyle = 'rgba(0,0,0,0.38)';
-      ctx.beginPath();
-      ctx.ellipse(width * 0.5, height * 0.87, width * 0.22 * (opts.zoom || 1), height * 0.045 * (opts.zoom || 1), 0, 0, Math.PI * 2);
-      ctx.fill();
+      // Subtle recessed pixel stone backdrop tiles
+      var tile = 16;
+      for (var tyBg = 0; tyBg < height; tyBg += tile) {
+        for (var txBg = 0; txBg < width; txBg += tile) {
+          ctx.fillStyle = (((txBg / tile) + (tyBg / tile)) & 1) ? '#1c1c22' : '#16161b';
+          ctx.fillRect(txBg, tyBg, tile, tile);
+        }
+      }
+      // Ground shadow box
+      ctx.fillStyle = 'rgba(0,0,0,0.52)';
+      ctx.fillRect(Math.round(width * 0.24), Math.round(height * 0.84), Math.round(width * 0.52), Math.round(height * 0.06));
     }
 
     var pad = 0.03;
     for (var fi = 0; fi < proj.faces.length; fi++) {
       var f = proj.faces[fi];
-      var uv = f.uv;
       var q = f.quad;
       var sh = f.shade;
+      if (f.solidColor) {
+        var sc = f.solidColor;
+        var sr = clampByte(Math.round(sc[0] * sh));
+        var sg = clampByte(Math.round(sc[1] * sh));
+        var sb = clampByte(Math.round(sc[2] * sh));
+        var sa = sc.length > 3 ? sc[3] : 255;
+        ctx.fillStyle = sa >= 250 ? ('rgb(' + sr + ',' + sg + ',' + sb + ')') : ('rgba(' + sr + ',' + sg + ',' + sb + ',' + (sa / 255).toFixed(2) + ')');
+        ctx.beginPath();
+        ctx.moveTo(q[0].x, q[0].y);
+        ctx.lineTo(q[1].x, q[1].y);
+        ctx.lineTo(q[2].x, q[2].y);
+        ctx.lineTo(q[3].x, q[3].y);
+        ctx.closePath();
+        ctx.fill();
+        continue;
+      }
+      var uv = f.uv;
       for (var ty = 0; ty < uv.h; ty++) {
         var v0 = Math.max(0, ty / uv.h - pad / uv.h);
         var v1 = Math.min(1, (ty + 1) / uv.h + pad / uv.h);
@@ -858,7 +1307,41 @@
         }
       }
     }
+
+    if (opts.cosmetics && opts.cosmetics.trail) {
+      var trailSpec = resolveCosmeticSpec(opts.cosmetics.trail);
+      if (trailSpec) drawPreviewTrailParticles(ctx, width, height, trailSpec, opts.animTime || 0);
+    }
     return proj;
+  }
+
+  function renderHeadPreviewCanvas(canvas, pixels) {
+    if (!canvas || !canvas.getContext) return;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    var w = canvas.width || 16;
+    var h = canvas.height || 16;
+    var buf = pixels || getActivePixels();
+    var cell = Math.max(1, Math.floor(Math.min(w, h) / 8));
+    var ox = Math.floor((w - cell * 8) * 0.5);
+    var oy = Math.floor((h - cell * 8) * 0.5);
+    ctx.clearRect(0, 0, w, h);
+    var hf = UV_REGIONS.head.faces.front;
+    var hatf = UV_REGIONS.hat.faces.front;
+    for (var y = 0; y < 8; y++) {
+      for (var x = 0; x < 8; x++) {
+        var bp = getPixel(buf, hf.x + x, hf.y + y);
+        if (bp[3] > 0) {
+          ctx.fillStyle = 'rgb(' + bp[0] + ',' + bp[1] + ',' + bp[2] + ')';
+          ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+        }
+        var hp = getPixel(buf, hatf.x + x, hatf.y + y);
+        if (hp[3] > 20) {
+          ctx.fillStyle = 'rgba(' + hp[0] + ',' + hp[1] + ',' + hp[2] + ',' + (hp[3] / 255).toFixed(2) + ')';
+          ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+        }
+      }
+    }
   }
 
   // ---- Wardrobe State & localStorage Persistence ----
@@ -867,9 +1350,15 @@
     activeId: 'steve',
     activeName: 'Classic Explorer',
     activeIsPreset: true,
+    armModel: 'classic',
+    hasUnsavedActivePixels: false,
     activePixels: null,
     customSkins: []
   };
+
+  function normalizeArmModel(m) {
+    return m === 'slim' ? 'slim' : 'classic';
+  }
 
   function getStorage() {
     try {
@@ -882,6 +1371,8 @@
     storeState.activeId = 'steve';
     storeState.activeName = 'Classic Explorer';
     storeState.activeIsPreset = true;
+    storeState.armModel = 'classic';
+    storeState.hasUnsavedActivePixels = false;
     storeState.activePixels = getPresetPixels('steve');
     var ls = getStorage();
     if (!ls) return;
@@ -896,24 +1387,36 @@
         });
       }
       if (parsed.activeId) {
-        var preset = PRESET_SPECS.find(function (p) { return p.id === parsed.activeId; });
-        if (preset) {
-          storeState.activeId = preset.id;
-          storeState.activeName = preset.name;
+        var foundPreset = findAnyPresetSpec(parsed.activeId);
+        if (foundPreset) {
+          storeState.activeId = foundPreset.spec.id;
+          storeState.activeName = foundPreset.spec.name;
           storeState.activeIsPreset = true;
-          storeState.activePixels = getPresetPixels(preset.id);
+          storeState.armModel = normalizeArmModel(foundPreset.spec.armModel);
+          storeState.activePixels = getPresetPixels(foundPreset.spec.id);
         } else {
           var custom = storeState.customSkins.find(function (c) { return c.id === parsed.activeId; });
           if (custom) {
             storeState.activeId = custom.id;
             storeState.activeName = custom.name;
             storeState.activeIsPreset = false;
-            storeState.activePixels = importCompactJSON(custom.data).pixels;
+            var decCustom = importCompactJSON(custom.data);
+            storeState.activePixels = decCustom.pixels;
+            storeState.armModel = normalizeArmModel(custom.armModel || (decCustom.meta && decCustom.meta.armModel));
           }
         }
       }
       if (parsed.activeCustomData) {
-        storeState.activePixels = importCompactJSON(parsed.activeCustomData).pixels;
+        var decActive = importCompactJSON(parsed.activeCustomData);
+        storeState.activePixels = decActive.pixels;
+        storeState.activeIsPreset = false;
+        storeState.hasUnsavedActivePixels = true;
+        if (parsed.activeName) storeState.activeName = String(parsed.activeName);
+        else if (decActive.meta && decActive.meta.name) storeState.activeName = String(decActive.meta.name);
+        if (decActive.meta && decActive.meta.armModel) storeState.armModel = normalizeArmModel(decActive.meta.armModel);
+      }
+      if (parsed.armModel === 'slim' || parsed.armModel === 'classic') {
+        storeState.armModel = parsed.armModel;
       }
     } catch (_e) {}
   }
@@ -925,8 +1428,17 @@
       var payload = {
         v: 1,
         activeId: storeState.activeId,
+        activeName: storeState.activeName,
+        armModel: storeState.armModel,
         custom: storeState.customSkins.slice(0, MAX_CUSTOM_SKINS)
       };
+      if (storeState.hasUnsavedActivePixels && storeState.activePixels) {
+        payload.activeCustomData = exportCompactJSON(storeState.activePixels, {
+          id: storeState.activeId,
+          name: storeState.activeName,
+          armModel: storeState.armModel
+        });
+      }
       ls.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch (_e) {}
   }
@@ -941,16 +1453,35 @@
 
   function getPresets() {
     return PRESET_SPECS.map(function (p) {
-      return { id: p.id, name: p.name, tag: p.tag, isPreset: true, primaryColor: p.shirt, accentColor: p.accent };
+      return { id: p.id, name: p.name, tag: p.tag, armModel: normalizeArmModel(p.armModel), isPreset: true, primaryColor: p.shirt, accentColor: p.accent };
+    });
+  }
+
+  function getShopPresets() {
+    return SHOP_SKIN_SPECS.map(function (p) {
+      return { id: p.id, name: p.name, tag: p.tag, armModel: normalizeArmModel(p.armModel), isPreset: true, isShop: true, primaryColor: p.shirt, accentColor: p.accent };
     });
   }
 
   function listSkins() {
     var presets = getPresets();
     var customs = storeState.customSkins.map(function (c) {
-      return { id: c.id, name: c.name, tag: 'Custom', isPreset: false, createdAt: c.createdAt, updatedAt: c.updatedAt };
+      return { id: c.id, name: c.name, tag: 'Custom', armModel: normalizeArmModel(c.armModel), isPreset: false, createdAt: c.createdAt, updatedAt: c.updatedAt };
     });
     return presets.concat(customs);
+  }
+
+  function getArmModel() {
+    return normalizeArmModel(storeState.armModel);
+  }
+
+  function setArmModel(model) {
+    var next = normalizeArmModel(model);
+    if (storeState.armModel === next) return next;
+    storeState.armModel = next;
+    persistStorage();
+    emitSkinChange('armModel');
+    return next;
   }
 
   function getActivePixels() {
@@ -963,6 +1494,7 @@
       id: storeState.activeId,
       name: storeState.activeName,
       isPreset: storeState.activeIsPreset,
+      armModel: getArmModel(),
       pixels: getActivePixels()
     };
   }
@@ -973,16 +1505,20 @@
       height: SKIN_SIZE,
       id: storeState.activeId,
       name: storeState.activeName,
+      armModel: getArmModel(),
       data: getActivePixels()
     };
   }
 
   function applyPreset(id) {
-    var spec = PRESET_SPECS.find(function (p) { return p.id === id; });
-    if (!spec) return null;
+    var found = findAnyPresetSpec(id);
+    if (!found) return null;
+    var spec = found.spec;
     storeState.activeId = spec.id;
     storeState.activeName = spec.name;
     storeState.activeIsPreset = true;
+    storeState.hasUnsavedActivePixels = false;
+    storeState.armModel = normalizeArmModel(spec.armModel);
     storeState.activePixels = getPresetPixels(spec.id);
     persistStorage();
     emitSkinChange('preset');
@@ -990,14 +1526,17 @@
   }
 
   function selectSkin(id) {
-    var preset = PRESET_SPECS.find(function (p) { return p.id === id; });
-    if (preset) return applyPreset(id);
+    var foundPreset = findAnyPresetSpec(id);
+    if (foundPreset) return applyPreset(id);
     var custom = storeState.customSkins.find(function (c) { return c.id === id; });
     if (!custom) return null;
     storeState.activeId = custom.id;
     storeState.activeName = custom.name;
     storeState.activeIsPreset = false;
-    storeState.activePixels = importCompactJSON(custom.data).pixels;
+    storeState.hasUnsavedActivePixels = false;
+    var dec = importCompactJSON(custom.data);
+    storeState.activePixels = dec.pixels;
+    storeState.armModel = normalizeArmModel(custom.armModel || (dec.meta && dec.meta.armModel));
     persistStorage();
     emitSkinChange('select');
     return getActiveSkin();
@@ -1006,22 +1545,27 @@
   function setSkin(data) {
     if (!data) return null;
     if (typeof data === 'string') {
-      if (PRESET_SPECS.some(function (p) { return p.id === data; }) || storeState.customSkins.some(function (c) { return c.id === data; })) {
+      if (findAnyPresetSpec(data) || storeState.customSkins.some(function (c) { return c.id === data; })) {
         return selectSkin(data);
       }
       var decoded = importCompactJSON(data);
       storeState.activePixels = decoded.pixels;
       storeState.activeId = (decoded.meta && decoded.meta.id) || 'custom_active';
       storeState.activeName = (decoded.meta && decoded.meta.name) || 'Custom Skin';
+      if (decoded.meta && decoded.meta.armModel) storeState.armModel = normalizeArmModel(decoded.meta.armModel);
       storeState.activeIsPreset = false;
+      storeState.hasUnsavedActivePixels = true;
     } else if (data instanceof Uint8ClampedArray || ArrayBuffer.isView(data) || Array.isArray(data)) {
       storeState.activePixels = cloneBuffer(data);
       storeState.activeIsPreset = false;
+      storeState.hasUnsavedActivePixels = true;
     } else if (typeof data === 'object' && data.pixels) {
       storeState.activePixels = cloneBuffer(data.pixels);
       if (data.id) storeState.activeId = data.id;
       if (data.name) storeState.activeName = data.name;
+      if (data.armModel) storeState.armModel = normalizeArmModel(data.armModel);
       storeState.activeIsPreset = !!data.isPreset;
+      storeState.hasUnsavedActivePixels = !storeState.activeIsPreset;
     } else {
       return null;
     }
@@ -1035,12 +1579,14 @@
     var buf = pixels ? cloneBuffer(pixels) : getActivePixels();
     var now = Date.now();
     var id = 'custom_' + now.toString(36) + '_' + Math.floor(Math.random() * 1e6).toString(36);
+    var armModel = getArmModel();
     var record = {
       id: id,
       name: cleanName,
+      armModel: armModel,
       createdAt: now,
       updatedAt: now,
-      data: exportCompactJSON(buf, { id: id, name: cleanName })
+      data: exportCompactJSON(buf, { id: id, name: cleanName, armModel: armModel })
     };
     storeState.customSkins.unshift(record);
     if (storeState.customSkins.length > MAX_CUSTOM_SKINS) {
@@ -1049,10 +1595,11 @@
     storeState.activeId = id;
     storeState.activeName = cleanName;
     storeState.activeIsPreset = false;
+    storeState.hasUnsavedActivePixels = false;
     storeState.activePixels = buf;
     persistStorage();
     emitSkinChange('save');
-    return { id: id, name: cleanName, isPreset: false, createdAt: now, updatedAt: now, pixels: cloneBuffer(buf) };
+    return { id: id, name: cleanName, armModel: armModel, isPreset: false, createdAt: now, updatedAt: now, pixels: cloneBuffer(buf) };
   }
 
   function deleteCustomSkin(id) {
@@ -1063,6 +1610,8 @@
       storeState.activeId = 'steve';
       storeState.activeName = 'Classic Explorer';
       storeState.activeIsPreset = true;
+      storeState.armModel = 'classic';
+      storeState.hasUnsavedActivePixels = false;
       storeState.activePixels = getPresetPixels('steve');
     }
     persistStorage();
@@ -1108,36 +1657,125 @@
 
   loadStorage();
 
+  function playStudioSfx(kind) {
+    try {
+      var audio = globalScope.MC && globalScope.MC.Audio;
+      if (!audio) return;
+      if (kind === 'equip' || kind === 'save') {
+        if (typeof audio.playLevelUp === 'function') { audio.playLevelUp(); return; }
+      }
+      if (typeof audio.playUiClick === 'function') audio.playUiClick();
+    } catch (_e) {}
+  }
+
+  function getShopApi() {
+    return (globalScope.MC && globalScope.MC.Shop) ? globalScope.MC.Shop : null;
+  }
+
+  function getOwnedShopSkins() {
+    var shop = getShopApi();
+    if (!shop || typeof shop.getCatalog !== 'function' || typeof shop.isOwned !== 'function') return [];
+    var items = shop.getCatalog('skin') || [];
+    var out = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it && shop.isOwned(it.id)) out.push(it);
+    }
+    return out;
+  }
+
+  function getOwnedShopCosmetics(category) {
+    var shop = getShopApi();
+    if (!shop || typeof shop.getCatalog !== 'function' || typeof shop.isOwned !== 'function') return [];
+    var items = shop.getCatalog(category) || [];
+    var out = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it && shop.isOwned(it.id)) out.push(it);
+    }
+    return out;
+  }
+
+  function syncShopSkinOnStudioChange(nextSkinId) {
+    var shop = getShopApi();
+    if (!shop || typeof shop.getEquipped !== 'function') return;
+    try {
+      var catalogSkins = typeof shop.getCatalog === 'function' ? (shop.getCatalog('skin') || []) : [];
+      var matched = null;
+      for (var i = 0; i < catalogSkins.length; i++) {
+        if (catalogSkins[i].skinId === nextSkinId) { matched = catalogSkins[i]; break; }
+      }
+      var eq = shop.getEquipped();
+      if (matched && typeof shop.isOwned === 'function' && shop.isOwned(matched.id)) {
+        if (eq.skin !== matched.id && typeof shop.equip === 'function') {
+          shop.equip(matched.id);
+        }
+      } else if (eq && eq.skin && typeof shop.unequip === 'function') {
+        shop.unequip('skin');
+      }
+    } catch (_e) {}
+  }
+
   // ---- Self-Contained Modal UI (mount) ----
   var SWATCHES = ['#1a1e28', '#ffffff', '#c89b74', '#e6b898', '#6b4423', '#d94848', '#e88a38', '#f2c14e', '#4cb848', '#1fa6b8', '#3857c8', '#8f4dff', '#ff2a85', '#9ea6b2'];
 
+  var RARITY_COLORS = {
+    common: '#ffffff',
+    rare: '#55ffff',
+    epic: '#ff55ff',
+    legendary: '#ffaa00'
+  };
+
   var STUDIO_CSS = [
-    '.ox-skin-studio{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e8eef8;background:rgba(11,16,28,0.92);backdrop-filter:blur(14px);border:1px solid rgba(148,180,255,0.22);border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,0.6);display:flex;flex-direction:column;gap:12px;padding:14px;box-sizing:border-box;max-width:1040px;width:100%;user-select:none}',
-    '.ox-ss-hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid rgba(255,255,255,0.09);padding-bottom:10px}',
-    '.ox-ss-title{font-weight:700;font-size:15px;letter-spacing:0.3px;color:#8ef6c2}',
-    '.ox-ss-hdr-acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
-    '.ox-ss-input{background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.16);border-radius:7px;color:#fff;padding:5px 9px;font-size:12px;width:150px}',
-    '.ox-ss-btn{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.14);color:#e6edf7;border-radius:7px;padding:5px 9px;font-size:12px;cursor:pointer;transition:background .15s}',
-    '.ox-ss-btn:hover{background:rgba(255,255,255,0.16)}',
-    '.ox-ss-btn.active{background:rgba(46,230,138,0.24);border-color:#2ee68a;color:#a8ffd5}',
-    '.ox-ss-btn.primary{background:#1c9c62;border-color:#2ee68a;color:#fff;font-weight:600}',
-    '.ox-ss-btn.danger{background:rgba(220,56,72,0.22);border-color:rgba(255,95,110,0.45);color:#ffb3bc}',
-    '.ox-ss-body{display:grid;grid-template-columns:220px 1fr 250px;gap:12px;align-items:start}',
-    '@media(max-width:860px){.ox-ss-body{grid-template-columns:1fr}}',
-    '.ox-ss-panel{background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}',
-    '.ox-ss-lbl{font-size:11px;text-transform:uppercase;letter-spacing:0.7px;color:#93a4c3;font-weight:600}',
-    '.ox-ss-grid{display:flex;flex-wrap:wrap;gap:4px}',
-    '.ox-ss-chip{font-size:11px;padding:4px 7px;border-radius:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:#d8e3f5;cursor:pointer}',
-    '.ox-ss-chip.active{background:rgba(46,230,138,0.2);border-color:#2ee68a;color:#fff}',
-    '.ox-ss-swatches{display:flex;flex-wrap:wrap;gap:4px;align-items:center}',
-    '.ox-ss-sw{width:18px;height:18px;border-radius:4px;border:1px solid rgba(255,255,255,0.3);cursor:pointer;padding:0}',
-    '.ox-ss-sw.active{outline:2px solid #2ee68a;outline-offset:1px}',
-    '.ox-ss-canvas-wrap{display:flex;justify-content:center;align-items:center;background:#090d16;border-radius:8px;padding:8px;border:1px solid rgba(255,255,255,0.1)}',
-    '.ox-ss-2d{image-rendering:pixelated;cursor:crosshair;max-width:100%}',
-    '.ox-ss-3d{cursor:grab;border-radius:8px;width:100%;height:auto;display:block}',
-    '.ox-ss-wardrobe{display:flex;flex-direction:column;gap:4px;max-height:135px;overflow-y:auto}',
-    '.ox-ss-wrow{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,0.05);font-size:12px}',
-    '.ox-ss-wname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;cursor:pointer}'
+    '.ox-skin-studio{font-family:\'Minecraft\',monospace;color:#404040;background:#c6c6c6;border:2px solid #000000;box-shadow:inset 3px 3px 0 #ffffff,inset -3px -3px 0 #555555;display:flex;flex-direction:column;gap:8px;padding:10px 12px;box-sizing:border-box;max-width:1100px;width:min(1100px,96vw);max-height:calc(100vh - 24px);overflow:hidden;user-select:none}',
+    '.ox-skin-studio *{border-radius:0!important;box-sizing:border-box}',
+    '.ox-ss-hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;border-bottom:2px solid #8b8b8b;padding-bottom:7px;flex-shrink:0}',
+    '.ox-ss-title{font-weight:normal;font-size:16px;color:#404040;text-shadow:none}',
+    '.ox-ss-hdr-acts{display:flex;flex-wrap:wrap;gap:5px;align-items:center}',
+    '.ox-ss-input{background:#000000;border:2px solid #a0a0a0;color:#ffffff;padding:4px 7px;font-family:\'Minecraft\',monospace;font-size:12px;width:148px;outline:none}',
+    '.ox-ss-input:focus{border-color:#ffffff}',
+    '.ox-ss-btn{background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;border:2px solid #000000;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.34),inset -2px -3px 0 rgba(0,0,0,0.44);color:#e0e0e0;text-shadow:2px 2px 0 #3f3f3f;padding:4px 9px;font-family:\'Minecraft\',monospace;font-size:12px;cursor:pointer}',
+    '.ox-ss-btn:hover{background-color:#7b86bc;background-image:var(--mc-tex-btn-hover);color:#ffffa0;text-shadow:2px 2px 0 #3f3f28}',
+    '.ox-ss-btn.active{background-color:#7b86bc;background-image:var(--mc-tex-btn-hover);border-color:#ffffff;color:#ffffa0}',
+    '.ox-ss-btn.primary{color:#55ff55;text-shadow:2px 2px 0 #153f15}',
+    '.ox-ss-btn.gold{color:#ffff55;text-shadow:2px 2px 0 #3f3f00}',
+    '.ox-ss-btn.danger{color:#ff8080;text-shadow:2px 2px 0 #3f1515}',
+    '.ox-ss-body{display:grid;grid-template-columns:256px minmax(300px,1fr) 276px;gap:8px;align-items:stretch;flex:1;min-height:0;overflow-y:auto}',
+    '@media(max-width:920px){.ox-ss-body{grid-template-columns:1fr}}',
+    '.ox-ss-panel{background:#a8a8a8;border:2px solid #555555;box-shadow:inset 2px 2px 0 #d8d8d8,inset -2px -2px 0 #707070;padding:8px;display:flex;flex-direction:column;gap:6px;color:#404040;min-height:0;overflow-y:auto}',
+    '.ox-ss-lbl{font-size:11px;color:#303030;font-weight:normal;text-shadow:none;display:flex;align-items:center;justify-content:space-between;gap:6px}',
+    '.ox-ss-grid{display:flex;flex-wrap:wrap;gap:3px}',
+    '.ox-ss-presets{display:flex;flex-wrap:wrap;gap:3px;max-height:108px;overflow-y:auto;padding:4px;background:#8b8b8b;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff}',
+    '.ox-ss-owned-list{display:flex;flex-direction:column;gap:4px;max-height:152px;overflow-y:auto;padding:4px;background:#787878;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff}',
+    '.ox-ss-owned-row{display:flex;align-items:center;gap:6px;padding:4px 5px;background:#555555;border:2px solid #000000;box-shadow:inset 2px 2px 0 #7a7a7a,inset -2px -2px 0 #303030;color:#ffffff;text-shadow:1px 1px 0 #000000;cursor:pointer;text-align:left;width:100%;font-family:\'Minecraft\',monospace}',
+    '.ox-ss-owned-row:hover{background:#6b76a8;color:#ffffa0}',
+    '.ox-ss-owned-row.active{background:#1f4d1f;border-color:#55ff55;box-shadow:inset 2px 2px 0 #55aa55,inset -2px -2px 0 #102a10}',
+    '.ox-ss-head-thumb{width:24px;height:24px;flex-shrink:0;background:#1a1a1a;border:2px solid #000000;image-rendering:pixelated;display:block}',
+    '.ox-ss-owned-meta{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}',
+    '.ox-ss-owned-name{font-size:11px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.ox-ss-owned-sub{display:flex;align-items:center;gap:4px;font-size:10px}',
+    '.ox-ss-eq-badge{background:#123d12;border:1px solid #000000;color:#55ff55;padding:0 4px;font-size:9px;text-shadow:1px 1px 0 #000000}',
+    '.ox-ss-empty-box{display:flex;flex-direction:column;gap:5px;padding:6px;background:#555555;border:2px solid #000000;color:#e0e0e0;font-size:11px;text-shadow:1px 1px 0 #000000}',
+    '.ox-ss-chip{font-family:\'Minecraft\',monospace;font-size:11px;padding:3px 6px;background:#8b8b8b;border:2px solid #000000;box-shadow:inset 2px 2px 0 #b4b4b4,inset -2px -2px 0 #555555;color:#ffffff;text-shadow:2px 2px 0 #3f3f3f;cursor:pointer}',
+    '.ox-ss-chip:hover{background:#7b86bc;color:#ffffa0}',
+    '.ox-ss-chip.active{background:#c6c6c6;box-shadow:inset 2px 2px 0 #ffffff,inset -2px -2px 0 #555555;color:#404040;text-shadow:none}',
+    '.ox-ss-swatches{display:flex;flex-wrap:wrap;gap:3px;align-items:center;padding:5px;background:#8b8b8b;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff}',
+    '.ox-ss-sw{width:19px;height:19px;border:2px solid #000000;cursor:pointer;padding:0}',
+    '.ox-ss-sw.active{outline:2px solid #ffffff;outline-offset:1px}',
+    '.ox-ss-canvas-wrap{display:flex;justify-content:center;align-items:center;background:#181818;padding:6px;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff}',
+    '.ox-ss-2d{image-rendering:pixelated;cursor:crosshair;max-width:100%;height:auto}',
+    '.ox-ss-3d{image-rendering:pixelated;cursor:grab;width:100%;height:auto;display:block;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff}',
+    '.ox-ss-wardrobe{display:flex;flex-direction:column;gap:3px;max-height:82px;overflow-y:auto;padding:4px;background:#8b8b8b;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff}',
+    '.ox-ss-wrow{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:3px 5px;background:#c6c6c6;border:2px solid #000000;color:#404040;font-size:11px}',
+    '.ox-ss-wname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;cursor:pointer}',
+    '.ox-ss-cos-tabs{display:flex;gap:3px}',
+    '.ox-ss-cos-tab{flex:1;font-family:\'Minecraft\',monospace;font-size:10px;padding:3px 4px;background:#8b8b8b;border:2px solid #000000;color:#ffffff;text-shadow:1px 1px 0 #3f3f3f;cursor:pointer;text-align:center}',
+    '.ox-ss-cos-tab.active{background:#c6c6c6;color:#404040;text-shadow:none;box-shadow:inset 2px 2px 0 #ffffff}',
+    '.ox-ss-cos-list{display:flex;flex-wrap:wrap;gap:4px;max-height:110px;overflow-y:auto;padding:4px;background:#787878;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff}',
+    '.ox-ss-cos-item{display:inline-flex;align-items:center;gap:4px;padding:3px 6px;background:#555555;border:2px solid #000000;color:#ffffff;font-family:\'Minecraft\',monospace;font-size:10px;text-shadow:1px 1px 0 #000000;cursor:pointer}',
+    '.ox-ss-cos-item:hover{background:#6b76a8;color:#ffffa0}',
+    '.ox-ss-cos-item.active{background:#1f4d1f;border-color:#55ff55;color:#aaffaa}',
+    '.ox-ss-cos-dot{width:10px;height:10px;border:1px solid #000000;display:inline-block;flex-shrink:0}'
   ].join('');
 
   function mount(containerEl, options) {
@@ -1150,6 +1788,7 @@
     var ui = {
       part: 'head', face: 'front',
       yaw: 0.48, pitch: 0.16, zoom: 1, animMode: 'idle', showOverlay: true,
+      cosTab: 'cape', previewEmote: null,
       animTime: 0, dragging3d: false, lastX: 0, lastY: 0, painting: false,
       hoverCell: null, skinName: storeState.activeName || 'Custom Skin', mounted: true, rafId: 0
     };
@@ -1167,9 +1806,9 @@
       return n;
     }
 
-    // Header
+    // Header (keep [0]=style, [1]=hdr, hdr[1]=hdrActs for unit test compatibility)
     var hdr = el('div', 'ox-ss-hdr');
-    hdr.appendChild(el('div', 'ox-ss-title', '3D Skin Studio & Wardrobe'));
+    hdr.appendChild(el('div', 'ox-ss-title', '3D Skin Studio & Dressing Room'));
     var hdrActs = el('div', 'ox-ss-hdr-acts');
     var nameInput = el('input', 'ox-ss-input');
     nameInput.type = 'text';
@@ -1180,6 +1819,11 @@
     hdrActs.appendChild(nameInput);
     hdrActs.appendChild(btnSave);
     hdrActs.appendChild(btnEquip);
+    var btnMarket = null;
+    if (typeof options.onOpenShop === 'function') {
+      btnMarket = el('button', 'ox-ss-btn gold', 'Voxel Market');
+      hdrActs.appendChild(btnMarket);
+    }
     var btnPublish = null;
     if (typeof options.onPublish === 'function') {
       btnPublish = el('button', 'ox-ss-btn', 'Publish');
@@ -1196,17 +1840,25 @@
     // Body 3-column layout
     var body = el('div', 'ox-ss-body');
 
-    // Left: Presets & Wardrobe
+    // Left: Purchased Skins + Starter Skins + Body Part + Custom Wardrobe
     var leftCol = el('div', 'ox-ss-panel');
+
+    var ownedSkinsLbl = el('div', 'ox-ss-lbl', 'Purchased Skins (0)');
+    leftCol.appendChild(ownedSkinsLbl);
+    var ownedSkinsList = el('div', 'ox-ss-owned-list');
+    leftCol.appendChild(ownedSkinsList);
+
+    leftCol.appendChild(el('div', 'ox-ss-lbl', 'Starter Skins (12)'));
+    var presetGrid = el('div', 'ox-ss-presets');
+    leftCol.appendChild(presetGrid);
+
     leftCol.appendChild(el('div', 'ox-ss-lbl', 'Body Part'));
     var partGrid = el('div', 'ox-ss-grid');
     leftCol.appendChild(partGrid);
     leftCol.appendChild(el('div', 'ox-ss-lbl', 'Face'));
     var faceGrid = el('div', 'ox-ss-grid');
     leftCol.appendChild(faceGrid);
-    leftCol.appendChild(el('div', 'ox-ss-lbl', 'Starter Skins (12)'));
-    var presetGrid = el('div', 'ox-ss-grid');
-    leftCol.appendChild(presetGrid);
+
     leftCol.appendChild(el('div', 'ox-ss-lbl', 'Custom Wardrobe'));
     var wardrobeList = el('div', 'ox-ss-wardrobe');
     leftCol.appendChild(wardrobeList);
@@ -1218,7 +1870,7 @@
     var toolBtns = {};
     toolDefs.forEach(function (td) {
       var b = el('button', 'ox-ss-btn', td[1]);
-      b.onclick = function () { editor.setTool(td[0]); syncButtons(); };
+      b.onclick = function () { playStudioSfx('click'); editor.setTool(td[0]); syncButtons(); };
       toolBtns[td[0]] = b;
       toolRow.appendChild(b);
     });
@@ -1234,13 +1886,13 @@
     var colorInput = el('input');
     colorInput.type = 'color';
     colorInput.value = editor.getState().color;
-    colorInput.style.width = '26px'; colorInput.style.height = '22px'; colorInput.style.border = 'none'; colorInput.style.background = 'none';
+    colorInput.style.width = '24px'; colorInput.style.height = '20px'; colorInput.style.border = 'none'; colorInput.style.background = 'none';
     colorRow.appendChild(colorInput);
     var swBtns = SWATCHES.map(function (hex) {
       var sb = el('button', 'ox-ss-sw');
       sb.style.background = hex;
       sb.title = hex;
-      sb.onclick = function () { editor.setColor(hex); colorInput.value = hex; syncButtons(); };
+      sb.onclick = function () { playStudioSfx('click'); editor.setColor(hex); colorInput.value = hex; syncButtons(); };
       colorRow.appendChild(sb);
       return { hex: hex, el: sb };
     });
@@ -1248,7 +1900,7 @@
 
     var canvas2dWrap = el('div', 'ox-ss-canvas-wrap');
     var canvas2d = el('canvas', 'ox-ss-2d');
-    canvas2d.width = 256; canvas2d.height = 256;
+    canvas2d.width = 240; canvas2d.height = 240;
     canvas2dWrap.appendChild(canvas2d);
     midCol.appendChild(canvas2dWrap);
 
@@ -1260,20 +1912,28 @@
     ioRow.appendChild(btnExpPng); ioRow.appendChild(btnImpPng); ioRow.appendChild(fileInput);
     midCol.appendChild(ioRow);
 
-    // Right: 3D Preview
+    // Right: 3D Preview + Equipped Cosmetics Dressing Room
     var rightCol = el('div', 'ox-ss-panel');
     rightCol.appendChild(el('div', 'ox-ss-lbl', '3D Preview (Drag to Orbit)'));
     var canvas3d = el('canvas', 'ox-ss-3d');
-    canvas3d.width = 230; canvas3d.height = 290;
+    canvas3d.width = 240; canvas3d.height = 236;
     rightCol.appendChild(canvas3d);
     var pActs = el('div', 'ox-ss-grid');
     var btnAnim = el('button', 'ox-ss-btn', 'Idle');
     var btnOverlay = el('button', 'ox-ss-btn active', 'Overlay');
+    var btnArmModel = el('button', 'ox-ss-btn', getArmModel() === 'slim' ? 'Slim 3px' : 'Classic 4px');
     var btnZoomIn = el('button', 'ox-ss-btn', '+');
     var btnZoomOut = el('button', 'ox-ss-btn', '-');
     var btnResetView = el('button', 'ox-ss-btn', 'Reset');
-    [btnAnim, btnOverlay, btnZoomIn, btnZoomOut, btnResetView].forEach(function (b) { pActs.appendChild(b); });
+    [btnAnim, btnOverlay, btnArmModel, btnZoomIn, btnZoomOut, btnResetView].forEach(function (b) { pActs.appendChild(b); });
     rightCol.appendChild(pActs);
+
+    // Equipped Cosmetics Wardrobe strip
+    rightCol.appendChild(el('div', 'ox-ss-lbl', 'Equipped Cosmetics'));
+    var cosTabsRow = el('div', 'ox-ss-cos-tabs');
+    rightCol.appendChild(cosTabsRow);
+    var cosListEl = el('div', 'ox-ss-cos-list');
+    rightCol.appendChild(cosListEl);
 
     body.appendChild(leftCol);
     body.appendChild(midCol);
@@ -1311,10 +1971,24 @@
       }
     }
 
+    function getEquippedCosmeticsForPreview() {
+      var shop = getShopApi();
+      if (!shop || typeof shop.getEquipped !== 'function') return null;
+      var eq = shop.getEquipped();
+      if (!eq || !eq.specs) return null;
+      return {
+        cape: eq.specs.cape || null,
+        hat: eq.specs.hat || null,
+        trail: eq.specs.trail || null
+      };
+    }
+
     function draw3D() {
       render3DPreview(canvas3d, editor.getPixels(), {
         yaw: ui.yaw, pitch: ui.pitch, zoom: ui.zoom, animTime: ui.animTime,
-        animMode: ui.animMode, showOverlay: ui.showOverlay
+        animMode: ui.animMode, showOverlay: ui.showOverlay, armModel: getArmModel(),
+        cosmetics: getEquippedCosmeticsForPreview(),
+        emote: ui.previewEmote
       });
     }
 
@@ -1333,34 +2007,195 @@
       btnAnim.textContent = ui.animMode === 'walk' ? 'Walk' : 'Idle';
       btnAnim.className = 'ox-ss-btn' + (ui.animMode === 'walk' ? ' active' : '');
       btnOverlay.className = 'ox-ss-btn' + (ui.showOverlay ? ' active' : '');
+      var isSlim = getArmModel() === 'slim';
+      btnArmModel.textContent = isSlim ? 'Slim 3px' : 'Classic 4px';
+      btnArmModel.className = 'ox-ss-btn' + (isSlim ? ' active' : '');
+    }
+
+    function rebuildCosmeticsStrip() {
+      cosTabsRow.innerHTML = '';
+      cosListEl.innerHTML = '';
+      var tabDefs = [
+        ['cape', 'Capes'],
+        ['hat', 'Hats'],
+        ['trail', 'Trails'],
+        ['emote', 'Emotes']
+      ];
+      tabDefs.forEach(function (td) {
+        var b = el('button', 'ox-ss-cos-tab' + (ui.cosTab === td[0] ? ' active' : ''), td[1]);
+        b.onclick = function () {
+          playStudioSfx('click');
+          ui.cosTab = td[0];
+          if (td[0] === 'cape') ui.yaw = 2.65;
+          else if (td[0] === 'hat' || td[0] === 'emote') ui.yaw = 0.45;
+          rebuildCosmeticsStrip();
+          draw3D();
+        };
+        cosTabsRow.appendChild(b);
+      });
+
+      var shop = getShopApi();
+      var eq = (shop && typeof shop.getEquipped === 'function') ? shop.getEquipped() : null;
+      var owned = getOwnedShopCosmetics(ui.cosTab);
+
+      if (ui.cosTab !== 'emote') {
+        var isNone = !eq || !eq[ui.cosTab];
+        var noneBtn = el('button', 'ox-ss-cos-item' + (isNone ? ' active' : ''), 'None');
+        noneBtn.onclick = function () {
+          playStudioSfx('click');
+          if (shop && typeof shop.unequip === 'function') shop.unequip(ui.cosTab);
+          rebuildCosmeticsStrip();
+          draw3D();
+        };
+        cosListEl.appendChild(noneBtn);
+      } else {
+        var stopEmoteBtn = el('button', 'ox-ss-cos-item' + (!ui.previewEmote ? ' active' : ''), 'Idle Pose');
+        stopEmoteBtn.onclick = function () {
+          playStudioSfx('click');
+          ui.previewEmote = null;
+          rebuildCosmeticsStrip();
+          draw3D();
+        };
+        cosListEl.appendChild(stopEmoteBtn);
+      }
+
+      if (!owned.length) {
+        var hint = el('div', 'ox-ss-empty-box');
+        hint.appendChild(el('div', '', 'No ' + ui.cosTab + 's unlocked yet.'));
+        if (typeof options.onOpenShop === 'function') {
+          var goBtn = el('button', 'ox-ss-btn gold', 'Get in Voxel Market');
+          goBtn.onclick = function () { playStudioSfx('click'); options.onOpenShop(ui.cosTab); };
+          hint.appendChild(goBtn);
+        }
+        cosListEl.appendChild(hint);
+        return;
+      }
+
+      owned.forEach(function (item) {
+        var isEquipped = false;
+        if (ui.cosTab === 'emote') {
+          isEquipped = (ui.previewEmote === item.emoteId) || (eq && Array.isArray(eq.emoteWheel) && eq.emoteWheel.indexOf(item.id) !== -1);
+        } else {
+          isEquipped = !!(eq && eq[ui.cosTab] === item.id);
+        }
+        var btn = el('button', 'ox-ss-cos-item' + (isEquipped ? ' active' : ''));
+        var dot = el('span', 'ox-ss-cos-dot');
+        dot.style.background = item.primaryColor || (item.colors && item.colors[0]) || '#fbbf24';
+        btn.appendChild(dot);
+        btn.appendChild(el('span', '', item.name));
+        btn.onclick = function () {
+          playStudioSfx('click');
+          if (ui.cosTab === 'emote') {
+            ui.previewEmote = (ui.previewEmote === item.emoteId) ? null : item.emoteId;
+            if (shop && typeof shop.equip === 'function') shop.equip(item.id);
+          } else if (shop) {
+            if (eq && eq[ui.cosTab] === item.id) {
+              if (typeof shop.unequip === 'function') shop.unequip(ui.cosTab);
+            } else if (typeof shop.equip === 'function') {
+              shop.equip(item.id);
+              if (ui.cosTab === 'cape') ui.yaw = 2.65;
+            }
+          }
+          rebuildCosmeticsStrip();
+          draw3D();
+        };
+        cosListEl.appendChild(btn);
+      });
     }
 
     function rebuildLists() {
+      // 1. Purchased Voxel Market Skins
+      var ownedShopSkins = getOwnedShopSkins();
+      var shop = getShopApi();
+      var eqShop = (shop && typeof shop.getEquipped === 'function') ? shop.getEquipped() : null;
+      ownedSkinsLbl.textContent = 'Purchased Skins (' + ownedShopSkins.length + ')';
+      ownedSkinsList.innerHTML = '';
+
+      if (!ownedShopSkins.length) {
+        var emptyBox = el('div', 'ox-ss-empty-box');
+        emptyBox.appendChild(el('div', '', 'No Market skins owned yet.'));
+        if (typeof options.onOpenShop === 'function') {
+          var shopLinkBtn = el('button', 'ox-ss-btn gold', 'Buy exclusive skins in Voxel Market');
+          shopLinkBtn.onclick = function () {
+            playStudioSfx('click');
+            options.onOpenShop('skin');
+          };
+          emptyBox.appendChild(shopLinkBtn);
+        }
+        ownedSkinsList.appendChild(emptyBox);
+      } else {
+        ownedShopSkins.forEach(function (item) {
+          var isEq = (storeState.activeId === item.skinId) || (eqShop && eqShop.skin === item.id && storeState.activeId === item.skinId);
+          var row = el('button', 'ox-ss-owned-row' + (isEq ? ' active' : ''));
+          row.type = 'button';
+
+          var thumb = el('canvas', 'ox-ss-head-thumb');
+          thumb.width = 16;
+          thumb.height = 16;
+          var px = getPresetPixels(item.skinId);
+          if (px) renderHeadPreviewCanvas(thumb, px);
+          row.appendChild(thumb);
+
+          var meta = el('div', 'ox-ss-owned-meta');
+          meta.appendChild(el('div', 'ox-ss-owned-name', item.name));
+          var sub = el('div', 'ox-ss-owned-sub');
+          var rarTag = el('span', '', String(item.rarity || 'rare').toUpperCase());
+          rarTag.style.color = RARITY_COLORS[item.rarity] || '#55ffff';
+          sub.appendChild(rarTag);
+          if (isEq) {
+            sub.appendChild(el('span', 'ox-ss-eq-badge', 'EQUIPPED'));
+          }
+          meta.appendChild(sub);
+          row.appendChild(meta);
+
+          row.onclick = function () {
+            playStudioSfx('equip');
+            var next = applyPreset(item.skinId);
+            if (next) {
+              syncShopSkinOnStudioChange(item.skinId);
+              editor.setPixels(next.pixels, true);
+              nameInput.value = next.name;
+              if (typeof options.onEquip === 'function') options.onEquip(next);
+              refresh();
+            }
+          };
+          ownedSkinsList.appendChild(row);
+        });
+      }
+
+      // 2. Body Part & Face chips
       partGrid.innerHTML = '';
       PART_ORDER.forEach(function (p) {
         var b = el('button', 'ox-ss-chip' + (ui.part === p ? ' active' : ''), UV_REGIONS[p].label);
-        b.onclick = function () { ui.part = p; rebuildLists(); draw2D(); };
+        b.onclick = function () { playStudioSfx('click'); ui.part = p; rebuildLists(); draw2D(); };
         partGrid.appendChild(b);
       });
       faceGrid.innerHTML = '';
       FACE_ORDER.forEach(function (f) {
         var b = el('button', 'ox-ss-chip' + (ui.face === f ? ' active' : ''), f);
-        b.onclick = function () { ui.face = f; rebuildLists(); draw2D(); };
+        b.onclick = function () { playStudioSfx('click'); ui.face = f; rebuildLists(); draw2D(); };
         faceGrid.appendChild(b);
       });
+
+      // 3. Starter Skins (12)
       presetGrid.innerHTML = '';
       PRESET_SPECS.forEach(function (ps) {
         var b = el('button', 'ox-ss-chip' + (storeState.activeId === ps.id ? ' active' : ''), ps.name);
         b.onclick = function () {
+          playStudioSfx('equip');
           var next = applyPreset(ps.id);
           if (next) {
+            syncShopSkinOnStudioChange(ps.id);
             editor.setPixels(next.pixels, true);
             nameInput.value = next.name;
+            if (typeof options.onEquip === 'function') options.onEquip(next);
             refresh();
           }
         };
         presetGrid.appendChild(b);
       });
+
+      // 4. Custom Wardrobe
       wardrobeList.innerHTML = '';
       if (!storeState.customSkins.length) {
         wardrobeList.appendChild(el('div', 'ox-ss-lbl', 'No custom skins saved yet'));
@@ -1369,15 +2204,25 @@
           var row = el('div', 'ox-ss-wrow');
           var nm = el('span', 'ox-ss-wname', cs.name);
           nm.onclick = function () {
+            playStudioSfx('equip');
             var next = selectSkin(cs.id);
-            if (next) { editor.setPixels(next.pixels, true); nameInput.value = next.name; refresh(); }
+            if (next) {
+              syncShopSkinOnStudioChange(cs.id);
+              editor.setPixels(next.pixels, true);
+              nameInput.value = next.name;
+              if (typeof options.onEquip === 'function') options.onEquip(next);
+              refresh();
+            }
           };
           var del = el('button', 'ox-ss-btn danger', 'x');
-          del.onclick = function () { deleteCustomSkin(cs.id); refresh(); };
+          del.onclick = function () { playStudioSfx('click'); deleteCustomSkin(cs.id); refresh(); };
           row.appendChild(nm); row.appendChild(del);
           wardrobeList.appendChild(row);
         });
       }
+
+      // 5. Dressing Room Cosmetics Strip
+      rebuildCosmeticsStrip();
     }
 
     function cellFromPointer(ev) {
@@ -1427,28 +2272,46 @@
     canvas2d.onmouseup = stopPaint;
 
     colorInput.oninput = function () { editor.setColor(colorInput.value); syncButtons(); };
-    btnSize.onclick = function () { editor.setBrushSize(editor.getState().brushSize === 1 ? 2 : 1); syncButtons(); };
-    btnMirror.onclick = function () { editor.setMirror(!editor.getState().mirror); syncButtons(); };
-    btnShadeDir.onclick = function () { editor.setShadeMode(editor.getState().shadeMode === 'darken' ? 'lighten' : 'darken'); syncButtons(); };
-    btnUndo.onclick = function () { if (editor.undo()) { syncButtons(); draw2D(); draw3D(); } };
-    btnRedo.onclick = function () { if (editor.redo()) { syncButtons(); draw2D(); draw3D(); } };
-    btnAnim.onclick = function () { ui.animMode = ui.animMode === 'idle' ? 'walk' : 'idle'; syncButtons(); draw3D(); };
-    btnOverlay.onclick = function () { ui.showOverlay = !ui.showOverlay; syncButtons(); draw3D(); };
-    btnZoomIn.onclick = function () { ui.zoom = Math.min(1.6, ui.zoom + 0.15); draw3D(); };
-    btnZoomOut.onclick = function () { ui.zoom = Math.max(0.65, ui.zoom - 0.15); draw3D(); };
-    btnResetView.onclick = function () { ui.yaw = 0.48; ui.pitch = 0.16; ui.zoom = 1; draw3D(); };
+    btnSize.onclick = function () { playStudioSfx('click'); editor.setBrushSize(editor.getState().brushSize === 1 ? 2 : 1); syncButtons(); };
+    btnMirror.onclick = function () { playStudioSfx('click'); editor.setMirror(!editor.getState().mirror); syncButtons(); };
+    btnShadeDir.onclick = function () { playStudioSfx('click'); editor.setShadeMode(editor.getState().shadeMode === 'darken' ? 'lighten' : 'darken'); syncButtons(); };
+    btnUndo.onclick = function () { playStudioSfx('click'); if (editor.undo()) { syncButtons(); draw2D(); draw3D(); } };
+    btnRedo.onclick = function () { playStudioSfx('click'); if (editor.redo()) { syncButtons(); draw2D(); draw3D(); } };
+    btnAnim.onclick = function () { playStudioSfx('click'); ui.previewEmote = null; ui.animMode = ui.animMode === 'idle' ? 'walk' : 'idle'; syncButtons(); draw3D(); };
+    btnOverlay.onclick = function () { playStudioSfx('click'); ui.showOverlay = !ui.showOverlay; syncButtons(); draw3D(); };
+    btnArmModel.onclick = function () { playStudioSfx('click'); setArmModel(getArmModel() === 'slim' ? 'classic' : 'slim'); syncButtons(); draw3D(); };
+    btnZoomIn.onclick = function () { playStudioSfx('click'); ui.zoom = Math.min(1.6, ui.zoom + 0.15); draw3D(); };
+    btnZoomOut.onclick = function () { playStudioSfx('click'); ui.zoom = Math.max(0.65, ui.zoom - 0.15); draw3D(); };
+    btnResetView.onclick = function () { playStudioSfx('click'); ui.yaw = 0.48; ui.pitch = 0.16; ui.zoom = 1; ui.previewEmote = null; draw3D(); };
 
     btnSave.onclick = function () {
+      playStudioSfx('save');
       var saved = saveCustomSkin(nameInput.value || 'Custom Skin', editor.getPixels());
+      syncShopSkinOnStudioChange(saved.id);
       rebuildLists();
       if (typeof options.onSave === 'function') options.onSave(saved);
     };
     btnEquip.onclick = function () {
-      var active = setSkin({ pixels: editor.getPixels(), name: nameInput.value || storeState.activeName, id: storeState.activeId });
+      playStudioSfx('equip');
+      var active = setSkin({
+        pixels: editor.getPixels(),
+        name: nameInput.value || storeState.activeName,
+        id: storeState.activeId,
+        armModel: getArmModel()
+      });
+      syncShopSkinOnStudioChange(active ? active.id : null);
+      rebuildLists();
       if (typeof options.onEquip === 'function') options.onEquip(active);
     };
+    if (btnMarket) {
+      btnMarket.onclick = function () {
+        playStudioSfx('click');
+        options.onOpenShop('skin');
+      };
+    }
     if (btnPublish) {
       btnPublish.onclick = function () {
+        playStudioSfx('click');
         options.onPublish({
           name: nameInput.value || storeState.activeName,
           pixels: editor.getPixels(),
@@ -1457,9 +2320,10 @@
         });
       };
     }
-    if (btnClose) btnClose.onclick = function () { options.onClose(); };
+    if (btnClose) btnClose.onclick = function () { playStudioSfx('click'); options.onClose(); };
 
     btnExpPng.onclick = function () {
+      playStudioSfx('click');
       var url = exportPNGDataUrl(editor.getPixels());
       if (doc.createElement) {
         var a = doc.createElement('a');
@@ -1468,7 +2332,7 @@
         if (a.click) a.click();
       }
     };
-    btnImpPng.onclick = function () { if (fileInput.click) fileInput.click(); };
+    btnImpPng.onclick = function () { playStudioSfx('click'); if (fileInput.click) fileInput.click(); };
     fileInput.onchange = function () {
       var file = fileInput.files && fileInput.files[0];
       if (!file || typeof FileReader === 'undefined') return;
@@ -1487,6 +2351,17 @@
       syncButtons();
       draw2D();
       draw3D();
+    }
+
+    // Live refresh if Voxel Market purchases/equips change while Skin Studio is mounted
+    var unsubShop = null;
+    var shopApi = getShopApi();
+    if (shopApi && typeof shopApi.subscribe === 'function') {
+      unsubShop = shopApi.subscribe(function () {
+        if (!ui.mounted) return;
+        rebuildLists();
+        draw3D();
+      });
     }
 
     var lastTick = Date.now();
@@ -1508,6 +2383,7 @@
       unmount: function () {
         ui.mounted = false;
         if (caf && ui.rafId) caf(ui.rafId);
+        if (unsubShop) { try { unsubShop(); } catch (_e) {} unsubShop = null; }
         if (root.parentNode) root.parentNode.removeChild(root);
       },
       refresh: refresh,
@@ -1548,7 +2424,12 @@
     // Presets & Wardrobe
     getPresetPixels: getPresetPixels,
     getPresets: getPresets,
+    getShopPresets: getShopPresets,
+    getOwnedShopSkins: getOwnedShopSkins,
+    getOwnedShopCosmetics: getOwnedShopCosmetics,
     listSkins: listSkins,
+    getArmModel: getArmModel,
+    setArmModel: setArmModel,
     getActiveSkin: getActiveSkin,
     getActivePixels: getActivePixels,
     getTextureData: getTextureData,
@@ -1563,6 +2444,7 @@
     // 3D Preview & UI
     projectPreview: projectPreview,
     render3DPreview: render3DPreview,
+    renderHeadPreviewCanvas: renderHeadPreviewCanvas,
     mount: mount
   };
 

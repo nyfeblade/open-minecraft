@@ -85,8 +85,10 @@
     return v === 0 ? 1 : v;
   }
 
-  function packLightTint(pl8, tint15) {
-    return ((tint15 & 0x7FFF) << 8) | (pl8 & 255);
+  const SUBMERGED_BIT = 0x800000;
+
+  function packLightTint(pl8, tint15, submerged) {
+    return ((submerged ? 1 : 0) << 23) | ((tint15 & 0x7FFF) << 8) | (pl8 & 255);
   }
 
   // Reusable growable typed buffers to avoid per-chunk GC churn.
@@ -760,6 +762,7 @@
     const GRASS = B.GRASS !== undefined ? B.GRASS : 1;
     const DIRT = B.DIRT !== undefined ? B.DIRT : 2;
     const BEDROCK = B.BEDROCK !== undefined ? B.BEDROCK : 11;
+    const WATER = B.WATER !== undefined ? B.WATER : 12;
     const LAVA = B.LAVA !== undefined ? B.LAVA : 13;
     const OAK_LEAVES = B.OAK_LEAVES !== undefined ? B.OAK_LEAVES : 16;
     const FURNACE = B.FURNACE !== undefined ? B.FURNACE : 29;
@@ -1057,6 +1060,25 @@
       return 2; // PLAINS
     }
 
+    const hasAtmoBlend = !!(typeof MC !== 'undefined' && MC.Atmosphere && typeof MC.Atmosphere.sampleBlendedBiomeColor === 'function');
+    function sampleBiomeWorld(wx, wz) {
+      return sampleBiome(wx - wx0, wz - wz0);
+    }
+    function sampleGrassTint15(lx, lz) {
+      const b0 = sampleBiome(lx, lz);
+      if (!hasAtmoBlend) return biomeGrassTint15[b0];
+      if (
+        sampleBiome(lx - 2, lz) === b0 &&
+        sampleBiome(lx + 2, lz) === b0 &&
+        sampleBiome(lx, lz - 2) === b0 &&
+        sampleBiome(lx, lz + 2) === b0
+      ) {
+        return biomeGrassTint15[b0];
+      }
+      const c = MC.Atmosphere.sampleBlendedBiomeColor(wx0 + lx, wz0 + lz, 'grass', sampleBiomeWorld);
+      return c ? packTintRGB555(c[0], c[1], c[2]) : biomeGrassTint15[b0];
+    }
+
     function sampleLight(lx, ly, lz) {
       if (ly >= CHUNK_Y) return 240; // sky=15, block=0
       if (ly < 0) return 0;
@@ -1274,9 +1296,9 @@
               if (id === GRASS) {
                 if (f === 0 && hasGrayGrassTop) {
                   tex = TEX_GRASS_TOP_GRAY;
-                  tint15 = biomeGrassTint15[sampleBiome(lx, lz)];
+                  tint15 = sampleGrassTint15(lx, lz);
                 } else if (f >= 2 && hasGrassSideOverlay) {
-                  tint15 = biomeGrassTint15[sampleBiome(lx, lz)];
+                  tint15 = sampleGrassTint15(lx, lz);
                 }
               } else if (id === STONE_BRICKS) {
                 const variant = (meta ? meta[idx] : 0) & 3;
@@ -1291,11 +1313,13 @@
               }
 
               computeFaceCorners(lx + nx, ly + ny, lz + nz, udx, udy, udz, vdx, vdy, vdz, minBlk);
-              // Pack into maskA (32 bits): [0..7]=tex+1, [8..15]=AO(4x2), [16..30]=tint15
+              const submerged = (nid === WATER) ? 1 : 0;
+              // Pack into maskA (32 bits): [0..7]=tex+1, [8..15]=AO(4x2), [16..30]=tint15, [31]=submerged
               maskA[rowOff + u] = (
                 ((tex + 1) & 255) |
                 (cAO[0] << 8) | (cAO[1] << 10) | (cAO[2] << 12) | (cAO[3] << 14) |
-                ((tint15 & 0x7FFF) << 16)
+                ((tint15 & 0x7FFF) << 16) |
+                (submerged << 31)
               ) >>> 0;
               maskB[rowOff + u] = (cLight[0] | (cLight[1] << 8) | (cLight[2] << 16) | (cLight[3] << 24)) >>> 0;
               anyFace = true;
@@ -1311,11 +1335,12 @@
             const a2 = AO_CURVE[(a >>> 12) & 3];
             const a3 = AO_CURVE[(a >>> 14) & 3];
             const tintShift = ((a >>> 16) & 0x7FFF) << 8;
+            const submergedShift = (a >>> 31) ? SUBMERGED_BIT : 0;
 
-            const l0 = tintShift | (b & 255);
-            const l1 = tintShift | ((b >>> 8) & 255);
-            const l2 = tintShift | ((b >>> 16) & 255);
-            const l3 = tintShift | ((b >>> 24) & 255);
+            const l0 = submergedShift | tintShift | (b & 255);
+            const l1 = submergedShift | tintShift | ((b >>> 8) & 255);
+            const l2 = submergedShift | tintShift | ((b >>> 16) & 255);
+            const l3 = submergedShift | tintShift | ((b >>> 24) & 255);
 
             pos[axis] = planeD;
             pos[uAxis] = u;     pos[vAxis] = v;     const x0 = pos[0] + wx0, y0 = pos[1], z0 = pos[2] + wz0;
@@ -1359,10 +1384,9 @@
           (f === 4 && bz1 >= 0.999) ||
           (f === 5 && bz0 <= 0.001)
         );
-        if (flush) {
-          const nid = sampleBlock(lx + face.nx, ly + face.ny, lz + face.nz, BEDROCK);
-          if (isOpaqueOccluder[nid]) continue;
-        }
+        const nid = sampleBlock(lx + face.nx, ly + face.ny, lz + face.nz, BEDROCK);
+        if (flush && isOpaqueOccluder[nid]) continue;
+        const subBit = (nid === WATER) ? SUBMERGED_BIT : 0;
         const udx = face.uAxis === 0 ? 1 : 0, udy = face.uAxis === 1 ? 1 : 0, udz = face.uAxis === 2 ? 1 : 0;
         const vdx = face.vAxis === 0 ? 1 : 0, vdy = face.vAxis === 1 ? 1 : 0, vdz = face.vAxis === 2 ? 1 : 0;
         if (flush) {
@@ -1388,7 +1412,7 @@
           uMin, uMax, vTop, vBot,
           tex,
           AO_CURVE[cAO[0]], AO_CURVE[cAO[1]], AO_CURVE[cAO[2]], AO_CURVE[cAO[3]],
-          cLight[0], cLight[1], cLight[2], cLight[3]
+          subBit | cLight[0], subBit | cLight[1], subBit | cLight[2], subBit | cLight[3]
         );
       }
     }
@@ -1702,13 +1726,14 @@
                 const tex = faceTexTable[id * 6 + f];
                 const vTop = f >= 2 ? (topHalf ? 0.0 : 0.5) : 0.0;
                 const vBot = f >= 2 ? (topHalf ? 0.5 : 1.0) : 1.0;
+                const subBit = (nid === WATER) ? SUBMERGED_BIT : 0;
                 emitBoxFace9(
                   solidVBuf, solidIBuf, f,
                   wx, sy0, wz, wx + 1.0, sy1, wz + 1.0,
                   0.0, 1.0, vTop, vBot,
                   tex,
                   AO_CURVE[cAO[0]], AO_CURVE[cAO[1]], AO_CURVE[cAO[2]], AO_CURVE[cAO[3]],
-                  cLight[0], cLight[1], cLight[2], cLight[3]
+                  subBit | cLight[0], subBit | cLight[1], subBit | cLight[2], subBit | cLight[3]
                 );
               }
               continue;
@@ -2925,16 +2950,17 @@
                   : (useAcaciaTint
                     ? TEX_ACACIA_LEAVES_GRAY
                     : (isCherryLeaves ? TEX_CHERRY_LEAVES : faceTexTable[id * 6 + f])));
+              const subBit = (nid === WATER) ? SUBMERGED_BIT : 0;
               emitBoxFace9(
                 cutoutVBuf, cutoutIBuf, f,
                 wx, wy, wz, wx + 1, wy + 1, wz + 1,
                 0.0, 1.0, 0.0, 1.0,
                 tex,
                 AO_CURVE[cAO[0]], AO_CURVE[cAO[1]], AO_CURVE[cAO[2]], AO_CURVE[cAO[3]],
-                leafTintShift | cLight[0],
-                leafTintShift | cLight[1],
-                leafTintShift | cLight[2],
-                leafTintShift | cLight[3]
+                subBit | leafTintShift | cLight[0],
+                subBit | leafTintShift | cLight[1],
+                subBit | leafTintShift | cLight[2],
+                subBit | leafTintShift | cLight[3]
               );
             }
           }
@@ -3151,6 +3177,7 @@
 
   MC.Mesher = {
     AO_CURVE: AO_CURVE,
+    SUBMERGED_BIT: SUBMERGED_BIT,
     smoothLighting: true,
     packTintRGB555: packTintRGB555,
     buildChunkMesh: buildChunkMesh,

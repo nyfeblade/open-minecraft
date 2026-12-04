@@ -1548,11 +1548,15 @@
       } catch (_) {}
     }
 
-    function playXpOrb(dest) {
+    function playXpOrb(dest, pitchMul) {
       var c = readySfx(); if (!c) return;
-      if (playSampleBuffer(c, 'xp_orb', { gain: 0.80, jitterMin: 0.85, jitterMax: 1.20, dest: dest })) return;
+      var hasPitch = (typeof pitchMul === 'number' && isFinite(pitchMul) && pitchMul > 0);
+      var pm = hasPitch ? Math.max(0.55, Math.min(2.2, pitchMul)) : 0;
+      if (playSampleBuffer(c, 'xp_orb', hasPitch
+        ? { gain: 0.80, rate: pm, pitchJitter: false, dest: dest }
+        : { gain: 0.80, jitterMin: 0.85, jitterMax: 1.20, dest: dest })) return;
       try {
-        var base = 1320 * rand(0.84, 1.24);
+        var base = 1320 * (hasPitch ? pm : rand(0.84, 1.24));
         playTone(c, { type: 'sine', freqStart: base, freqEnd: base * 1.18, duration: 0.14, attack: 0.003, gain: 0.20, dest: dest });
         playTone(c, { type: 'triangle', freqStart: base * 1.5, freqEnd: base * 1.72, duration: 0.11, delay: 0.012, attack: 0.003, gain: 0.09, dest: dest });
       } catch (_) {}
@@ -3115,6 +3119,7 @@
       playSplash: playSplash,
       playSwim: playSwim,
       playClick: playClick,
+      playUiClick: playClick,
       playRedstoneClick: playRedstoneClick,
       playHoeTill: playHoeTill,
       playBoatPaddle: playBoatPaddle,

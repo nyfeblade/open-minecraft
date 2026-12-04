@@ -50,10 +50,10 @@
   });
 
   var RARITY_META = Object.freeze({
-    common: Object.freeze({ id: 'common', label: 'Common', color: '#94a3b8', bg: 'rgba(148,163,184,0.16)' }),
-    rare: Object.freeze({ id: 'rare', label: 'Rare', color: '#38bdf8', bg: 'rgba(56,189,248,0.16)' }),
-    epic: Object.freeze({ id: 'epic', label: 'Epic', color: '#c084fc', bg: 'rgba(192,132,252,0.18)' }),
-    legendary: Object.freeze({ id: 'legendary', label: 'Legendary', color: '#fbbf24', bg: 'rgba(251,191,36,0.20)' })
+    common: Object.freeze({ id: 'common', label: 'Common', color: '#ffffff', bg: '#2b2b2b' }),
+    rare: Object.freeze({ id: 'rare', label: 'Rare', color: '#55ffff', bg: '#2b2b2b' }),
+    epic: Object.freeze({ id: 'epic', label: 'Epic', color: '#ff55ff', bg: '#2b2b2b' }),
+    legendary: Object.freeze({ id: 'legendary', label: 'Legendary', color: '#ffaa00', bg: '#2b2b2b' })
   });
 
   var CATEGORIES = Object.freeze([
@@ -1212,9 +1212,22 @@
       return { ok: false, reason: 'invalid_slot' };
     }
 
+    function revertShopSkinIfActive(prevId) {
+      if (!prevId || !MC.SkinStudio) return;
+      var prevItem = CATALOG_MAP[prevId];
+      if (!prevItem || prevItem.category !== 'skin') return;
+      try {
+        var cur = typeof MC.SkinStudio.getActiveSkin === 'function' ? MC.SkinStudio.getActiveSkin() : null;
+        if (cur && cur.id === prevItem.skinId && typeof MC.SkinStudio.applyPreset === 'function') {
+          MC.SkinStudio.applyPreset('steve');
+        }
+      } catch (_) {}
+    }
+
     if (slotOrItemId === 'cape' || slotOrItemId === 'hat' || slotOrItemId === 'trail' || slotOrItemId === 'skin') {
       var prev = st.equipped[slotOrItemId];
       st.equipped[slotOrItemId] = null;
+      if (slotOrItemId === 'skin') revertShopSkinIfActive(prev);
       commitChange();
       playSfx('ui');
       return { ok: true, slot: slotOrItemId, previousItemId: prev, equipped: getEquipped() };
@@ -1238,6 +1251,7 @@
 
     if (st.equipped[item.category] === slotOrItemId) {
       st.equipped[item.category] = null;
+      if (item.category === 'skin') revertShopSkinIfActive(slotOrItemId);
       commitChange();
       playSfx('ui');
       return { ok: true, slot: item.category, previousItemId: slotOrItemId, equipped: getEquipped() };
@@ -1569,61 +1583,86 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Procedural Inline SVG Artwork for Shop Cards
+  // Crisp Pixel-Art Grid Artwork for Shop Cards (Zero Smooth Vector Curves)
   // ---------------------------------------------------------------------------
+  function pxRect(x, y, w, h, fill, op) {
+    return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="' + fill + '"' +
+      (op != null ? (' opacity="' + op + '"') : '') + '/>';
+  }
+
   function renderCoinSvg(size) {
     var s = size || 18;
-    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" aria-hidden="true" style="display:inline-block;vertical-align:middle;flex-shrink:0">' +
-      '<polygon points="12,1 22,6.5 22,17.5 12,23 2,17.5 2,6.5" fill="#f59e0b" stroke="#fef08a" stroke-width="1.6"/>' +
-      '<polygon points="12,4 19,8 19,16 12,20 5,16 5,8" fill="#fbbf24"/>' +
-      '<polygon points="12,6.5 16,12 12,17.5 8,12" fill="#fef08a"/>' +
+    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true" style="display:inline-block;vertical-align:middle;flex-shrink:0;image-rendering:pixelated">' +
+      pxRect(3, 1, 6, 10, '#d97706') +
+      pxRect(2, 2, 8, 8, '#f59e0b') +
+      pxRect(1, 3, 10, 6, '#f59e0b') +
+      pxRect(3, 2, 6, 8, '#fbbf24') +
+      pxRect(2, 3, 8, 6, '#fbbf24') +
+      pxRect(4, 3, 4, 6, '#fef08a') +
+      pxRect(5, 4, 2, 4, '#ffffff') +
+      pxRect(3, 1, 6, 1, '#fef08a') +
+      pxRect(3, 10, 6, 1, '#92400e') +
       '</svg>';
   }
 
   function renderCapeSvg(item) {
     var p = escapeHtml(item.primaryColor);
     var a = escapeHtml(item.accentColor);
-    var patternMarkup = '';
+    var pat = '';
     if (item.pattern === 'starfield') {
-      patternMarkup =
-        '<circle cx="38" cy="24" r="1.5" fill="#fff"/>' +
-        '<circle cx="58" cy="30" r="2" fill="' + a + '"/>' +
-        '<circle cx="44" cy="48" r="1.5" fill="#e9d5ff"/>' +
-        '<circle cx="62" cy="54" r="1.6" fill="#fff"/>' +
-        '<circle cx="36" cy="64" r="1.8" fill="' + a + '"/>' +
-        '<polygon points="50,31 53,39 61,39 55,44 57,52 50,47 43,52 45,44 39,39 47,39" fill="' + a + '" opacity="0.92"/>';
+      pat =
+        pxRect(7, 4, 1, 1, '#ffffff') +
+        pxRect(11, 5, 1, 1, a) +
+        pxRect(8, 10, 1, 1, '#e9d5ff') +
+        pxRect(12, 11, 1, 1, '#ffffff') +
+        pxRect(7, 13, 1, 1, a) +
+        pxRect(9, 6, 2, 4, a) +
+        pxRect(8, 7, 4, 2, a) +
+        pxRect(9, 7, 2, 2, '#ffffff');
     } else if (item.pattern === 'creeper_grid') {
-      patternMarkup =
-        '<rect x="38" y="28" width="9" height="9" fill="#052e16"/>' +
-        '<rect x="53" y="28" width="9" height="9" fill="#052e16"/>' +
-        '<rect x="46" y="37" width="8" height="10" fill="#052e16"/>' +
-        '<rect x="41" y="43" width="6" height="14" fill="#052e16"/>' +
-        '<rect x="53" y="43" width="6" height="14" fill="#052e16"/>';
+      pat =
+        pxRect(7, 5, 2, 2, '#052e16') +
+        pxRect(11, 5, 2, 2, '#052e16') +
+        pxRect(9, 7, 2, 2, '#052e16') +
+        pxRect(8, 8, 1, 3, '#052e16') +
+        pxRect(11, 8, 1, 3, '#052e16') +
+        pxRect(9, 9, 2, 1, '#052e16');
     } else if (item.pattern === 'dragon_scales') {
-      patternMarkup =
-        '<polygon points="50,24 62,38 50,52 38,38" fill="' + a + '" opacity="0.28"/>' +
-        '<path d="M36,34 L44,28 L50,36 L56,28 L64,34 L58,46 L50,42 L42,46 Z" fill="' + a + '"/>' +
-        '<rect x="43" y="34" width="4" height="3" fill="#fff"/>' +
-        '<rect x="53" y="34" width="4" height="3" fill="#fff"/>';
+      pat =
+        pxRect(8, 5, 4, 4, a, 0.35) +
+        pxRect(7, 6, 6, 2, a) +
+        pxRect(8, 8, 4, 2, a) +
+        pxRect(8, 6, 1, 1, '#ffffff') +
+        pxRect(11, 6, 1, 1, '#ffffff');
     } else if (item.pattern === 'flame_gradient') {
-      patternMarkup =
-        '<path d="M32,74 L32,48 Q41,38 50,46 Q59,36 68,48 L68,74 Z" fill="' + a + '" opacity="0.88"/>' +
-        '<circle cx="50" cy="30" r="8" fill="' + a + '"/>';
+      pat =
+        pxRect(6, 11, 8, 4, a) +
+        pxRect(7, 9, 2, 2, a) +
+        pxRect(11, 9, 2, 2, a) +
+        pxRect(9, 8, 2, 3, '#fef08a') +
+        pxRect(9, 5, 2, 2, '#fef08a');
     } else if (item.pattern === 'sculk_veins') {
-      patternMarkup =
-        '<path d="M34,26 L44,36 L38,50 L48,66 M66,26 L56,38 L62,54 L52,68" stroke="' + a + '" stroke-width="2.6" fill="none"/>' +
-        '<circle cx="50" cy="44" r="7" fill="' + a + '" opacity="0.9"/>' +
-        '<circle cx="50" cy="44" r="3" fill="#082f49"/>';
+      pat =
+        pxRect(7, 4, 1, 3, a) + pxRect(8, 6, 1, 3, a) + pxRect(7, 9, 1, 4, a) +
+        pxRect(12, 4, 1, 3, a) + pxRect(11, 6, 1, 3, a) + pxRect(12, 9, 1, 4, a) +
+        pxRect(9, 7, 2, 3, a) + pxRect(9, 8, 2, 1, '#082f49');
     } else {
-      patternMarkup =
-        '<rect x="31" y="14" width="38" height="5" fill="' + a + '"/>' +
-        '<rect x="31" y="68" width="38" height="5" fill="' + a + '"/>' +
-        '<polygon points="40,48 40,34 45,40 50,31 55,40 60,34 60,48" fill="' + a + '"/>';
+      pat =
+        pxRect(6, 3, 8, 1, a) +
+        pxRect(6, 13, 8, 1, a) +
+        pxRect(8, 7, 1, 3, a) + pxRect(11, 7, 1, 3, a) +
+        pxRect(9, 6, 2, 4, a);
     }
-    return '<svg viewBox="0 0 100 84" width="96" height="80" aria-hidden="true">' +
-      '<polygon points="30,10 70,10 74,76 50,70 26,76" fill="' + p + '" stroke="' + a + '" stroke-width="2.4"/>' +
-      '<rect x="28" y="8" width="44" height="6" rx="2" fill="' + a + '"/>' +
-      patternMarkup +
+    return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' +
+      pxRect(5, 1, 10, 1, a) +
+      pxRect(5, 2, 10, 13, '#111827') +
+      pxRect(6, 2, 8, 13, p) +
+      pxRect(5, 2, 1, 13, a) +
+      pxRect(14, 2, 1, 13, a) +
+      pxRect(6, 14, 3, 1, p) +
+      pxRect(11, 14, 3, 1, p) +
+      pxRect(9, 14, 2, 1, a) +
+      pat +
       '</svg>';
   }
 
@@ -1633,48 +1672,65 @@
     var shape = '';
     if (item.geometryType === 'crown') {
       shape =
-        '<polygon points="22,60 22,28 36,42 50,20 64,42 78,28 78,60" fill="' + p + '" stroke="#fef08a" stroke-width="2"/>' +
-        '<rect x="22" y="54" width="56" height="9" fill="#eab308"/>' +
-        '<rect x="32" y="45" width="7" height="7" fill="' + a + '"/>' +
-        '<rect x="46.5" y="38" width="7" height="9" fill="' + a + '"/>' +
-        '<rect x="61" y="45" width="7" height="7" fill="' + a + '"/>';
+        pxRect(4, 10, 12, 3, '#ca8a04') +
+        pxRect(4, 5, 2, 6, p) +
+        pxRect(9, 3, 2, 8, p) +
+        pxRect(14, 5, 2, 6, p) +
+        pxRect(6, 7, 3, 4, p) +
+        pxRect(11, 7, 3, 4, p) +
+        pxRect(4, 4, 2, 1, '#fef08a') +
+        pxRect(9, 2, 2, 1, '#fef08a') +
+        pxRect(14, 4, 2, 1, '#fef08a') +
+        pxRect(6, 9, 2, 2, a) +
+        pxRect(9, 8, 2, 3, a) +
+        pxRect(12, 9, 2, 2, a);
     } else if (item.geometryType === 'wizard_cone') {
       shape =
-        '<ellipse cx="50" cy="64" rx="34" ry="8" fill="' + p + '" stroke="' + a + '" stroke-width="2"/>' +
-        '<polygon points="28,62 52,12 72,62" fill="' + p + '"/>' +
-        '<rect x="31" y="53" width="38" height="7" fill="' + a + '"/>' +
-        '<polygon points="50,30 52,35 57,35 53,38 54,43 50,40 46,43 47,38 43,35 48,35" fill="' + a + '"/>';
+        pxRect(3, 12, 14, 2, p) +
+        pxRect(5, 11, 10, 1, a) +
+        pxRect(6, 9, 8, 2, p) +
+        pxRect(7, 7, 6, 2, p) +
+        pxRect(8, 5, 4, 2, p) +
+        pxRect(9, 3, 3, 2, p) +
+        pxRect(10, 2, 2, 1, p) +
+        pxRect(9, 7, 2, 2, a);
     } else if (item.geometryType === 'viking_helm') {
       shape =
-        '<path d="M24,44 Q10,32 16,16 Q22,28 30,36" fill="' + a + '" stroke="#cbd5e1" stroke-width="1.5"/>' +
-        '<path d="M76,44 Q90,32 84,16 Q78,28 70,36" fill="' + a + '" stroke="#cbd5e1" stroke-width="1.5"/>' +
-        '<path d="M26,60 L26,38 Q50,18 74,38 L74,60 Z" fill="' + p + '" stroke="#475569" stroke-width="2"/>' +
-        '<rect x="46" y="26" width="8" height="34" fill="#cbd5e1"/>' +
-        '<rect x="24" y="54" width="52" height="7" fill="#64748b"/>';
+        pxRect(3, 4, 2, 4, a) + pxRect(4, 7, 2, 2, a) +
+        pxRect(15, 4, 2, 4, a) + pxRect(14, 7, 2, 2, a) +
+        pxRect(5, 6, 10, 6, p) +
+        pxRect(6, 5, 8, 1, p) +
+        pxRect(9, 5, 2, 7, '#cbd5e1') +
+        pxRect(5, 11, 10, 2, '#64748b');
     } else if (item.geometryType === 'halo_ring') {
       shape =
-        '<ellipse cx="50" cy="42" rx="30" ry="12" fill="none" stroke="' + p + '" stroke-width="9" opacity="0.45"/>' +
-        '<ellipse cx="50" cy="42" rx="30" ry="12" fill="none" stroke="' + p + '" stroke-width="5"/>' +
-        '<ellipse cx="50" cy="42" rx="30" ry="12" fill="none" stroke="' + a + '" stroke-width="1.8"/>';
+        pxRect(5, 6, 10, 1, p) +
+        pxRect(4, 7, 12, 1, a) +
+        pxRect(3, 8, 3, 2, p) +
+        pxRect(14, 8, 3, 2, p) +
+        pxRect(4, 10, 12, 1, a) +
+        pxRect(5, 11, 10, 1, p) +
+        pxRect(6, 7, 8, 1, '#ffffff');
     } else if (item.geometryType === 'top_hat') {
       shape =
-        '<rect x="18" y="58" width="64" height="9" rx="2" fill="' + p + '" stroke="#475569" stroke-width="1.8"/>' +
-        '<rect x="30" y="18" width="40" height="42" fill="' + p + '" stroke="#475569" stroke-width="1.8"/>' +
-        '<rect x="30" y="48" width="40" height="8" fill="' + a + '"/>';
+        pxRect(3, 12, 14, 2, p) +
+        pxRect(6, 4, 8, 8, p) +
+        pxRect(6, 10, 8, 2, a) +
+        pxRect(6, 4, 8, 1, '#475569');
     } else if (item.geometryType === 'cat_ears') {
       shape =
-        '<path d="M22,60 Q50,24 78,60" fill="none" stroke="' + p + '" stroke-width="6" stroke-linecap="round"/>' +
-        '<polygon points="22,52 18,18 42,36" fill="' + p + '"/>' +
-        '<polygon points="25,47 23,26 37,37" fill="' + a + '"/>' +
-        '<polygon points="78,52 82,18 58,36" fill="' + p + '"/>' +
-        '<polygon points="75,47 77,26 63,37" fill="' + a + '"/>';
+        pxRect(5, 10, 10, 2, p) +
+        pxRect(4, 5, 4, 6, p) +
+        pxRect(5, 6, 2, 4, a) +
+        pxRect(12, 5, 4, 6, p) +
+        pxRect(13, 6, 2, 4, a);
     } else {
       shape =
-        '<rect x="22" y="16" width="56" height="52" rx="10" fill="' + p + '" stroke="#94a3b8" stroke-width="2"/>' +
-        '<rect x="30" y="26" width="40" height="28" rx="6" fill="' + a + '"/>' +
-        '<rect x="35" y="30" width="14" height="6" rx="2" fill="#fef3c7" opacity="0.8"/>';
+        pxRect(5, 3, 10, 10, p) +
+        pxRect(6, 5, 8, 6, a) +
+        pxRect(7, 6, 3, 1, '#fef3c7');
     }
-    return '<svg viewBox="0 0 100 84" width="96" height="80" aria-hidden="true">' + shape + '</svg>';
+    return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' + shape + '</svg>';
   }
 
   function renderTrailSvg(item) {
@@ -1682,29 +1738,29 @@
     var c0 = escapeHtml(cols[0]);
     var c1 = escapeHtml(cols[1] || cols[0]);
     var c2 = escapeHtml(cols[2] || cols[0]);
-    var dots = '';
-    var pts = [
-      [18, 62, 5, c0], [30, 50, 6, c1], [42, 54, 4, c2],
-      [54, 38, 7, c0], [66, 42, 5, c1], [78, 24, 8, c2],
-      [62, 22, 4, c0], [36, 34, 4, c2]
-    ];
-    for (var i = 0; i < pts.length; i++) {
-      var pt = pts[i];
-      if (item.style === 'music_note') {
-        dots += '<circle cx="' + pt[0] + '" cy="' + pt[1] + '" r="' + (pt[2] * 0.65) + '" fill="' + pt[3] + '"/>' +
-          '<rect x="' + (pt[0] + 2) + '" y="' + (pt[1] - 11) + '" width="2.2" height="11" fill="' + pt[3] + '"/>';
-      } else if (item.style === 'sparkle' || item.style === 'snowflake') {
-        dots += '<polygon points="' + pt[0] + ',' + (pt[1] - pt[2]) + ' ' + (pt[0] + pt[2] * 0.4) + ',' + (pt[1] - pt[2] * 0.4) + ' ' +
-          (pt[0] + pt[2]) + ',' + pt[1] + ' ' + (pt[0] + pt[2] * 0.4) + ',' + (pt[1] + pt[2] * 0.4) + ' ' +
-          pt[0] + ',' + (pt[1] + pt[2]) + ' ' + (pt[0] - pt[2] * 0.4) + ',' + (pt[1] + pt[2] * 0.4) + ' ' +
-          (pt[0] - pt[2]) + ',' + pt[1] + ' ' + (pt[0] - pt[2] * 0.4) + ',' + (pt[1] - pt[2] * 0.4) + '" fill="' + pt[3] + '"/>';
-      } else {
-        dots += '<rect x="' + (pt[0] - pt[2] * 0.6) + '" y="' + (pt[1] - pt[2] * 0.6) + '" width="' + (pt[2] * 1.2) + '" height="' + (pt[2] * 1.2) + '" rx="1.5" fill="' + pt[3] + '"/>';
-      }
+    var px =
+      pxRect(3, 12, 2, 2, c0) +
+      pxRect(5, 10, 2, 2, c1) +
+      pxRect(7, 11, 1, 1, c2) +
+      pxRect(8, 8, 2, 2, c0) +
+      pxRect(11, 9, 2, 2, c1) +
+      pxRect(12, 6, 2, 2, c2) +
+      pxRect(14, 4, 3, 3, c0) +
+      pxRect(15, 5, 1, 1, '#ffffff') +
+      pxRect(10, 4, 1, 1, c2) +
+      pxRect(6, 7, 1, 1, c1);
+    if (item.style === 'music_note') {
+      px +=
+        pxRect(6, 6, 1, 5, c1) + pxRect(7, 6, 2, 1, c1) +
+        pxRect(13, 3, 1, 5, c2) + pxRect(14, 3, 2, 1, c2);
+    } else if (item.style === 'sparkle' || item.style === 'snowflake') {
+      px +=
+        pxRect(15, 3, 1, 5, '#ffffff') + pxRect(13, 5, 5, 1, '#ffffff') +
+        pxRect(9, 7, 1, 3, c2) + pxRect(8, 8, 3, 1, c2);
     }
-    return '<svg viewBox="0 0 100 84" width="96" height="80" aria-hidden="true">' +
-      '<path d="M14,68 Q45,58 82,20" fill="none" stroke="' + c0 + '" stroke-width="3" stroke-dasharray="4 4" opacity="0.45"/>' +
-      dots +
+    return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' +
+      pxRect(4, 13, 1, 1, c0, 0.5) + pxRect(6, 11, 1, 1, c0, 0.5) + pxRect(9, 9, 1, 1, c1, 0.5) + pxRect(12, 7, 1, 1, c2, 0.5) +
+      px +
       '</svg>';
   }
 
@@ -1713,19 +1769,20 @@
     var p = escapeHtml(col.primary);
     var a = escapeHtml(col.accent);
     var t = escapeHtml(col.trim);
-    return '<svg viewBox="0 0 100 84" width="96" height="80" aria-hidden="true">' +
-      // Head
-      '<rect x="34" y="10" width="32" height="30" rx="2" fill="' + p + '" stroke="' + a + '" stroke-width="2"/>' +
-      // Glowing eyes / visor
-      '<rect x="40" y="21" width="7" height="5" fill="' + a + '"/>' +
-      '<rect x="53" y="21" width="7" height="5" fill="' + a + '"/>' +
-      // Trim crest
-      '<rect x="44" y="10" width="12" height="5" fill="' + t + '"/>' +
-      // Torso & arms
-      '<rect x="30" y="42" width="40" height="32" rx="2" fill="' + p + '" stroke="' + t + '" stroke-width="2"/>' +
-      '<rect x="18" y="44" width="11" height="26" rx="2" fill="' + p + '" stroke="' + a + '" stroke-width="1.5"/>' +
-      '<rect x="71" y="44" width="11" height="26" rx="2" fill="' + p + '" stroke="' + a + '" stroke-width="1.5"/>' +
-      '<polygon points="50,48 58,58 50,68 42,58" fill="' + a + '"/>' +
+    return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' +
+      pxRect(7, 2, 6, 6, p) +
+      pxRect(8, 2, 4, 1, t) +
+      pxRect(8, 4, 1, 1, a) +
+      pxRect(11, 4, 1, 1, a) +
+      pxRect(9, 6, 2, 1, t) +
+      pxRect(6, 8, 8, 7, p) +
+      pxRect(4, 8, 2, 6, p) +
+      pxRect(14, 8, 2, 6, p) +
+      pxRect(4, 13, 2, 1, a) +
+      pxRect(14, 13, 2, 1, a) +
+      pxRect(9, 10, 2, 3, a) +
+      pxRect(8, 11, 4, 1, a) +
+      pxRect(6, 14, 8, 1, t) +
       '</svg>';
   }
 
@@ -1735,50 +1792,51 @@
     var pose = '';
     if (item.emoteId === 'backflip') {
       pose =
-        '<path d="M24,52 A28,28 0 1,1 74,46" fill="none" stroke="' + a + '" stroke-width="3" stroke-dasharray="5 3"/>' +
-        '<polygon points="74,38 80,50 67,48" fill="' + a + '"/>' +
-        '<g transform="rotate(-32 50 42)">' +
-          '<rect x="41" y="20" width="18" height="18" rx="2" fill="' + p + '"/>' +
-          '<rect x="39" y="40" width="22" height="20" rx="2" fill="' + a + '"/>' +
-        '</g>';
+        pxRect(4, 5, 2, 1, a) + pxRect(3, 6, 1, 4, a) + pxRect(4, 10, 2, 1, a) +
+        pxRect(14, 5, 2, 1, a) + pxRect(16, 6, 1, 4, a) + pxRect(15, 4, 1, 1, '#ffffff') +
+        pxRect(8, 4, 4, 4, p) +
+        pxRect(7, 8, 6, 4, a) +
+        pxRect(8, 12, 2, 2, p) + pxRect(10, 12, 2, 2, p);
     } else if (item.emoteId === 'sit') {
       pose =
-        '<rect x="38" y="18" width="20" height="18" rx="2" fill="' + p + '"/>' +
-        '<rect x="38" y="38" width="20" height="20" rx="2" fill="' + a + '"/>' +
-        '<rect x="46" y="54" width="28" height="10" rx="2" fill="' + p + '"/>' +
-        '<rect x="26" y="64" width="48" height="6" fill="#475569"/>';
+        pxRect(7, 3, 4, 4, p) +
+        pxRect(7, 7, 4, 5, a) +
+        pxRect(9, 11, 6, 2, p) +
+        pxRect(5, 13, 10, 2, '#475569');
     } else if (item.emoteId === 'dance') {
       pose =
-        '<rect x="41" y="14" width="18" height="18" rx="2" fill="' + p + '"/>' +
-        '<rect x="39" y="34" width="22" height="24" rx="2" fill="' + p + '" stroke="' + a + '" stroke-width="2"/>' +
-        '<rect x="20" y="22" width="18" height="8" rx="2" transform="rotate(-25 29 26)" fill="' + a + '"/>' +
-        '<rect x="62" y="38" width="18" height="8" rx="2" transform="rotate(25 71 42)" fill="' + a + '"/>' +
-        '<rect x="38" y="60" width="9" height="16" rx="2" fill="' + p + '"/>' +
-        '<rect x="53" y="60" width="9" height="16" rx="2" fill="' + p + '"/>';
+        pxRect(8, 2, 4, 4, p) +
+        pxRect(7, 6, 6, 5, p) +
+        pxRect(8, 7, 4, 3, a) +
+        pxRect(4, 5, 3, 2, a) +
+        pxRect(13, 8, 3, 2, a) +
+        pxRect(7, 11, 2, 4, p) +
+        pxRect(11, 11, 2, 4, p);
     } else {
       pose =
-        '<rect x="41" y="14" width="18" height="18" rx="2" fill="' + p + '"/>' +
-        '<rect x="39" y="34" width="22" height="26" rx="2" fill="' + p + '" stroke="' + a + '" stroke-width="2"/>' +
-        '<rect x="62" y="16" width="10" height="24" rx="2" transform="rotate(22 67 28)" fill="' + a + '"/>' +
-        '<rect x="28" y="36" width="9" height="22" rx="2" fill="' + a + '"/>' +
-        '<rect x="40" y="62" width="8" height="14" rx="2" fill="' + p + '"/>' +
-        '<rect x="52" y="62" width="8" height="14" rx="2" fill="' + p + '"/>';
+        pxRect(8, 2, 4, 4, p) +
+        pxRect(7, 6, 6, 5, p) +
+        pxRect(5, 7, 2, 4, a) +
+        pxRect(13, 3, 2, 5, a) +
+        pxRect(7, 11, 2, 4, p) +
+        pxRect(11, 11, 2, 4, p);
     }
-    return '<svg viewBox="0 0 100 84" width="96" height="80" aria-hidden="true">' + pose + '</svg>';
+    return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' + pose + '</svg>';
   }
 
   function renderBlueprintSvg(item) {
     var p = escapeHtml(item.primaryColor || '#64748b');
     var a = escapeHtml(item.accentColor || '#38bdf8');
-    return '<svg viewBox="0 0 100 84" width="96" height="80" aria-hidden="true">' +
-      '<rect x="8" y="8" width="84" height="68" rx="6" fill="#0f2942" stroke="#38bdf8" stroke-width="1.8"/>' +
-      '<path d="M8,26 L92,26 M8,44 L92,44 M8,62 L92,62 M28,8 L28,76 M50,8 L50,76 M72,8 L72,76" stroke="#38bdf8" stroke-opacity="0.18" stroke-width="1"/>' +
-      '<rect x="22" y="36" width="14" height="32" fill="' + p + '" stroke="#e2e8f0" stroke-width="1.4"/>' +
-      '<rect x="64" y="36" width="14" height="32" fill="' + p + '" stroke="#e2e8f0" stroke-width="1.4"/>' +
-      '<rect x="34" y="42" width="32" height="26" fill="' + p + '" stroke="#e2e8f0" stroke-width="1.4"/>' +
-      '<polygon points="22,36 29,22 36,36" fill="' + a + '"/>' +
-      '<polygon points="64,36 71,22 78,36" fill="' + a + '"/>' +
-      '<rect x="44" y="54" width="12" height="14" fill="#0f172a"/>' +
+    return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' +
+      pxRect(2, 2, 16, 13, '#0f2942') +
+      pxRect(2, 2, 16, 1, '#55ffff') + pxRect(2, 14, 16, 1, '#55ffff') +
+      pxRect(2, 2, 1, 13, '#55ffff') + pxRect(17, 2, 1, 13, '#55ffff') +
+      pxRect(3, 6, 14, 1, '#38bdf8', 0.22) + pxRect(3, 10, 14, 1, '#38bdf8', 0.22) +
+      pxRect(7, 3, 1, 11, '#38bdf8', 0.22) + pxRect(12, 3, 1, 11, '#38bdf8', 0.22) +
+      pxRect(4, 7, 3, 6, p) + pxRect(13, 7, 3, 6, p) + pxRect(7, 8, 6, 5, p) +
+      pxRect(4, 6, 3, 1, a) + pxRect(5, 5, 1, 1, a) +
+      pxRect(13, 6, 3, 1, a) + pxRect(14, 5, 1, 1, a) +
+      pxRect(9, 10, 2, 3, '#0f172a') +
       '</svg>';
   }
 
@@ -1804,77 +1862,83 @@
     var style = doc.createElement('style');
     style.id = STYLE_ID;
     style.textContent =
-      '.ov-shop{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#f1f5f9;background:linear-gradient(180deg,#111827 0%,#0b1120 100%);border:2px solid #334155;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,0.65);display:flex;flex-direction:column;max-height:86vh;width:100%;max-width:980px;overflow:hidden;box-sizing:border-box;}' +
-      '.ov-shop *{box-sizing:border-box;}' +
-      '.ov-shop-hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:rgba(15,23,42,0.95);border-bottom:2px solid #1e293b;}' +
+      '.ov-shop{font-family:\'Minecraft\',monospace;color:#404040;background:#c6c6c6;border:2px solid #000000;box-shadow:inset 3px 3px 0 #ffffff,inset -3px -3px 0 #555555;display:flex;flex-direction:column;max-height:calc(100vh - 32px);width:min(1000px,96vw);overflow:hidden;box-sizing:border-box;}' +
+      '.ov-shop *{box-sizing:border-box;border-radius:0!important;}' +
+      '.ov-shop-hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;background:#c6c6c6;border-bottom:2px solid #8b8b8b;}' +
       '.ov-shop-brand{display:flex;flex-direction:column;gap:4px;}' +
       '.ov-shop-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}' +
-      '.ov-shop-title{margin:0;font-size:20px;font-weight:900;letter-spacing:0.06em;color:#f8fafc;text-shadow:0 2px 0 #000;}' +
-      '.ov-shop-free-pill{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:800;letter-spacing:0.03em;color:#4ade80;background:rgba(34,197,94,0.16);border:1px solid rgba(74,222,128,0.45);}' +
+      '.ov-shop-title{margin:0;font-size:18px;font-weight:normal;color:#404040;text-shadow:none;}' +
+      '.ov-shop-free-pill{display:inline-flex;align-items:center;padding:2px 7px;font-size:11px;color:#55ff55;background:#212121;border:2px solid #000000;text-shadow:1px 1px 0 #000000;}' +
       '.ov-shop-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}' +
-      '.ov-shop-wallet{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:8px;background:rgba(245,158,11,0.16);border:1.5px solid rgba(251,191,36,0.6);color:#fef08a;font-size:15px;font-weight:900;}' +
-      '.ov-shop-btn{cursor:pointer;font-family:inherit;font-weight:800;font-size:12px;padding:7px 12px;border-radius:7px;border:1.5px solid #475569;background:#1e293b;color:#f8fafc;transition:transform 0.08s ease,background 0.12s ease,border-color 0.12s ease;}' +
-      '.ov-shop-btn:hover{background:#334155;border-color:#94a3b8;}' +
+      '.ov-shop-wallet{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;background:#000000;border:2px solid #555555;color:#ffaa00;font-size:14px;text-shadow:2px 2px 0 #3f2a00;}' +
+      '.ov-shop-btn{cursor:pointer;font-family:\'Minecraft\',monospace;font-weight:normal;font-size:13px;padding:6px 11px;border:2px solid #000000;background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.34),inset -2px -3px 0 rgba(0,0,0,0.44);color:#e0e0e0;text-shadow:2px 2px 0 #3f3f3f;}' +
+      '.ov-shop-btn:hover{background-color:#7b86bc;background-image:var(--mc-tex-btn-hover);color:#ffffa0;text-shadow:2px 2px 0 #3f3f28;}' +
       '.ov-shop-btn:active{transform:translateY(1px);}' +
-      '.ov-shop-btn-gold{background:linear-gradient(180deg,#f59e0b,#d97706);border-color:#fde047;color:#111827;}' +
-      '.ov-shop-btn-gold:hover{background:linear-gradient(180deg,#fbbf24,#f59e0b);border-color:#fef08a;}' +
-      '.ov-shop-btn-green{background:linear-gradient(180deg,#22c55e,#16a34a);border-color:#86efac;color:#052e16;}' +
-      '.ov-shop-btn-green:hover{background:linear-gradient(180deg,#4ade80,#22c55e);}' +
-      '.ov-shop-btn-blue{background:linear-gradient(180deg,#3b82f6,#2563eb);border-color:#93c5fd;color:#fff;}' +
-      '.ov-shop-btn-blue:hover{background:linear-gradient(180deg,#60a5fa,#3b82f6);}' +
-      '.ov-shop-btn-muted{background:#1e293b;border-color:#334155;color:#94a3b8;}' +
-      '.ov-shop-btn-danger{background:rgba(239,68,68,0.18);border-color:#f87171;color:#fecaca;}' +
-      '.ov-shop-btn-close{padding:7px 10px;background:#1e293b;border-color:#475569;color:#cbd5e1;}' +
-      '.ov-shop-tabs{display:flex;gap:6px;padding:10px 18px;background:#0f172a;border-bottom:1px solid #1e293b;overflow-x:auto;flex-shrink:0;}' +
-      '.ov-shop-tab{cursor:pointer;font-family:inherit;font-size:12px;font-weight:800;padding:7px 13px;border-radius:7px;border:1.5px solid transparent;background:transparent;color:#94a3b8;white-space:nowrap;transition:background 0.12s,color 0.12s,border-color 0.12s;}' +
-      '.ov-shop-tab:hover{background:#1e293b;color:#f1f5f9;}' +
-      '.ov-shop-tab.active{background:#1e293b;color:#fef08a;border-color:#f59e0b;}' +
-      '.ov-shop-toast{padding:8px 18px;font-size:12px;font-weight:800;background:rgba(34,197,94,0.18);border-bottom:1px solid rgba(74,222,128,0.35);color:#bbf7d0;display:none;}' +
+      '.ov-shop-btn-gold{color:#ffff55;text-shadow:2px 2px 0 #3f3f00;}' +
+      '.ov-shop-btn-green{color:#55ff55;text-shadow:2px 2px 0 #153f15;}' +
+      '.ov-shop-btn-blue{color:#55ffff;text-shadow:2px 2px 0 #153f3f;}' +
+      '.ov-shop-btn-muted{color:#aaaaaa;}' +
+      '.ov-shop-btn-danger{color:#ff8080;}' +
+      '.ov-shop-btn-close{padding:4px 9px;}' +
+      '.ov-shop-tabs{display:flex;gap:4px;padding:8px 16px 0;background:#a8a8a8;border-bottom:2px solid #000000;overflow-x:auto;flex-shrink:0;}' +
+      '.ov-shop-tab{cursor:pointer;font-family:\'Minecraft\',monospace;font-size:13px;padding:6px 12px;border:2px solid #000000;border-bottom:none;background:#8b8b8b;box-shadow:inset 2px 2px 0 #b8b8b8,inset -2px 0 0 #555555;color:#ffffff;text-shadow:2px 2px 0 #3f3f3f;white-space:nowrap;}' +
+      '.ov-shop-tab:hover{background:#7b86bc;color:#ffffa0;}' +
+      '.ov-shop-tab.active{background:#c6c6c6;box-shadow:inset 3px 3px 0 #ffffff,inset -3px 0 0 #555555;color:#404040;text-shadow:none;margin-bottom:-2px;padding-bottom:8px;}' +
+      '.ov-shop-toast{padding:8px 16px;font-size:13px;background:#123d12;border-bottom:2px solid #000000;color:#55ff55;text-shadow:2px 2px 0 #000000;display:none;}' +
       '.ov-shop-toast.visible{display:block;}' +
-      '.ov-shop-toast.error{background:rgba(239,68,68,0.18);border-bottom-color:rgba(248,113,113,0.4);color:#fecaca;}' +
-      '.ov-shop-body{padding:16px 18px 20px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:16px;}' +
-      '.ov-deal-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;border-radius:10px;background:linear-gradient(135deg,rgba(245,158,11,0.22) 0%,rgba(168,85,247,0.18) 100%);border:2px solid rgba(251,191,36,0.65);}' +
-      '.ov-deal-left{display:flex;align-items:center;gap:14px;}' +
-      '.ov-deal-art{width:84px;height:74px;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,0.75);border:1.5px solid rgba(251,191,36,0.5);border-radius:8px;flex-shrink:0;}' +
-      '.ov-deal-tag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:900;background:#fbbf24;color:#111827;letter-spacing:0.06em;margin-bottom:5px;}' +
-      '.ov-deal-name{font-size:16px;font-weight:900;color:#fff;margin:0 0 3px;}' +
-      '.ov-deal-desc{font-size:12px;color:#cbd5e1;margin:0;}' +
+      '.ov-shop-toast.error{background:#4a1212;color:#ff8080;}' +
+      '.ov-shop-body{padding:14px 16px 18px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:14px;background:#c6c6c6;}' +
+      '.ov-deal-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:#8b8b8b;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;color:#ffffff;text-shadow:2px 2px 0 #3f3f3f;}' +
+      '.ov-deal-left{display:flex;align-items:center;gap:12px;}' +
+      '.ov-deal-art{width:80px;height:70px;display:flex;align-items:center;justify-content:center;background:#1a1a1a;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;flex-shrink:0;}' +
+      '.ov-deal-tag{display:inline-block;padding:2px 7px;font-size:11px;background:#212121;border:2px solid #000000;color:#ffaa00;margin-bottom:4px;}' +
+      '.ov-deal-name{font-size:16px;font-weight:normal;color:#ffffff;margin:0 0 3px;}' +
+      '.ov-deal-desc{font-size:12px;color:#e0e0e0;margin:0;}' +
       '.ov-deal-right{display:flex;flex-direction:column;align-items:flex-end;gap:6px;}' +
       '.ov-deal-prices{display:flex;align-items:center;gap:8px;}' +
-      '.ov-price-old{font-size:12px;color:#94a3b8;text-decoration:line-through;}' +
-      '.ov-price-new{font-size:16px;font-weight:900;color:#fef08a;}' +
-      '.ov-shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(206px,1fr));gap:12px;}' +
-      '.ov-item-card{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;background:#111c33;border:1.5px solid #263554;position:relative;transition:transform 0.1s ease,border-color 0.14s ease;}' +
-      '.ov-item-card:hover{transform:translateY(-2px);border-color:#64748b;}' +
-      '.ov-item-card.equipped{border-color:#22c55e;box-shadow:0 0 0 1px rgba(34,197,94,0.45);}' +
-      '.ov-item-card.rarity-legendary{border-color:rgba(251,191,36,0.55);}' +
-      '.ov-item-card.rarity-epic{border-color:rgba(192,132,252,0.45);}' +
+      '.ov-price-old{font-size:12px;color:#cccccc;text-decoration:line-through;}' +
+      '.ov-price-new{font-size:16px;color:#ffff55;text-shadow:2px 2px 0 #3f3f00;}' +
+      '.ov-shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(204px,1fr));gap:10px;}' +
+      '.ov-item-card{display:flex;flex-direction:column;gap:7px;padding:10px;background:#a8a8a8;border:2px solid #000000;box-shadow:inset 2px 2px 0 #dcdcdc,inset -2px -2px 0 #555555;position:relative;color:#404040;}' +
+      '.ov-item-card:hover{background:#b8b8b8;}' +
+      '.ov-item-card.equipped{border-color:#00aa00;box-shadow:inset 2px 2px 0 #80ff80,inset -2px -2px 0 #1f5f1f;}' +
+      '.ov-item-card.rarity-legendary{border-color:#aa6600;}' +
+      '.ov-item-card.rarity-epic{border-color:#7722aa;}' +
       '.ov-card-top{display:flex;align-items:center;justify-content:space-between;gap:6px;}' +
-      '.ov-rarity-badge{font-size:10px;font-weight:900;letter-spacing:0.05em;text-transform:uppercase;padding:2px 7px;border-radius:4px;}' +
-      '.ov-eq-pill{font-size:10px;font-weight:900;padding:2px 6px;border-radius:4px;background:rgba(34,197,94,0.22);color:#4ade80;border:1px solid rgba(74,222,128,0.4);}' +
-      '.ov-card-art{height:86px;display:flex;align-items:center;justify-content:center;border-radius:8px;background:radial-gradient(circle at 50% 45%,rgba(51,65,85,0.45),rgba(15,23,42,0.9));}' +
-      '.ov-card-name{font-size:13px;font-weight:900;color:#f8fafc;margin:0;}' +
-      '.ov-card-desc{font-size:11px;line-height:1.4;color:#94a3b8;margin:0;flex:1;}' +
+      '.ov-rarity-badge{font-size:11px;padding:2px 6px;border:1px solid #000000;text-shadow:1px 1px 0 #000000;}' +
+      '.ov-eq-pill{font-size:11px;padding:2px 6px;background:#123d12;color:#55ff55;border:1px solid #000000;text-shadow:1px 1px 0 #000000;}' +
+      '.ov-shop-main{display:flex;gap:12px;align-items:flex-start;min-height:0;flex:1;overflow:hidden;}' +
+      '.ov-shop-main .ov-shop-body{flex:1;min-width:0;max-height:100%;overflow-y:auto;}' +
+      '.ov-shop-tryon{width:176px;flex-shrink:0;padding:10px;background:#8b8b8b;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;}' +
+      '.ov-tryon-hdr{font-size:11px;letter-spacing:0.6px;color:#ffff55;text-shadow:1px 1px 0 #000000;font-weight:bold;}' +
+      '.ov-tryon-canvas{width:150px;height:184px;background:#1a1a1a;border:2px solid #000000;image-rendering:pixelated;display:block;}' +
+      '.ov-tryon-label{font-size:12px;color:#ffffff;text-shadow:1px 1px 0 #3f3f3f;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+      '.ov-tryon-sub{font-size:10px;color:#e0e0e0;text-shadow:1px 1px 0 #3f3f3f;}' +
+      '@media (max-width:820px){.ov-shop-main{flex-direction:column;}.ov-shop-tryon{width:100%;}}' +
+      '.ov-card-art{height:84px;display:flex;align-items:center;justify-content:center;background:#1a1a1a;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;cursor:pointer;}' +
+      '.ov-card-art:hover{outline:2px solid #ffff55;outline-offset:-2px;}' +
+      '.ov-card-name{font-size:14px;font-weight:normal;color:#202020;margin:0;}' +
+      '.ov-card-desc{font-size:11px;line-height:1.35;color:#404040;margin:0;flex:1;}' +
       '.ov-card-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;}' +
-      '.ov-card-price{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:900;color:#fde047;}' +
-      '.ov-streak-box{padding:14px 16px;border-radius:10px;background:#111c33;border:1.5px solid #263554;display:flex;flex-direction:column;gap:12px;}' +
+      '.ov-card-price{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:#ffff55;background:#212121;padding:2px 6px;border:1px solid #000000;text-shadow:1px 1px 0 #000000;}' +
+      '.ov-streak-box{padding:12px 14px;background:#8b8b8b;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;display:flex;flex-direction:column;gap:10px;color:#ffffff;text-shadow:2px 2px 0 #3f3f3f;}' +
       '.ov-streak-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;}' +
       '.ov-streak-days{display:grid;grid-template-columns:repeat(7,minmax(64px,1fr));gap:6px;overflow-x:auto;}' +
-      '.ov-streak-day{padding:8px 6px;border-radius:8px;text-align:center;background:#0f172a;border:1px solid #334155;font-size:11px;}' +
-      '.ov-streak-day.done{background:rgba(34,197,94,0.16);border-color:#22c55e;color:#bbf7d0;}' +
-      '.ov-streak-day.next{background:rgba(251,191,36,0.18);border-color:#fbbf24;color:#fef08a;}' +
+      '.ov-streak-day{padding:7px 5px;text-align:center;background:#555555;border:2px solid #000000;box-shadow:inset 2px 2px 0 #7a7a7a,inset -2px -2px 0 #333333;font-size:11px;color:#e0e0e0;}' +
+      '.ov-streak-day.done{background:#1e4d1e;border-color:#55ff55;color:#aaffaa;}' +
+      '.ov-streak-day.next{background:#5c4512;border-color:#ffaa00;color:#ffff55;}' +
       '.ov-quest-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;}' +
-      '.ov-quest-card{padding:12px 14px;border-radius:10px;background:#111c33;border:1.5px solid #263554;display:flex;flex-direction:column;gap:8px;}' +
-      '.ov-quest-card.ready{border-color:#22c55e;}' +
+      '.ov-quest-card{padding:10px 12px;background:#a8a8a8;border:2px solid #000000;box-shadow:inset 2px 2px 0 #dcdcdc,inset -2px -2px 0 #555555;display:flex;flex-direction:column;gap:7px;color:#404040;}' +
+      '.ov-quest-card.ready{border-color:#00aa00;}' +
       '.ov-quest-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;}' +
-      '.ov-quest-title{font-size:13px;font-weight:900;color:#f8fafc;margin:0;}' +
-      '.ov-quest-desc{font-size:11px;color:#94a3b8;margin:2px 0 0;}' +
-      '.ov-quest-reward{font-size:12px;font-weight:900;color:#fde047;white-space:nowrap;}' +
-      '.ov-bar-wrap{height:9px;border-radius:999px;background:#0f172a;border:1px solid #334155;overflow:hidden;}' +
-      '.ov-bar-fill{height:100%;background:linear-gradient(90deg,#38bdf8,#22c55e);transition:width 0.2s ease;}' +
-      '.ov-quest-foot{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#cbd5e1;}' +
-      '.ov-earn-guide{padding:12px 14px;border-radius:10px;background:rgba(15,23,42,0.75);border:1px solid #1e293b;font-size:11px;color:#94a3b8;line-height:1.6;}' +
-      '.ov-earn-guide strong{color:#fef08a;}';
+      '.ov-quest-title{font-size:14px;font-weight:normal;color:#202020;margin:0;}' +
+      '.ov-quest-desc{font-size:11px;color:#404040;margin:2px 0 0;}' +
+      '.ov-quest-reward{font-size:12px;color:#ffff55;background:#212121;padding:2px 6px;border:1px solid #000000;white-space:nowrap;text-shadow:1px 1px 0 #000000;}' +
+      '.ov-bar-wrap{height:10px;background:#1a2a14;border:2px solid #000000;overflow:hidden;}' +
+      '.ov-bar-fill{height:100%;background:#80ff20;box-shadow:inset 0 2px 0 #b8ff6a,inset 0 -2px 0 #4aa810;}' +
+      '.ov-quest-foot{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#404040;}' +
+      '.ov-earn-guide{padding:10px 12px;background:#8b8b8b;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;font-size:12px;color:#ffffff;text-shadow:2px 2px 0 #3f3f3f;line-height:1.5;}' +
+      '.ov-earn-guide strong{color:#ffff55;font-weight:normal;}';
     doc.head.appendChild(style);
   }
 
@@ -1964,7 +2028,7 @@
           '<span class="ov-rarity-badge" style="color:' + rar.color + ';background:' + rar.bg + '">' + escapeHtml(rar.label) + '</span>' +
           (equipped ? '<span class="ov-eq-pill">EQUIPPED</span>' : (isDeal && !owned ? '<span class="ov-deal-tag" style="margin:0">50% OFF</span>' : '')) +
         '</div>' +
-        '<div class="ov-card-art">' + renderItemArtworkSvg(item) + '</div>' +
+        '<div class="ov-card-art" data-shop-action="preview-item" data-item-id="' + escapeHtml(item.id) + '" title="Click to preview on 3D avatar">' + renderItemArtworkSvg(item) + '</div>' +
         '<h4 class="ov-card-name">' + escapeHtml(item.name) + '</h4>' +
         '<p class="ov-card-desc">' + escapeHtml(item.description) + '</p>' +
         '<div class="ov-card-foot">' + priceHtml + actionBtn + '</div>' +
@@ -2138,13 +2202,64 @@
                 (bonus.canClaim ? 'Daily +' + formatCoins(bonus.nextReward) + ' VC' : 'Daily Claimed') +
               '</button>' +
               '<button type="button" class="ov-shop-btn ov-shop-btn-blue" data-shop-action="faucet" title="OpenVoxel Free Sandbox Refill">+1,000 VC Faucet</button>' +
+              (typeof opts.onOpenSkinStudio === 'function' ? '<button type="button" class="ov-shop-btn ov-shop-btn-green" data-shop-action="open-skin-studio" title="Customize & Equip Skins in Skin Studio">Skin Studio</button>' : '') +
               (typeof opts.onClose === 'function' ? '<button type="button" class="ov-shop-btn ov-shop-btn-close" data-shop-action="close" aria-label="Close Shop">X</button>' : '') +
             '</div>' +
           '</div>' +
           '<div class="ov-shop-tabs">' + tabsHtml + '</div>' +
           '<div class="ov-shop-toast' + (toastMsg ? (' visible' + (toastIsError ? ' error' : '')) : '') + '">' + escapeHtml(toastMsg) + '</div>' +
-          '<div class="ov-shop-body">' + bodyHtml + '</div>' +
+          '<div class="ov-shop-main">' +
+            '<div class="ov-shop-body">' + bodyHtml + '</div>' +
+            '<aside class="ov-shop-tryon" aria-label="Live 3D Try-On Preview">' +
+              '<div class="ov-tryon-hdr">3D TRY-ON</div>' +
+              '<canvas class="ov-tryon-canvas" width="150" height="184"></canvas>' +
+              '<div class="ov-tryon-label">' + escapeHtml(previewItem ? previewItem.name : 'Equipped Look') + '</div>' +
+              '<div class="ov-tryon-sub">' + escapeHtml(previewItem ? ('Previewing ' + previewItem.category) : 'Click any item to preview') + '</div>' +
+              (previewItem ? '<button type="button" class="ov-shop-btn ov-shop-btn-muted" data-shop-action="reset-preview" style="margin-top:6px;width:100%;">Reset Look</button>' : '') +
+            '</aside>' +
+          '</div>' +
         '</div>';
+
+      renderTryOnPreview();
+    }
+
+    var previewItem = null;
+    var previewYaw = -0.42;
+
+    function renderTryOnPreview() {
+      if (unmounted || typeof containerEl.querySelector !== 'function') return;
+      var canvas = containerEl.querySelector('.ov-tryon-canvas');
+      if (!canvas || !MC.SkinStudio || typeof MC.SkinStudio.render3DPreview !== 'function') return;
+      try {
+        var activeSkin = typeof MC.SkinStudio.getActiveSkin === 'function' ? MC.SkinStudio.getActiveSkin() : null;
+        var pixels = activeSkin && activeSkin.pixels ? activeSkin.pixels : (typeof MC.SkinStudio.getActivePixels === 'function' ? MC.SkinStudio.getActivePixels() : null);
+        var armModel = activeSkin && activeSkin.armModel ? activeSkin.armModel : 'classic';
+        var eq = getEquipped();
+        var cos = {
+          cape: eq.cape || null,
+          hat: eq.hat || null,
+          trail: eq.trail || null
+        };
+        if (previewItem) {
+          if (previewItem.category === 'cape') cos.cape = previewItem;
+          else if (previewItem.category === 'hat') cos.hat = previewItem;
+          else if (previewItem.category === 'trail') cos.trail = previewItem;
+          else if (previewItem.category === 'skin' && typeof MC.SkinStudio.getShopSkinPixels === 'function') {
+            var sp = MC.SkinStudio.getShopSkinPixels(previewItem.id);
+            if (sp) pixels = sp;
+          }
+        }
+        if (pixels) {
+          MC.SkinStudio.render3DPreview(canvas, pixels, {
+            yaw: previewYaw,
+            pitch: 0.14,
+            walkPhase: 0.4,
+            armModel: armModel,
+            showOverlay: true,
+            cosmetics: cos
+          });
+        }
+      } catch (_) {}
     }
 
     function onClick(e) {
@@ -2171,6 +2286,30 @@
 
       if (action === 'close') {
         if (typeof opts.onClose === 'function') opts.onClose();
+        return;
+      }
+
+      if (action === 'open-skin-studio') {
+        playSfx('ui');
+        if (typeof opts.onOpenSkinStudio === 'function') opts.onOpenSkinStudio();
+        return;
+      }
+
+      if (action === 'reset-preview') {
+        playSfx('ui');
+        previewItem = null;
+        render();
+        return;
+      }
+
+      if (action === 'preview-item') {
+        var pid = target.getAttribute('data-item-id');
+        if (pid && CATALOG_MAP[pid]) {
+          previewItem = CATALOG_MAP[pid];
+          previewYaw = previewItem.category === 'cape' ? Math.PI - 0.38 : -0.42;
+          playSfx('ui');
+          render();
+        }
         return;
       }
 
@@ -2277,6 +2416,172 @@
     return handle;
   }
 
+  // ---------------------------------------------------------------------------
+  // Pro Shop Blueprints (3 Buildable Voxel Structures for bp_* Catalog Items)
+  // ---------------------------------------------------------------------------
+  var _shopBlueprintCache = null;
+
+  function makeShopBpBuilder(id, name, description, w, h, d) {
+    var palette = [];
+    var pMap = Object.create(null);
+    var grid = Object.create(null);
+    function idxOf(blockName) {
+      var idx = pMap[blockName];
+      if (idx === undefined) {
+        idx = palette.length;
+        palette.push(blockName);
+        pMap[blockName] = idx;
+      }
+      return idx;
+    }
+    function set(x, y, z, blockName, meta) {
+      if (x < 0 || x >= w || y < 0 || y >= h || z < 0 || z >= d) return;
+      var k = x + ',' + y + ',' + z;
+      if (!blockName || blockName === 'AIR') { delete grid[k]; return; }
+      var m = (meta | 0) & 255;
+      grid[k] = m !== 0 ? [x, y, z, idxOf(blockName), m] : [x, y, z, idxOf(blockName)];
+    }
+    function fill(x1, y1, z1, x2, y2, z2, blockName, meta) {
+      for (var y = y1; y <= y2; y++) {
+        for (var z = z1; z <= z2; z++) {
+          for (var x = x1; x <= x2; x++) set(x, y, z, blockName, meta);
+        }
+      }
+    }
+    function clear(x1, y1, z1, x2, y2, z2) { fill(x1, y1, z1, x2, y2, z2, 'AIR', 0); }
+    function build() {
+      var keys = Object.keys(grid);
+      var blocks = [];
+      for (var i = 0; i < keys.length; i++) blocks.push(grid[keys[i]]);
+      blocks.sort(function (a, b) { return (a[1] - b[1]) || (a[2] - b[2]) || (a[0] - b[0]); });
+      return {
+        version: 1,
+        id: id,
+        name: name,
+        author: 'Voxel Market Pro',
+        description: description,
+        builtin: false,
+        shopBlueprint: true,
+        size: [w, h, d],
+        palette: palette,
+        blocks: blocks
+      };
+    }
+    return { set: set, fill: fill, clear: clear, build: build };
+  }
+
+  function buildShopBlueprints() {
+    if (_shopBlueprintCache) return _shopBlueprintCache;
+    var map = Object.create(null);
+
+    // 1. Grand Castle Keep (11x10x11)
+    var c = makeShopBpBuilder('grand_castle', 'Grand Castle Keep', 'Stone brick medieval citadel with four corner watchtowers, battlements, arched gatehouse, and banner hall.', 11, 10, 11);
+    c.fill(0, 0, 0, 10, 0, 10, 'STONE_BRICKS');
+    c.fill(2, 0, 2, 8, 0, 8, 'COBBLESTONE');
+    c.fill(1, 1, 1, 9, 5, 9, 'STONE_BRICKS');
+    c.clear(2, 1, 2, 8, 5, 8);
+    // Gatehouse arch at z=9
+    c.clear(4, 1, 9, 6, 3, 9);
+    c.set(3, 4, 9, 'GOLD_BLOCK');
+    c.set(7, 4, 9, 'GOLD_BLOCK');
+    c.set(5, 4, 9, 'GLOWSTONE');
+    // 4 Corner Towers (3x3 footprint, height 9)
+    var corners = [[0, 0], [8, 0], [0, 8], [8, 8]];
+    for (var ci = 0; ci < corners.length; ci++) {
+      var tx = corners[ci][0], tz = corners[ci][1];
+      c.fill(tx, 1, tz, tx + 2, 8, tz + 2, 'STONE_BRICKS');
+      c.clear(tx + 1, 1, tz + 1, tx + 1, 7, tz + 1);
+      c.set(tx, 9, tz, 'STONE_BRICKS');
+      c.set(tx + 2, 9, tz, 'STONE_BRICKS');
+      c.set(tx, 9, tz + 2, 'STONE_BRICKS');
+      c.set(tx + 2, 9, tz + 2, 'STONE_BRICKS');
+      c.set(tx + 1, 9, tz + 1, 'TORCH');
+    }
+    // Wall battlements + banners
+    for (var wx = 3; wx <= 7; wx += 2) {
+      c.set(wx, 6, 1, 'STONE_BRICKS');
+      c.set(wx, 6, 9, 'STONE_BRICKS');
+      c.set(1, 6, wx, 'STONE_BRICKS');
+      c.set(9, 6, wx, 'STONE_BRICKS');
+    }
+    c.fill(4, 1, 3, 6, 1, 7, 'WOOL_RED');
+    c.set(5, 1, 2, 'GOLD_BLOCK');
+    c.set(5, 2, 2, 'GLOWSTONE');
+    map.grand_castle = c.build();
+
+    // 2. Floating Sky Villa (11x8x11)
+    var s = makeShopBpBuilder('sky_villa', 'Floating Sky Villa', 'Elevated cloud-white & oak sky estate with glass pavilion, garden deck, and glowing underside.', 11, 8, 11);
+    s.fill(2, 0, 2, 8, 0, 8, 'WOOL');
+    s.fill(1, 1, 1, 9, 1, 9, 'WOOL');
+    s.fill(2, 1, 2, 8, 1, 8, 'BIRCH_PLANKS');
+    s.set(5, 0, 5, 'GLOWSTONE');
+    s.set(2, 1, 2, 'GLOWSTONE');
+    s.set(8, 1, 2, 'GLOWSTONE');
+    s.set(2, 1, 8, 'GLOWSTONE');
+    s.set(8, 1, 8, 'GLOWSTONE');
+    // Glass pavilion walls
+    s.fill(2, 2, 2, 8, 5, 8, 'GLASS');
+    s.clear(3, 2, 3, 7, 5, 7);
+    s.fill(2, 2, 2, 2, 5, 2, 'WOOL');
+    s.fill(8, 2, 2, 8, 5, 2, 'WOOL');
+    s.fill(2, 2, 8, 2, 5, 8, 'WOOL');
+    s.fill(8, 2, 8, 8, 5, 8, 'WOOL');
+    s.clear(4, 2, 8, 6, 4, 8);
+    // Roof terrace + garden
+    s.fill(1, 6, 1, 9, 6, 9, 'WOOL');
+    s.fill(3, 6, 3, 7, 6, 7, 'GLASS');
+    s.set(2, 7, 2, 'CHERRY_LEAVES');
+    s.set(8, 7, 2, 'CHERRY_LEAVES');
+    s.set(2, 7, 8, 'CHERRY_LEAVES');
+    s.set(8, 7, 8, 'CHERRY_LEAVES');
+    s.set(5, 2, 4, 'GLOWSTONE');
+    map.sky_villa = s.build();
+
+    // 3. Redstone Observatory (9x12x9)
+    var r = makeShopBpBuilder('redstone_tower', 'Redstone Observatory', 'Multi-story stone & iron spire crowned with a glowing redstone beacon dome and lab deck.', 9, 12, 9);
+    r.fill(1, 0, 1, 7, 0, 7, 'STONE_BRICKS');
+    r.fill(2, 1, 2, 6, 7, 6, 'STONE_BRICKS');
+    r.clear(3, 1, 3, 5, 7, 5);
+    // Entrance + corner iron ribs
+    r.clear(4, 1, 6, 4, 2, 6);
+    for (var ry = 1; ry <= 7; ry++) {
+      r.set(2, ry, 2, 'IRON_BLOCK');
+      r.set(6, ry, 2, 'IRON_BLOCK');
+      r.set(2, ry, 6, 'IRON_BLOCK');
+      r.set(6, ry, 6, 'IRON_BLOCK');
+      r.set(3, ry, 3, 'LADDER');
+    }
+    // Redstone mid-ring & observatory deck
+    r.fill(1, 8, 1, 7, 8, 7, 'IRON_BLOCK');
+    r.fill(2, 8, 2, 6, 8, 6, 'REDSTONE_LAMP_LIT');
+    r.fill(2, 9, 2, 6, 10, 6, 'GLASS');
+    r.clear(3, 9, 3, 5, 10, 5);
+    r.set(4, 9, 4, 'GLOWSTONE');
+    r.fill(3, 11, 3, 5, 11, 5, 'OBSIDIAN');
+    r.set(4, 11, 4, 'REDSTONE_LAMP_LIT');
+    map.redstone_tower = r.build();
+
+    _shopBlueprintCache = map;
+    return map;
+  }
+
+  function getShopBlueprint(idOrBpId) {
+    if (typeof idOrBpId !== 'string' || !idOrBpId) return null;
+    var bpId = idOrBpId;
+    var item = CATALOG_MAP[idOrBpId];
+    if (item && item.category === 'blueprint' && item.blueprintId) {
+      bpId = item.blueprintId;
+    }
+    var map = buildShopBlueprints();
+    var bp = map[bpId];
+    return bp ? cloneSimple(bp) : null;
+  }
+
+  function getAllShopBlueprints() {
+    var map = buildShopBlueprints();
+    return [cloneSimple(map.grand_castle), cloneSimple(map.sky_villa), cloneSimple(map.redstone_tower)];
+  }
+
   // Initialize state cleanly on load
   loadFromStorage();
 
@@ -2326,6 +2631,8 @@
     getEquipped: getEquipped,
     isBlueprintUnlocked: isBlueprintUnlocked,
     getUnlockedBlueprints: getUnlockedBlueprints,
+    getShopBlueprint: getShopBlueprint,
+    getAllShopBlueprints: getAllShopBlueprints,
 
     // Persistence, Sync & Events
     serializeState: serializeState,

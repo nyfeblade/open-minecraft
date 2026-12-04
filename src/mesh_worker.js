@@ -44,8 +44,10 @@
       return v === 0 ? 1 : v;
     }
 
-    function packLightTint(pl8, tint15) {
-      return ((tint15 & 0x7FFF) << 8) | (pl8 & 255);
+    var SUBMERGED_BIT = 0x800000;
+
+    function packLightTint(pl8, tint15, submerged) {
+      return ((submerged ? 1 : 0) << 23) | ((tint15 & 0x7FFF) << 8) | (pl8 & 255);
     }
 
     function createFloatBuf(cap) { return { data: new Float32Array(cap), len: 0 }; }
@@ -398,6 +400,7 @@
       var T = state.texMap || {};
       var GRASS = B.GRASS !== undefined ? B.GRASS : 1;
       var BEDROCK = B.BEDROCK !== undefined ? B.BEDROCK : 11;
+      var WATER = B.WATER !== undefined ? B.WATER : 12;
       var LAVA = B.LAVA !== undefined ? B.LAVA : 13;
       var OAK_LEAVES = B.OAK_LEAVES !== undefined ? B.OAK_LEAVES : 16;
       var FURNACE_LIT = B.FURNACE_LIT !== undefined ? B.FURNACE_LIT : 30;
@@ -673,7 +676,8 @@
                 }
 
                 computeFaceCorners(lx + nx, ly + ny, lz + nz, udx, udy, udz, vdx, vdy, vdz, minBlk);
-                maskA[rowOff + u] = (((tex + 1) & 255) | (cAO[0] << 8) | (cAO[1] << 10) | (cAO[2] << 12) | (cAO[3] << 14) | ((tint15 & 0x7FFF) << 16)) >>> 0;
+                var submerged = (nid === WATER) ? 1 : 0;
+                maskA[rowOff + u] = (((tex + 1) & 255) | (cAO[0] << 8) | (cAO[1] << 10) | (cAO[2] << 12) | (cAO[3] << 14) | ((tint15 & 0x7FFF) << 16) | (submerged << 31)) >>> 0;
                 maskB[rowOff + u] = (cLight[0] | (cLight[1] << 8) | (cLight[2] << 16) | (cLight[3] << 24)) >>> 0;
                 anyFace = true;
               }
@@ -684,7 +688,8 @@
               var gTex = (a & 255) - 1;
               var a0 = AO_CURVE[(a >>> 8) & 3], a1 = AO_CURVE[(a >>> 10) & 3], a2 = AO_CURVE[(a >>> 12) & 3], a3 = AO_CURVE[(a >>> 14) & 3];
               var tintShift = ((a >>> 16) & 0x7FFF) << 8;
-              var l0 = tintShift | (b & 255), l1 = tintShift | ((b >>> 8) & 255), l2 = tintShift | ((b >>> 16) & 255), l3 = tintShift | ((b >>> 24) & 255);
+              var submergedShift = (a >>> 31) ? SUBMERGED_BIT : 0;
+              var l0 = submergedShift | tintShift | (b & 255), l1 = submergedShift | tintShift | ((b >>> 8) & 255), l2 = submergedShift | tintShift | ((b >>> 16) & 255), l3 = submergedShift | tintShift | ((b >>> 24) & 255);
               pos[axis] = planeD;
               pos[uAxis] = su;     pos[vAxis] = sv;     var x0 = pos[0] + wx0, y0 = pos[1], z0 = pos[2] + wz0;
               pos[uAxis] = su + w; pos[vAxis] = sv;     var x1 = pos[0] + wx0, y1 = pos[1], z1 = pos[2] + wz0;
@@ -781,11 +786,13 @@
                 var sy1 = topSlab ? wy + 1.0 : wy + 0.5;
                 for (var slf = 0; slf < 6; slf++) {
                   var sFace = FACES[slf];
+                  var slNid = sampleBlock(sx + sFace.nx, sy + sFace.ny, sz + sFace.nz, BEDROCK);
+                  var slSub = (slNid === WATER) ? SUBMERGED_BIT : 0;
                   var slTex = faceTexTable[sid * 6 + slf];
                   var sUdx = sFace.uAxis === 0 ? 1 : 0, sUdy = sFace.uAxis === 1 ? 1 : 0, sUdz = sFace.uAxis === 2 ? 1 : 0;
                   var sVdx = sFace.vAxis === 0 ? 1 : 0, sVdy = sFace.vAxis === 1 ? 1 : 0, sVdz = sFace.vAxis === 2 ? 1 : 0;
                   computeFaceCorners(sx + sFace.nx, sy + sFace.ny, sz + sFace.nz, sUdx, sUdy, sUdz, sVdx, sVdy, sVdz, 0);
-                  emitBoxFace9(solidVBuf, solidIBuf, slf, wx, sy0, wz, wx + 1, sy1, wz + 1, 0, 1, slf >= 2 ? (topSlab ? 0 : 0.5) : 0, slf >= 2 ? (topSlab ? 0.5 : 1) : 1, slTex, AO_CURVE[cAO[0]], AO_CURVE[cAO[1]], AO_CURVE[cAO[2]], AO_CURVE[cAO[3]], cLight[0], cLight[1], cLight[2], cLight[3]);
+                  emitBoxFace9(solidVBuf, solidIBuf, slf, wx, sy0, wz, wx + 1, sy1, wz + 1, 0, 1, slf >= 2 ? (topSlab ? 0 : 0.5) : 0, slf >= 2 ? (topSlab ? 0.5 : 1) : 1, slTex, AO_CURVE[cAO[0]], AO_CURVE[cAO[1]], AO_CURVE[cAO[2]], AO_CURVE[cAO[3]], slSub | cLight[0], slSub | cLight[1], slSub | cLight[2], slSub | cLight[3]);
                 }
                 continue;
               }
@@ -802,11 +809,12 @@
                 var cFace = FACES[cf];
                 var cnid = sampleBlock(sx + cFace.nx, sy + cFace.ny, sz + cFace.nz, BEDROCK);
                 if (isOpaqueOccluder[cnid]) continue;
+                var cSub = (cnid === WATER) ? SUBMERGED_BIT : 0;
                 var cUdx = cFace.uAxis === 0 ? 1 : 0, cUdy = cFace.uAxis === 1 ? 1 : 0, cUdz = cFace.uAxis === 2 ? 1 : 0;
                 var cVdx = cFace.vAxis === 0 ? 1 : 0, cVdy = cFace.vAxis === 1 ? 1 : 0, cVdz = cFace.vAxis === 2 ? 1 : 0;
                 computeFaceCorners(sx + cFace.nx, sy + cFace.ny, sz + cFace.nz, cUdx, cUdy, cUdz, cVdx, cVdy, cVdz, 0);
                 var boxTex = useOakTint ? TEX_LEAVES_OAK_GRAY : (useJungleTint ? TEX_JUNGLE_LEAVES_GRAY : (useAcaciaTint ? TEX_ACACIA_LEAVES_GRAY : (isCherryLeaves ? TEX_CHERRY_LEAVES : faceTexTable[sid * 6 + cf])));
-                emitBoxFace9(targetV, targetI, cf, wx, wy, wz, wx + 1, wy + 1, wz + 1, 0, 1, 0, 1, boxTex, AO_CURVE[cAO[0]], AO_CURVE[cAO[1]], AO_CURVE[cAO[2]], AO_CURVE[cAO[3]], leafTintShift | cLight[0], leafTintShift | cLight[1], leafTintShift | cLight[2], leafTintShift | cLight[3]);
+                emitBoxFace9(targetV, targetI, cf, wx, wy, wz, wx + 1, wy + 1, wz + 1, 0, 1, 0, 1, boxTex, AO_CURVE[cAO[0]], AO_CURVE[cAO[1]], AO_CURVE[cAO[2]], AO_CURVE[cAO[3]], cSub | leafTintShift | cLight[0], cSub | leafTintShift | cLight[1], cSub | leafTintShift | cLight[2], cSub | leafTintShift | cLight[3]);
               }
             }
           }

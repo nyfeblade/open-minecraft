@@ -613,14 +613,24 @@
   }
 
   function register(username, password, guestData) {
+    if (username && typeof username === 'object') {
+      return registerImpl('register', username.username, username.password, username.guestData);
+    }
     return registerImpl('register', username, password, guestData);
   }
 
   function guestUpgrade(username, password, guestData) {
+    if (username && typeof username === 'object') {
+      return registerImpl('guest_upgrade', username.username, username.password, username.guestData);
+    }
     return registerImpl('guest_upgrade', username, password, guestData);
   }
 
   function login(username, password) {
+    if (username && typeof username === 'object') {
+      password = username.password;
+      username = username.username;
+    }
     return apiRequest('/api/auth', {
       method: 'POST',
       body: { action: 'login', username: username, password: password }
@@ -1894,49 +1904,55 @@
     var style = doc.createElement('style');
     style.id = HUB_STYLE_ID;
     style.textContent = [
-      '.ov-hub-backdrop{position:fixed;inset:0;z-index:9500;background:rgba(7,10,18,0.78);backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e8eef8;padding:16px;box-sizing:border-box}',
+      '.ov-hub-backdrop{position:fixed;inset:0;z-index:9500;background-color:#362519;background-image:var(--mc-tex-dirt);background-size:64px 64px;background-repeat:repeat;image-rendering:pixelated;display:none;align-items:stretch;justify-content:stretch;font-family:\'Minecraft\',monospace;color:#ffffff;padding:0;box-sizing:border-box}',
+      '.ov-hub-backdrop *{box-sizing:border-box;border-radius:0!important}',
       '.ov-hub-backdrop.open{display:flex}',
-      '.ov-hub-shell{width:min(980px,96vw);max-height:min(760px,92vh);background:linear-gradient(160deg,#121826 0%,#0c111c 100%);border:1px solid rgba(110,168,254,0.28);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,0.65);display:flex;flex-direction:column;overflow:hidden}',
-      '.ov-hub-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.09);background:rgba(255,255,255,0.02)}',
-      '.ov-hub-title{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;letter-spacing:0.3px}',
-      '.ov-hub-pill{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(46,204,113,0.16);color:#4ade80;border:1px solid rgba(74,222,128,0.35)}',
-      '.ov-hub-pill.offline{background:rgba(245,158,11,0.15);color:#fbbf24;border-color:rgba(251,191,36,0.35)}',
-      '.ov-hub-close{background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.12);color:#d7e1f0;border-radius:8px;padding:6px 11px;cursor:pointer;font-weight:600}',
-      '.ov-hub-close:hover{background:rgba(255,255,255,0.15)}',
-      '.ov-hub-tabs{display:flex;gap:6px;padding:10px 18px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(0,0,0,0.18);flex-wrap:wrap}',
-      '.ov-hub-tab{background:transparent;border:1px solid transparent;color:#9eb0cc;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px;transition:all .15s}',
-      '.ov-hub-tab:hover{color:#fff;background:rgba(255,255,255,0.05)}',
-      '.ov-hub-tab.active{color:#fff;background:linear-gradient(135deg,#2563eb,#1d4ed8);border-color:rgba(147,197,253,0.4)}',
-      '.ov-hub-body{padding:18px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:14px}',
-      '.ov-hub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}',
-      '.ov-hub-card{background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.09);border-radius:11px;padding:14px;display:flex;flex-direction:column;gap:10px}',
-      '.ov-hub-card h3{margin:0;font-size:14px;font-weight:700;color:#f1f5f9}',
-      '.ov-hub-muted{font-size:12px;color:#94a3b8;line-height:1.45}',
+      '.ov-hub-shell{width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;background:transparent}',
+      '.ov-hub-header{display:flex;align-items:center;justify-content:space-between;padding:12px 20px;background:transparent}',
+      '.ov-hub-title{display:flex;align-items:center;gap:12px;font-weight:normal;font-size:19px;color:#ffffff;text-shadow:2px 2px 0 #3f3f3f}',
+      '.ov-hub-pill{font-size:12px;padding:2px 8px;background:#000000;color:#55ff55;border:2px solid #555555;text-shadow:2px 2px 0 #153f15}',
+      '.ov-hub-pill.offline{color:#ffaa00;text-shadow:2px 2px 0 #3f2a00}',
+      '.ov-hub-close{background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;border:2px solid #000000;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.34),inset -2px -3px 0 rgba(0,0,0,0.44);color:#e0e0e0;text-shadow:2px 2px 0 #3f3f3f;padding:6px 14px;cursor:pointer;font-family:\'Minecraft\',monospace;font-size:14px}',
+      '.ov-hub-close:hover{background-image:var(--mc-tex-btn-hover);color:#ffffa0}',
+      '.ov-hub-tabs{display:flex;gap:8px;padding:4px 20px 12px;justify-content:center;flex-wrap:wrap}',
+      '.ov-hub-tab{background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;border:2px solid #000000;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.34),inset -2px -3px 0 rgba(0,0,0,0.44);color:#e0e0e0;text-shadow:2px 2px 0 #3f3f3f;padding:7px 14px;cursor:pointer;font-family:\'Minecraft\',monospace;font-size:14px}',
+      '.ov-hub-tab:hover{background-image:var(--mc-tex-btn-hover);color:#ffffa0}',
+      '.ov-hub-tab.active{background-image:var(--mc-tex-btn-hover);border-color:#ffffff;color:#ffffa0;text-shadow:2px 2px 0 #3f3f28}',
+      '.ov-hub-body{padding:16px 24px 20px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:14px;background-color:#1c130d;background-image:var(--mc-tex-dirt-trough);background-size:64px 64px;border-top:2px solid #000000;border-bottom:2px solid #000000;box-shadow:inset 0 10px 12px -4px rgba(0,0,0,0.9),inset 0 -10px 12px -4px rgba(0,0,0,0.9)}',
+      '.ov-hub-grid{width:min(1040px,100%);margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}',
+      '.ov-hub-card{background:rgba(0,0,0,0.52);border:2px solid #555555;padding:12px;display:flex;flex-direction:column;gap:10px}',
+      '.ov-hub-card h3{margin:0;font-size:15px;font-weight:normal;color:#ffffa0;text-shadow:2px 2px 0 #3f3f28}',
+      '.ov-hub-muted{font-size:12px;color:#aaaaaa;text-shadow:2px 2px 0 #262626;line-height:1.4}',
       '.ov-hub-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}',
-      '.ov-hub-input,.ov-hub-select{background:#090d16;border:1px solid rgba(148,163,184,0.3);color:#f8fafc;border-radius:8px;padding:8px 10px;font-size:13px;outline:none;box-sizing:border-box}',
-      '.ov-hub-input:focus,.ov-hub-select:focus{border-color:#60a5fa}',
-      '.ov-hub-btn{background:#2563eb;border:none;color:#fff;border-radius:8px;padding:8px 13px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}',
-      '.ov-hub-btn:hover{background:#3b82f6}',
-      '.ov-hub-btn.green{background:#16a34a}.ov-hub-btn.green:hover{background:#22c55e}',
-      '.ov-hub-btn.ghost{background:rgba(255,255,255,0.08);color:#e2e8f0}.ov-hub-btn.ghost:hover{background:rgba(255,255,255,0.16)}',
-      '.ov-hub-btn.danger{background:#dc2626}.ov-hub-btn.danger:hover{background:#ef4444}',
-      '.ov-hub-list{display:flex;flex-direction:column;gap:8px}',
-      '.ov-hub-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:9px;background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.07)}',
-      '.ov-hub-dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:#64748b}',
-      '.ov-hub-dot.online{background:#22c55e;box-shadow:0 0 8px #22c55e}',
-      '.ov-hub-mode-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}',
-      '.ov-hub-mode-btn{text-align:left;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.1);border-radius:9px;padding:9px;color:#e2e8f0;cursor:pointer}',
-      '.ov-hub-mode-btn.selected{border-color:#60a5fa;background:rgba(37,99,235,0.22)}',
+      '.ov-hub-input,.ov-hub-select{background:#000000;border:2px solid #a0a0a0;color:#ffffff;padding:7px 9px;font-family:\'Minecraft\',monospace;font-size:13px;outline:none;box-sizing:border-box}',
+      '.ov-hub-input:focus,.ov-hub-select:focus{border-color:#ffffff}',
+      '.ov-hub-btn{background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;border:2px solid #000000;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.34),inset -2px -3px 0 rgba(0,0,0,0.44);color:#e0e0e0;text-shadow:2px 2px 0 #3f3f3f;padding:7px 12px;font-family:\'Minecraft\',monospace;font-size:13px;cursor:pointer;white-space:nowrap}',
+      '.ov-hub-btn:hover{background-image:var(--mc-tex-btn-hover);color:#ffffa0}',
+      '.ov-hub-btn.green{color:#55ff55;text-shadow:2px 2px 0 #153f15}',
+      '.ov-hub-btn.ghost{color:#e0e0e0}',
+      '.ov-hub-btn.danger{color:#ff8080;text-shadow:2px 2px 0 #3f1515}',
+      '.ov-hub-list{display:flex;flex-direction:column;gap:6px}',
+      '.ov-hub-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:rgba(0,0,0,0.45);border:2px solid #404040}',
+      '.ov-hub-item:hover{background:#000000;border-color:#ffffff}',
+      '.ov-hub-ping{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#aaaaaa;text-shadow:2px 2px 0 #000000}',
+      '.ov-hub-dot{width:8px;height:8px;display:inline-block;background:#808080;border:1px solid #000000}',
+      '.ov-hub-dot.online{background:#55ff55}',
+      '.ov-hub-mode-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:6px}',
+      '.ov-hub-mode-btn{text-align:left;background:rgba(16,16,16,0.82);border:2px solid #555555;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.12),inset -2px -2px 0 rgba(0,0,0,0.6);padding:8px;color:#ffffff;font-family:\'Minecraft\',monospace;cursor:pointer}',
+      '.ov-hub-mode-btn:hover{border-color:#aaaaaa;background:rgba(32,36,56,0.9)}',
+      '.ov-hub-mode-btn.selected{background:#2d3a6e;border-color:#ffffff;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.28),inset -2px -2px 0 rgba(0,0,0,0.45);color:#ffffa0}',
+      '.ov-hub-mode-btn .ov-hub-muted{color:#cccccc}',
+      '.ov-hub-root input[type="checkbox"]{accent-color:#55ff55;width:14px;height:14px;cursor:pointer}',
       '.ov-hub-swatches{display:flex;gap:4px;margin:4px 0}',
-      '.ov-hub-swatch{width:18px;height:18px;border-radius:4px;border:1px solid rgba(255,255,255,0.25)}',
+      '.ov-hub-swatch{width:18px;height:18px;border:2px solid #000000}',
       '.ov-hub-table{width:100%;border-collapse:collapse;font-size:13px}',
-      '.ov-hub-table th,.ov-hub-table td{padding:8px 10px;text-align:left;border-bottom:1px solid rgba(255,255,255,0.07)}',
-      '.ov-hub-table th{color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:0.6px}',
-      '.ov-hub-table tr.me{background:rgba(37,99,235,0.2)}',
-      '.ov-hub-badge{font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(99,102,241,0.22);color:#c7d2fe}',
-      '.ov-hub-notice{font-size:12px;padding:8px 11px;border-radius:8px;background:rgba(59,130,246,0.15);border:1px solid rgba(96,165,250,0.3);color:#dbeafe}',
-      '.ov-hub-notice.err{background:rgba(220,38,38,0.16);border-color:rgba(248,113,113,0.35);color:#fecaca}',
-      '.ov-hub-notice.ok{background:rgba(22,163,74,0.16);border-color:rgba(74,222,128,0.35);color:#bbf7d0}'
+      '.ov-hub-table th,.ov-hub-table td{padding:7px 9px;text-align:left;border-bottom:2px solid #333333;text-shadow:2px 2px 0 #000000}',
+      '.ov-hub-table th{color:#ffffa0;font-weight:normal;font-size:12px}',
+      '.ov-hub-table tr.me{background:rgba(85,85,255,0.22)}',
+      '.ov-hub-badge{font-size:11px;padding:1px 6px;background:#000000;border:1px solid #555555;color:#55ffff}',
+      '.ov-hub-notice{width:min(1040px,100%);margin:0 auto;font-size:13px;padding:8px 12px;background:#000000;border:2px solid #55ffff;color:#ffffff;text-shadow:2px 2px 0 #000000}',
+      '.ov-hub-notice.err{border-color:#ff5555;color:#ffaaaa}',
+      '.ov-hub-notice.ok{border-color:#55ff55;color:#aaffaa}'
     ].join('');
     (doc.head || doc.documentElement).appendChild(style);
   }
@@ -1967,6 +1983,39 @@
     var lbMetric = 'blocksMined';
     var authSubTab = 'login';
     var statusBanner = null; // { type: 'ok'|'err'|'info', text }
+    var pendingMessageTarget = null;
+    var dmController = null;
+    var unreadDmCount = (MC.Messaging && typeof MC.Messaging.getUnreadCount === 'function')
+      ? MC.Messaging.getUnreadCount()
+      : 0;
+    var unsubUnread = (MC.Messaging && typeof MC.Messaging.onUnreadChange === 'function')
+      ? MC.Messaging.onUnreadChange(function (cnt) {
+        unreadDmCount = Number(cnt) || 0;
+        var badgeEl = root.querySelector('[data-ov-dm-unread-badge]');
+        if (badgeEl) {
+          badgeEl.textContent = unreadDmCount > 0 ? String(unreadDmCount) : '';
+          badgeEl.style.display = unreadDmCount > 0 ? 'inline-block' : 'none';
+        }
+      })
+      : null;
+
+    function destroyDmMount() {
+      if (dmController && typeof dmController.destroy === 'function') {
+        try { dmController.destroy(); } catch (_) {}
+      }
+      dmController = null;
+    }
+
+    function isSelfUsername(uname) {
+      if (!uname) return false;
+      var targetLow = String(uname).trim().toLowerCase();
+      if (state.user && state.user.username && state.user.username.toLowerCase() === targetLow) return true;
+      if (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') {
+        var st = MC.Multiplayer.getStatus();
+        if (st && st.playerName && st.playerName.toLowerCase() === targetLow) return true;
+      }
+      return false;
+    }
 
     var cache = {
       rooms: [],
@@ -1996,19 +2045,57 @@
           '</button>';
       }).join('');
 
+      var pingSvg = '<svg width="20" height="16" viewBox="0 0 10 8" shape-rendering="crispEdges">' +
+        '<rect x="0" y="6" width="1.6" height="2" fill="#55ff55"/>' +
+        '<rect x="2" y="5" width="1.6" height="3" fill="#55ff55"/>' +
+        '<rect x="4" y="3" width="1.6" height="5" fill="#55ff55"/>' +
+        '<rect x="6" y="2" width="1.6" height="6" fill="#55ff55"/>' +
+        '<rect x="8" y="0" width="1.6" height="8" fill="#55ff55"/>' +
+      '</svg>';
+
       var roomsHtml = cache.rooms.length === 0
         ? '<div class="ov-hub-muted">No public rooms active right now. Start one below or click Quick Match!</div>'
         : cache.rooms.map(function (r) {
+          var maxP = r.maxPlayers || 8;
+          var hostName = r.hostName || 'Host';
+          var msgHostBtn = (!isSelfUsername(hostName) && hostName !== 'Host')
+            ? '<button type="button" class="ov-hub-btn ghost" data-message-player="' + escapeHtml(hostName) + '">Message</button>'
+            : '';
           return '<div class="ov-hub-item">' +
             '<div>' +
-            '<strong>' + escapeHtml(r.worldName || 'OpenVoxel World') + '</strong> ' +
+            '<span style="color:#ffffff;text-shadow:2px 2px 0 #000000">' + escapeHtml(r.worldName || 'OpenVoxel World') + '</span> ' +
             '<span class="ov-hub-badge">' + escapeHtml(r.worldMode || 'survival') + '</span> ' +
             '<span class="ov-hub-badge">' + escapeHtml(r.code) + '</span>' +
-            '<div class="ov-hub-muted">Host: ' + escapeHtml(r.hostName || 'Host') + ' · ' + (r.playerCount || 1) + ' player(s)</div>' +
+            '<div class="ov-hub-muted">Host: ' + escapeHtml(hostName) + '</div>' +
             '</div>' +
+            '<div class="ov-hub-row">' +
+            '<span class="ov-hub-ping">' + (r.playerCount || 1) + '/' + maxP + ' ' + pingSvg + '</span>' +
+            msgHostBtn +
             '<button type="button" class="ov-hub-btn green" data-join-room="' + escapeHtml(r.code) + '">Join</button>' +
+            '</div>' +
             '</div>';
         }).join('');
+
+      var inRoomPeers = (MC.Messaging && typeof MC.Messaging.getInRoomPeers === 'function')
+        ? MC.Messaging.getInRoomPeers()
+        : ((MC.Multiplayer && typeof MC.Multiplayer.isConnected === 'function' && MC.Multiplayer.isConnected() && typeof MC.Multiplayer.getPeerList === 'function')
+          ? (MC.Multiplayer.getPeerList() || [])
+          : []);
+      var inRoomSection = inRoomPeers.length > 0
+        ? '<h3 style="margin-top:8px">Players in Your Room (' + inRoomPeers.length + ')</h3>' +
+          '<div class="ov-hub-list">' +
+          inRoomPeers.map(function (p) {
+            return '<div class="ov-hub-item">' +
+              '<div class="ov-hub-row" style="gap:6px">' +
+                '<span class="ov-hub-dot online"></span>' +
+                '<strong>' + escapeHtml(p.name || 'Player') + '</strong>' +
+                '<span class="ov-hub-badge">P2P</span>' +
+              '</div>' +
+              '<button type="button" class="ov-hub-btn green" data-message-player="' + escapeHtml(p.name || '') + '">Message</button>' +
+            '</div>';
+          }).join('') +
+          '</div>'
+        : '';
 
       return '<div class="ov-hub-grid">' +
         '<div class="ov-hub-card">' +
@@ -2020,6 +2107,7 @@
             '</div>' +
           '</div>' +
           '<div class="ov-hub-list">' + roomsHtml + '</div>' +
+          inRoomSection +
         '</div>' +
         '<div class="ov-hub-card">' +
           '<h3>Join by 4-Letter Code</h3>' +
@@ -2102,6 +2190,7 @@
                 '<div class="ov-hub-muted">' + (f.online ? (f.currentRoom ? 'Playing in Room ' + escapeHtml(f.currentRoom) : 'Online') : 'Offline') + '</div>' +
               '</div>' +
               '<div class="ov-hub-row">' + joinBtn +
+                '<button type="button" class="ov-hub-btn" data-message-player="' + escapeHtml(f.username) + '">Message</button>' +
                 '<button type="button" class="ov-hub-btn ghost" data-remove-friend="' + escapeHtml(f.id) + '">Remove</button>' +
               '</div>' +
             '</div>';
@@ -2142,6 +2231,9 @@
             '<div class="ov-hub-row">' +
               '<button type="button" class="ov-hub-btn ghost" data-like-item="' + escapeHtml(item.id) + '">Like (' + (item.likes || 0) + ')</button>' +
               '<button type="button" class="ov-hub-btn green" data-import-item="' + escapeHtml(item.id) + '">1-Click Import</button>' +
+              ((item.authorName && !isSelfUsername(item.authorName))
+                ? '<button type="button" class="ov-hub-btn ghost" data-message-player="' + escapeHtml(item.authorName) + '">Message</button>'
+                : '') +
             '</div>' +
           '</div>';
         }).join('');
@@ -2174,15 +2266,19 @@
         : '';
 
       var rows = cache.leaderboard.length === 0
-        ? '<tr><td colspan="4" class="ov-hub-muted">No leaderboard scores recorded yet. Play and sync your profile to claim #1!</td></tr>'
+        ? '<tr><td colspan="5" class="ov-hub-muted">No leaderboard scores recorded yet. Play and sync your profile to claim #1!</td></tr>'
         : cache.leaderboard.map(function (e) {
-          var isMe = state.user && e.username === state.user.username;
+          var isMe = isSelfUsername(e.username);
           var medal = e.rank === 1 ? '#1 GOLD' : (e.rank === 2 ? '#2 SILVER' : (e.rank === 3 ? '#3 BRONZE' : '#' + e.rank));
+          var dmCell = isMe
+            ? '<span class="ov-hub-muted">You</span>'
+            : '<button type="button" class="ov-hub-btn ghost" data-message-player="' + escapeHtml(e.username) + '">Message</button>';
           return '<tr class="' + (isMe ? 'me' : '') + '">' +
             '<td><strong>' + medal + '</strong></td>' +
             '<td>' + escapeHtml(e.username) + '</td>' +
             '<td><span class="ov-hub-badge">Lv ' + (e.level || 1) + ' ' + escapeHtml(e.badge || 'Novice') + '</span></td>' +
             '<td><strong>' + formatNumber(e.score) + '</strong></td>' +
+            '<td>' + dmCell + '</td>' +
           '</tr>';
         }).join('');
 
@@ -2190,13 +2286,14 @@
         myRankBar +
         '<div class="ov-hub-card" style="padding:0;overflow:hidden">' +
           '<table class="ov-hub-table">' +
-            '<thead><tr><th>Rank</th><th>Player</th><th>Tier</th><th>Score</th></tr></thead>' +
+            '<thead><tr><th>Rank</th><th>Player</th><th>Tier</th><th>Score</th><th>Chat</th></tr></thead>' +
             '<tbody>' + rows + '</tbody>' +
           '</table>' +
         '</div>';
     }
 
     function render() {
+      destroyDmMount();
       var connPill = state.online
         ? '<span class="ov-hub-pill">ONLINE</span>'
         : '<span class="ov-hub-pill offline">OFFLINE MODE</span>';
@@ -2208,8 +2305,11 @@
       var bodyHtml = '';
       if (activeTab === 'play') bodyHtml = renderPlayTab();
       else if (activeTab === 'account') bodyHtml = renderAccountTab();
+      else if (activeTab === 'messages') bodyHtml = '<div id="ov-hub-messages-mount"></div>';
       else if (activeTab === 'gallery') bodyHtml = renderGalleryTab();
       else bodyHtml = renderLeaderboardTab();
+
+      var unreadBadgeHtml = '<span data-ov-dm-unread-badge style="margin-left:6px;padding:1px 5px;background:#5a1111;border:1px solid #ff5555;color:#ffffff;font-size:11px;display:' + (unreadDmCount > 0 ? 'inline-block' : 'none') + '">' + (unreadDmCount > 0 ? unreadDmCount : '') + '</span>';
 
       root.innerHTML =
         '<div class="ov-hub-shell" role="dialog" aria-label="OpenVoxel Online Hub">' +
@@ -2220,14 +2320,43 @@
           '<div class="ov-hub-tabs">' +
             '<button type="button" class="ov-hub-tab ' + (activeTab === 'play' ? 'active' : '') + '" data-tab="play">Play Online</button>' +
             '<button type="button" class="ov-hub-tab ' + (activeTab === 'account' ? 'active' : '') + '" data-tab="account">Account &amp; Friends</button>' +
+            '<button type="button" class="ov-hub-tab ' + (activeTab === 'messages' ? 'active' : '') + '" data-tab="messages">Messages' + unreadBadgeHtml + '</button>' +
             '<button type="button" class="ov-hub-tab ' + (activeTab === 'gallery' ? 'active' : '') + '" data-tab="gallery">Community Gallery</button>' +
             '<button type="button" class="ov-hub-tab ' + (activeTab === 'leaderboard' ? 'active' : '') + '" data-tab="leaderboard">Leaderboards</button>' +
           '</div>' +
           '<div class="ov-hub-body">' + bannerHtml + bodyHtml + '</div>' +
         '</div>';
+
+      if (activeTab === 'messages') {
+        var dmMountEl = root.querySelector('#ov-hub-messages-mount');
+        if (dmMountEl && MC.Messaging && typeof MC.Messaging.mount === 'function') {
+          var initTarget = pendingMessageTarget;
+          pendingMessageTarget = null;
+          dmController = MC.Messaging.mount(dmMountEl, {
+            initialTarget: initTarget,
+            onUnreadChange: function (cnt) {
+              unreadDmCount = Number(cnt) || 0;
+              var badgeEl = root.querySelector('[data-ov-dm-unread-badge]');
+              if (badgeEl) {
+                badgeEl.textContent = unreadDmCount > 0 ? String(unreadDmCount) : '';
+                badgeEl.style.display = unreadDmCount > 0 ? 'inline-block' : 'none';
+              }
+            }
+          });
+        } else if (dmMountEl) {
+          dmMountEl.innerHTML = '<div class="ov-hub-muted">Messaging module is unavailable.</div>';
+        }
+      }
     }
 
     function refreshActiveTab() {
+      if (activeTab === 'messages') {
+        if (dmController && typeof dmController.refresh === 'function') {
+          return dmController.refresh();
+        }
+        render();
+        return Promise.resolve();
+      }
       if (activeTab === 'play') {
         return listPublicRooms().then(function (r) {
           cache.rooms = r.rooms || [];
@@ -2295,6 +2424,14 @@
       if (target.dataset.lbMetric) {
         lbMetric = target.dataset.lbMetric;
         refreshActiveTab();
+        return;
+      }
+
+      if (target.dataset.messagePlayer) {
+        pendingMessageTarget = target.dataset.messagePlayer;
+        activeTab = 'messages';
+        statusBanner = null;
+        render();
         return;
       }
 
@@ -2454,8 +2591,20 @@
         render();
         return refreshActiveTab();
       },
+      openMessages: function (targetUsername) {
+        pendingMessageTarget = targetUsername || null;
+        activeTab = 'messages';
+        statusBanner = null;
+        root.classList.add('open');
+        render();
+      },
       refresh: refreshActiveTab,
       destroy: function () {
+        destroyDmMount();
+        if (unsubUnread) {
+          try { unsubUnread(); } catch (_) {}
+          unsubUnread = null;
+        }
         if (root.parentNode) root.parentNode.removeChild(root);
       },
       getElement: function () {
