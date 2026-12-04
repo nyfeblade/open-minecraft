@@ -7,6 +7,7 @@ const RELAY_TTL_MS = 2 * 60 * 1000; // 2 minutes
 const PEER_STALE_MS = 90 * 1000; // 90 seconds (3x 30s heartbeat)
 const DEFAULT_MAX_PLAYERS = 8;
 const MAX_ALLOWED_PLAYERS = 32;
+const MAX_BODY_BYTES = 65536; // 64 KB
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Excludes 0, 1, I, O
 const VALID_DIMENSIONS = new Set(['overworld', 'nether', 'end']);
 const VALID_MODES = new Set([
@@ -20,27 +21,96 @@ const VALID_MODES = new Set([
   'hardcore'
 ]);
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+const PRODUCTION_ALLOWED_ORIGINS = new Set([
+  'https://openvoxel.space.fast'
+]);
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), geolocation=(), payment=(), microphone=(self)',
   'Cache-Control': 'no-store'
 };
 
 const initializedDbs = new WeakSet();
 
-function jsonResponse(payload, status = 200) {
+function isAllowedOrigin(origin, request) {
+  if (!origin || typeof origin !== 'string') return false;
+  if (PRODUCTION_ALLOWED_ORIGINS.has(origin)) return true;
+  if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/.test(origin)) return true;
+  if (request && request.url) {
+    try {
+      const reqOrigin = new URL(request.url).origin;
+      if (reqOrigin && reqOrigin !== 'null' && origin === reqOrigin) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+function validateCsrfOrigin(request) {
+  if (!request || !request.headers) return true;
+  const origin = request.headers.get('Origin');
+  if (origin) {
+    return isAllowedOrigin(origin, request);
+  }
+  const secFetchSite = (request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+  return true;
+}
+
+function buildCorsHeaders(request) {
+  const origin = request && request.headers ? request.headers.get('Origin') : null;
+  const headers = {
+    ...SECURITY_HEADERS,
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Room-Token',
+    'Vary': 'Origin'
+  };
+  if (origin && isAllowedOrigin(origin, request)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
+  return headers;
+}
+
+function jsonResponse(request, payload, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...CORS_HEADERS
+      ...buildCorsHeaders(request)
     }
   });
 }
 
 function getDb(context) {
   return context && context.env && context.env.DB ? context.env.DB : null;
+}
+
+function bytesToHex(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function randomBytes(len) {
+  if (typeof crypto === 'undefined' || !crypto || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('Cryptographic RNG unavailable');
+  }
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
+  return bytes;
+}
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(String(text));
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return bytesToHex(new Uint8Array(digest));
 }
 
 function cleanString(value, fallback, maxLen) {
@@ -85,32 +155,20 @@ function normalizeMaxPlayers(raw) {
 
 function generateRoomCode() {
   const len = 4;
+  const bytes = randomBytes(len);
   let out = '';
-  if (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') {
-    const bytes = new Uint8Array(len);
-    crypto.getRandomValues(bytes);
-    for (let i = 0; i < len; i++) {
-      out += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
-    }
-    return out;
-  }
   for (let i = 0; i < len; i++) {
-    out += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    out += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
   }
   return out;
 }
 
 function generatePeerId() {
-  if (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') {
-    const bytes = new Uint8Array(6);
-    crypto.getRandomValues(bytes);
-    let hex = '';
-    for (let i = 0; i < bytes.length; i++) {
-      hex += bytes[i].toString(16).padStart(2, '0');
-    }
-    return `p_${hex}`;
-  }
-  return `p_${Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0')}`;
+  return `p_${bytesToHex(randomBytes(6))}`;
+}
+
+function generateRoomToken() {
+  return `rt_${bytesToHex(randomBytes(32))}`;
 }
 
 function parsePlayersWithStats(rawJson, now) {
@@ -141,6 +199,17 @@ function computePlayerCount(row, players, stalePruned) {
     return Math.max(1, stored - stalePruned);
   }
   return Math.max(1, players.length);
+}
+
+function sanitizePublicPlayerEntry(p) {
+  return {
+    peerId: p.peerId,
+    name: p.name,
+    skin: p.skin,
+    role: p.role,
+    dimension: p.dimension || 'overworld',
+    joinedAt: p.joinedAt
+  };
 }
 
 async function ensureSchema(db) {
@@ -219,15 +288,15 @@ function buildRoomUrl(request, code) {
   }
 }
 
-export async function OPTIONS() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function OPTIONS(request) {
+  return new Response(null, { status: 204, headers: buildCorsHeaders(request) });
 }
 
 export async function GET(request, context) {
   const now = Date.now();
   const db = getDb(context);
   if (!db) {
-    return jsonResponse({
+    return jsonResponse(request, {
       ok: true,
       backend: 'spacefast',
       dbAvailable: false,
@@ -244,7 +313,7 @@ export async function GET(request, context) {
     const url = new URL(request.url);
     const healthOnly = url.searchParams.get('health') === '1' || url.searchParams.get('health') === 'true';
     if (healthOnly) {
-      return jsonResponse({
+      return jsonResponse(request, {
         ok: true,
         backend: 'spacefast',
         dbAvailable: true,
@@ -276,7 +345,6 @@ export async function GET(request, context) {
       const worldMode = row.world_mode || gameMode;
       return {
         code: row.code,
-        hostId: row.host_id,
         hostName: row.host_name,
         seed: row.seed,
         worldMode,
@@ -287,7 +355,6 @@ export async function GET(request, context) {
         playerCount,
         maxPlayers,
         players: players.map((p) => ({
-          peerId: p.peerId,
           name: p.name,
           skin: p.skin,
           role: p.role
@@ -307,7 +374,7 @@ export async function GET(request, context) {
       rooms = rooms.filter((r) => r.playerCount < r.maxPlayers);
     }
 
-    return jsonResponse({
+    return jsonResponse(request, {
       ok: true,
       backend: 'spacefast',
       rooms,
@@ -315,34 +382,46 @@ export async function GET(request, context) {
       serverTime: now
     });
   } catch (err) {
-    return jsonResponse({
+    console.error('[api/rooms GET]', err && err.message ? err.message : err);
+    return jsonResponse(request, {
       ok: false,
       backend: 'spacefast',
-      error: err && err.message ? err.message : 'Failed to list rooms'
+      error: 'Internal server error'
     }, 500);
   }
 }
 
 export async function POST(request, context) {
+  if (!validateCsrfOrigin(request)) {
+    return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
+  }
   const db = getDb(context);
   if (!db) {
-    return jsonResponse({
+    return jsonResponse(request, {
       ok: false,
       error: 'Database binding (env.DB) is unavailable'
     }, 503);
   }
 
+  const cl = request && request.headers ? Number(request.headers.get('Content-Length') || 0) : 0;
+  if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
+    return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+  }
+
   let body = {};
   try {
     const text = await request.text();
+    if (text && text.length > MAX_BODY_BYTES) {
+      return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+    }
     if (text && text.trim()) {
       body = JSON.parse(text);
     }
   } catch (_) {
-    return jsonResponse({ ok: false, error: 'Invalid JSON request body' }, 400);
+    return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
   }
 
-  if (!body || typeof body !== 'object') {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
     body = {};
   }
 
@@ -358,20 +437,24 @@ export async function POST(request, context) {
   const isPublic = Boolean(body.isPublic || body.public) ? 1 : 0;
   const maxPlayers = normalizeMaxPlayers(body.maxPlayers);
 
-  const initialPlayers = [{
-    peerId: hostId,
-    name: hostName,
-    skin,
-    role: 'host',
-    dimension,
-    joinedAt: now,
-    lastSeenAt: now
-  }];
-  const playersJson = JSON.stringify(initialPlayers);
-
   try {
     await ensureSchema(db);
     await cleanupExpired(db, now);
+
+    const hostToken = generateRoomToken();
+    const hostTokenHash = await sha256Hex(hostToken);
+
+    const initialPlayers = [{
+      peerId: hostId,
+      name: hostName,
+      skin,
+      role: 'host',
+      dimension,
+      joinedAt: now,
+      lastSeenAt: now,
+      tokenHash: hostTokenHash
+    }];
+    const playersJson = JSON.stringify(initialPlayers);
 
     let code = null;
     for (let attempt = 0; attempt < 16; attempt++) {
@@ -404,15 +487,17 @@ export async function POST(request, context) {
     }
 
     if (!code) {
-      return jsonResponse({ ok: false, error: 'Could not allocate a unique room code' }, 503);
+      return jsonResponse(request, { ok: false, error: 'Could not allocate a unique room code' }, 503);
     }
 
     const roomUrl = buildRoomUrl(request, code);
-    return jsonResponse({
+    return jsonResponse(request, {
       ok: true,
       code,
       roomUrl,
       hostId,
+      hostToken,
+      peerToken: hostToken,
       hostName,
       seed,
       worldMode,
@@ -422,15 +507,16 @@ export async function POST(request, context) {
       isPublic: Boolean(isPublic),
       playerCount: initialPlayers.length,
       maxPlayers,
-      players: initialPlayers,
+      players: initialPlayers.map(sanitizePublicPlayerEntry),
       createdAt: now,
       updatedAt: now,
       serverTime: now
     }, 201);
   } catch (err) {
-    return jsonResponse({
+    console.error('[api/rooms POST]', err && err.message ? err.message : err);
+    return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to create room'
+      error: 'Internal server error'
     }, 500);
   }
 }

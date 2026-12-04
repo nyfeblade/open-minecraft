@@ -1,0 +1,15 @@
+{
+  "name": "openvoxel",
+  "version": "4.0.0",
+  "private": true,
+  "description": "OpenVoxel — Zero-dependency WebGL2 voxel sandbox",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:single": "node build.mjs --single-file",
+    "build:all": "node build.mjs && node build.mjs --single-file && cp dist/standalone.html index.html",
+    "test": "node tests/run_tests.mjs",
+    "test:unit": "node -e \"const fs=require('node:fs'),{execFileSync}=require('node:child_process');const files=['run_tests.mjs',...fs.readdirSync('tests').filter(f=>f.startsWith('test_')&&f.endsWith('.mjs')&&f!=='test_browser_smoke.mjs').sort()];for(const f of files){console.log('\\n>>> Running tests/'+f);execFileSync(process.execPath,['tests/'+f],{stdio:'inherit'});}\"",
+    "test:smoke": "node tests/test_browser_smoke.mjs",
+    "test:all": "npm run test:unit && npm run test:smoke"
+  }
+}

@@ -3,21 +3,72 @@
 
 const SESSION_COOKIE_NAME = 'ov_session';
 const MAX_PAYLOAD_BYTES = 262144; // 256 KB
+const MAX_BODY_BYTES = 327680; // 320 KB
 const VALID_KINDS = new Set(['skin', 'blueprint']);
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i;
+const DOWNLOAD_COOLDOWN_MS = 30 * 1000;
+const MAX_DOWNLOAD_BUCKETS = 2000;
 
 const initializedDbs = new WeakSet();
+const downloadBuckets = new Map();
+
+function isAllowedOrigin(origin, request) {
+  if (!origin || typeof origin !== 'string') return false;
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch (_) {
+    return false;
+  }
+  if (parsed.origin === 'https://openvoxel.space.fast') return true;
+  if (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]')
+  ) {
+    return true;
+  }
+  try {
+    if (request && request.url && parsed.origin === new URL(request.url).origin) {
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function validateCsrfOrigin(request) {
+  if (!request || !request.headers) return true;
+  const origin = request.headers.get('Origin') || request.headers.get('origin');
+  if (origin && !isAllowedOrigin(origin, request)) return false;
+  const fetchSite = String(request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (fetchSite === 'cross-site' && (!origin || !isAllowedOrigin(origin, request))) return false;
+  return true;
+}
+
+function getClientIpKey(request) {
+  if (!request || !request.headers) return 'local';
+  const cfIp = request.headers.get('CF-Connecting-IP') || request.headers.get('cf-connecting-ip');
+  if (cfIp) return String(cfIp).trim().slice(0, 64);
+  const xff = request.headers.get('X-Forwarded-For') || request.headers.get('x-forwarded-for');
+  if (xff) return String(xff).split(',')[0].trim().slice(0, 64);
+  return 'local';
+}
 
 function buildCorsHeaders(request) {
   const origin = request && request.headers ? request.headers.get('Origin') : null;
   const headers = {
-    'Access-Control-Allow-Origin': origin || '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Cache-Control': 'no-store'
+    'Cache-Control': 'no-store',
+    'Vary': 'Origin',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), geolocation=(), payment=(), microphone=(self)'
   };
-  if (origin) {
+  if (origin && isAllowedOrigin(origin, request)) {
+    headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Credentials'] = 'true';
-    headers['Vary'] = 'Origin';
   }
   return headers;
 }
@@ -495,6 +546,15 @@ async function ensureSchema(db) {
     )`
   ).run();
 
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS ov_gallery_likes (
+      item_id VARCHAR(64) NOT NULL,
+      actor_key VARCHAR(96) NOT NULL,
+      created_at BIGINT NOT NULL,
+      PRIMARY KEY (item_id, actor_key)
+    )`
+  ).run();
+
   initializedDbs.add(db);
 }
 
@@ -535,7 +595,11 @@ async function tryResolveUser(request, db, now) {
     const sess = await db.prepare(
       'SELECT user_id, expires_at FROM ov_sessions WHERE token_hash = ?'
     ).bind(tokenHash).first();
-    if (!sess || Number(sess.expires_at) <= now) return null;
+    if (!sess) return null;
+    if (Number(sess.expires_at) <= now) {
+      await db.prepare('DELETE FROM ov_sessions WHERE token_hash = ?').bind(tokenHash).run();
+      return null;
+    }
     const user = await db.prepare(
       'SELECT id, username FROM ov_users WHERE id = ?'
     ).bind(sess.user_id).first();
@@ -577,6 +641,56 @@ function validatePayload(kind, rawPayload) {
     if (!Array.isArray(obj.size) || obj.size.length !== 3 || !Array.isArray(obj.palette) || !Array.isArray(obj.blocks)) {
       throw new Error('Blueprint payload must include size [w,h,d], palette, and blocks arrays');
     }
+    const [w, h, d] = obj.size;
+    if (
+      typeof w !== 'number' || !Number.isInteger(w) || w < 1 || w > 128 ||
+      typeof h !== 'number' || !Number.isInteger(h) || h < 1 || h > 128 ||
+      typeof d !== 'number' || !Number.isInteger(d) || d < 1 || d > 128
+    ) {
+      throw new Error('Blueprint size must contain 3 positive integers between 1 and 128');
+    }
+    if (obj.palette.length > 256) {
+      throw new Error('Blueprint palette exceeds 256 entries');
+    }
+    for (let i = 0; i < obj.palette.length; i++) {
+      if (typeof obj.palette[i] !== 'string' || !obj.palette[i].trim() || obj.palette[i].length > 64) {
+        throw new Error('Blueprint palette entries must be non-empty strings (max 64 chars)');
+      }
+    }
+    if (obj.blocks.length > 16384) {
+      throw new Error('Blueprint blocks exceeds 16384 entries');
+    }
+    for (let i = 0; i < obj.blocks.length; i++) {
+      const b = obj.blocks[i];
+      if (!Array.isArray(b) || (b.length !== 4 && b.length !== 5)) {
+        throw new Error('Blueprint block tuples must have 4 or 5 integers');
+      }
+      if (
+        !Number.isInteger(b[0]) || b[0] < 0 || b[0] >= w ||
+        !Number.isInteger(b[1]) || b[1] < 0 || b[1] >= h ||
+        !Number.isInteger(b[2]) || b[2] < 0 || b[2] >= d ||
+        !Number.isInteger(b[3]) || b[3] < 0 || b[3] >= obj.palette.length ||
+        (b.length === 5 && (!Number.isInteger(b[4]) || b[4] < 0 || b[4] > 255))
+      ) {
+        throw new Error('Blueprint block entry is out of bounds');
+      }
+    }
+  } else if (kind === 'skin') {
+    if (obj.previewColors !== undefined) {
+      if (!Array.isArray(obj.previewColors) || obj.previewColors.length > 8) {
+        throw new Error('Skin previewColors must be an array of at most 8 hex colors');
+      }
+      for (let i = 0; i < obj.previewColors.length; i++) {
+        if (typeof obj.previewColors[i] !== 'string' || !HEX_COLOR_RE.test(obj.previewColors[i].trim())) {
+          throw new Error('Skin previewColors entries must be valid #RGB or #RRGGBB hex colors');
+        }
+      }
+    }
+    if (obj.pixelsDataUrl !== undefined && obj.pixelsDataUrl !== null && obj.pixelsDataUrl !== '') {
+      if (typeof obj.pixelsDataUrl !== 'string' || obj.pixelsDataUrl.length > 65536 || !RASTER_DATA_URL_RE.test(obj.pixelsDataUrl)) {
+        throw new Error('Skin pixelsDataUrl must be a valid base64 PNG/JPEG/WebP data URL under 64 KB');
+      }
+    }
   }
   return serialized;
 }
@@ -614,8 +728,8 @@ export async function GET(request, context) {
     const sortRaw = cleanText(url.searchParams.get('sort'), 16, 'popular').toLowerCase();
     const sort = sortRaw === 'newest' ? 'newest' : 'popular';
     const q = cleanText(url.searchParams.get('q'), 80, '').toLowerCase();
-    const limitRaw = Number(url.searchParams.get('limit') || 50);
-    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(100, Math.floor(limitRaw))) : 50;
+    const limitRaw = Number(url.searchParams.get('limit') || 24);
+    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(48, Math.floor(limitRaw))) : 24;
 
     const orderBy = sort === 'newest'
       ? 'created_at DESC'
@@ -628,14 +742,14 @@ export async function GET(request, context) {
          FROM ov_gallery
          WHERE kind = ?
          ORDER BY ${orderBy}
-         LIMIT 200`
+         LIMIT 100`
       ).bind(kind).all();
     } else {
       res = await db.prepare(
         `SELECT id, kind, title, description, author_id, author_name, payload_json, tags, likes, downloads, created_at
          FROM ov_gallery
          ORDER BY ${orderBy}
-         LIMIT 200`
+         LIMIT 100`
       ).all();
     }
 
@@ -663,23 +777,35 @@ export async function GET(request, context) {
       serverTime: now
     }, 200);
   } catch (err) {
+    console.error('[api/gallery GET]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to load gallery'
+      error: 'Internal server error'
     }, 500);
   }
 }
 
 export async function POST(request, context) {
+  if (!validateCsrfOrigin(request)) {
+    return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
+  }
   const db = getDb(context);
   const now = Date.now();
   if (!db) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
 
+  const cl = request && request.headers ? Number(request.headers.get('Content-Length') || 0) : 0;
+  if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
+    return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+  }
+
   let body;
   try {
     const text = await request.text();
+    if (text && text.length > MAX_BODY_BYTES) {
+      return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+    }
     body = text && text.trim() ? JSON.parse(text) : {};
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
@@ -696,6 +822,11 @@ export async function POST(request, context) {
     await seedIfEmpty(db, now);
 
     if (action === 'publish') {
+      const user = await tryResolveUser(request, db, now);
+      if (!user) {
+        return jsonResponse(request, { ok: false, error: 'Authentication required to publish to Community Gallery' }, 401);
+      }
+
       const kind = cleanText(body.kind, 16, '').toLowerCase();
       if (!VALID_KINDS.has(kind)) {
         return jsonResponse(request, { ok: false, error: 'kind must be "skin" or "blueprint"' }, 400);
@@ -713,9 +844,8 @@ export async function POST(request, context) {
         return jsonResponse(request, { ok: false, error: valErr.message }, 400);
       }
 
-      const user = await tryResolveUser(request, db, now);
-      const authorId = user ? user.id : cleanText(body.authorId, 64, 'guest');
-      const authorName = user ? user.username : cleanText(body.authorName || body.author, 48, 'Guest Builder');
+      const authorId = user.id;
+      const authorName = user.username;
       const description = cleanText(body.description, 280, '');
       const tags = normalizeTags(body.tags);
       const id = `gal_${kind === 'skin' ? 'sk' : 'bp'}_${randomHex(8)}`;
@@ -773,12 +903,40 @@ export async function POST(request, context) {
         return jsonResponse(request, { ok: false, error: 'Gallery item not found' }, 404);
       }
 
+      const user = await tryResolveUser(request, db, now);
+      const actorKey = user ? `u:${user.id}` : `ip:${getClientIpKey(request)}`;
+      let alreadyLiked = false;
+
       if (action === 'like') {
-        await db.prepare('UPDATE ov_gallery SET likes = likes + 1 WHERE id = ?').bind(id).run();
-        existing.likes = (Number(existing.likes) || 0) + 1;
+        const prevLike = await db.prepare(
+          'SELECT item_id FROM ov_gallery_likes WHERE item_id = ? AND actor_key = ?'
+        ).bind(id, actorKey).first();
+        if (prevLike) {
+          alreadyLiked = true;
+        } else {
+          await db.prepare(
+            'INSERT INTO ov_gallery_likes (item_id, actor_key, created_at) VALUES (?, ?, ?)'
+          ).bind(id, actorKey, now).run();
+          await db.prepare('UPDATE ov_gallery SET likes = likes + 1 WHERE id = ?').bind(id).run();
+          existing.likes = (Number(existing.likes) || 0) + 1;
+        }
       } else {
-        await db.prepare('UPDATE ov_gallery SET downloads = downloads + 1 WHERE id = ?').bind(id).run();
-        existing.downloads = (Number(existing.downloads) || 0) + 1;
+        if (downloadBuckets.size > MAX_DOWNLOAD_BUCKETS) {
+          for (const [k, ts] of downloadBuckets.entries()) {
+            if (now - ts >= DOWNLOAD_COOLDOWN_MS) downloadBuckets.delete(k);
+          }
+          if (downloadBuckets.size > MAX_DOWNLOAD_BUCKETS) {
+            const firstKey = downloadBuckets.keys().next().value;
+            if (firstKey !== undefined) downloadBuckets.delete(firstKey);
+          }
+        }
+        const dlKey = `${id}:${actorKey}`;
+        const lastDl = downloadBuckets.get(dlKey) || 0;
+        if (now - lastDl >= DOWNLOAD_COOLDOWN_MS) {
+          downloadBuckets.set(dlKey, now);
+          await db.prepare('UPDATE ov_gallery SET downloads = downloads + 1 WHERE id = ?').bind(id).run();
+          existing.downloads = (Number(existing.downloads) || 0) + 1;
+        }
       }
 
       const item = serializeGalleryRow(existing);
@@ -786,6 +944,7 @@ export async function POST(request, context) {
         ok: true,
         action,
         id,
+        alreadyLiked,
         likes: item.likes,
         downloads: item.downloads,
         item,
@@ -795,9 +954,10 @@ export async function POST(request, context) {
 
     return jsonResponse(request, { ok: false, error: `Unsupported gallery action: ${action}` }, 400);
   } catch (err) {
+    console.error('[api/gallery POST]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Gallery request failed'
+      error: 'Internal server error'
     }, 500);
   }
 }
@@ -807,6 +967,9 @@ export async function PUT(request) {
 }
 
 export async function DELETE(request, context) {
+  if (!validateCsrfOrigin(request)) {
+    return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
+  }
   const db = getDb(context);
   const now = Date.now();
   if (!db) {
@@ -825,7 +988,7 @@ export async function DELETE(request, context) {
     if (!id) {
       try {
         const text = await request.text();
-        if (text && text.trim()) {
+        if (text && text.length <= 4096 && text.trim()) {
           const parsed = JSON.parse(text);
           if (parsed && parsed.id) id = cleanText(parsed.id, 64, '');
         }
@@ -847,9 +1010,10 @@ export async function DELETE(request, context) {
     await db.prepare('DELETE FROM ov_gallery WHERE id = ?').bind(id).run();
     return jsonResponse(request, { ok: true, deleted: true, id, serverTime: now }, 200);
   } catch (err) {
+    console.error('[api/gallery DELETE]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to delete gallery item'
+      error: 'Internal server error'
     }, 500);
   }
 }

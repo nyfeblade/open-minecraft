@@ -167,10 +167,90 @@
   function randomCode(len) {
     var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     var out = '';
-    for (var i = 0; i < len; i++) {
+    if (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') {
+      var bytes = new Uint8Array(len);
+      crypto.getRandomValues(bytes);
+      for (var i = 0; i < len; i++) {
+        out += chars.charAt(bytes[i] % chars.length);
+      }
+      return out;
+    }
+    for (var j = 0; j < len; j++) {
       out += chars.charAt(Math.floor(Math.random() * chars.length));
     }
     return out;
+  }
+
+  function bytesToHex(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) {
+      var h = bytes[i].toString(16);
+      out += h.length < 2 ? ('0' + h) : h;
+    }
+    return out;
+  }
+
+  function randomHexBytes(byteLen) {
+    if (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') {
+      var b = new Uint8Array(byteLen);
+      crypto.getRandomValues(b);
+      return bytesToHex(b);
+    }
+    return randomCode(byteLen * 2).toLowerCase();
+  }
+
+  function fallbackSaltedHash(password, salt) {
+    var str = String(salt) + ':' + String(password);
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
+    for (var round = 0; round < 1000; round++) {
+      for (var i = 0; i < str.length; i++) {
+        var c = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+        h2 = Math.imul(h2 ^ ((c + round) & 0xff), 0x85ebca6b) >>> 0;
+      }
+      h1 = (h1 ^ (h2 >>> 13)) >>> 0;
+      h2 = (h2 ^ (h1 >>> 11)) >>> 0;
+    }
+    return 'fb1:' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+  }
+
+  function hashOfflinePassword(password, salt) {
+    var passStr = String(password || '');
+    var saltStr = String(salt || randomHexBytes(16));
+    if (
+      typeof crypto !== 'undefined' && crypto && crypto.subtle &&
+      typeof crypto.subtle.importKey === 'function' &&
+      typeof crypto.subtle.deriveBits === 'function' &&
+      typeof TextEncoder === 'function'
+    ) {
+      var enc = new TextEncoder();
+      return crypto.subtle.importKey(
+        'raw',
+        enc.encode(passStr),
+        { name: 'PBKDF2' },
+        false,
+        ['deriveBits']
+      ).then(function (keyMat) {
+        return crypto.subtle.deriveBits(
+          { name: 'PBKDF2', salt: enc.encode(saltStr), iterations: 100000, hash: 'SHA-256' },
+          keyMat,
+          256
+        );
+      }).then(function (bits) {
+        return { salt: saltStr, hash: 'pbkdf2:' + bytesToHex(new Uint8Array(bits)) };
+      }).catch(function () {
+        return { salt: saltStr, hash: fallbackSaltedHash(passStr, saltStr) };
+      });
+    }
+    return Promise.resolve({ salt: saltStr, hash: fallbackSaltedHash(passStr, saltStr) });
+  }
+
+  function constantTimeStrEq(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || !a.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
   }
 
   function escapeHtml(str) {
@@ -439,23 +519,22 @@
   };
 
   function setStoredToken(token) {
+    // Keep token in volatile JS memory only; browser sessions use HttpOnly ov_session cookie.
     state.token = token || null;
     var store = getStorage();
     if (!store) return;
     try {
-      if (token) store.setItem(TOKEN_KEY, token);
-      else store.removeItem(TOKEN_KEY);
+      store.removeItem(TOKEN_KEY);
     } catch (_) {}
   }
 
   function loadStoredToken() {
+    // Clear any legacy localStorage session token to prevent XSS token theft.
     var store = getStorage();
-    if (!store) return null;
-    try {
-      return store.getItem(TOKEN_KEY) || null;
-    } catch (_) {
-      return null;
+    if (store) {
+      try { store.removeItem(TOKEN_KEY); } catch (_) {}
     }
+    return state.token || null;
   }
 
   function notifyAuthListeners() {
@@ -489,7 +568,7 @@
     return fetchFn(url, {
       method: cfg.method || 'GET',
       headers: headers,
-      credentials: 'include',
+      credentials: 'same-origin',
       body: cfg.body !== undefined ? JSON.stringify(cfg.body) : undefined
     }).then(function (resp) {
       var status = resp.status;
@@ -604,11 +683,18 @@
         currentRoom: gd.currentRoom || '',
         offline: true
       };
-      users[key] = { password: String(password), profile: profile, friends: [] };
-      saveOfflineUsers(users);
-      storageSetJson(OFFLINE_SESSION_KEY, key);
-      setCurrentUser(profile);
-      return { ok: true, online: false, user: profile };
+      return hashOfflinePassword(password).then(function (cred) {
+        users[key] = {
+          passwordHash: cred.hash,
+          passwordSalt: cred.salt,
+          profile: profile,
+          friends: []
+        };
+        saveOfflineUsers(users);
+        storageSetJson(OFFLINE_SESSION_KEY, key);
+        setCurrentUser(profile);
+        return { ok: true, online: false, user: profile };
+      });
     });
   }
 
@@ -644,18 +730,39 @@
         return { ok: false, online: true, error: (res.data && res.data.error) || 'Invalid credentials', status: res.status };
       }
 
-      // Offline fallback login
+      // Offline fallback login (salted PBKDF2/hash verification; auto-migrates legacy records)
       var users = loadOfflineUsers();
       var key = String(username || '').trim().toLowerCase();
       var rec = users[key];
-      if (!rec || rec.password !== String(password || '')) {
+      if (!rec) {
         return { ok: false, online: false, error: 'Invalid username or password' };
       }
-      rec.profile.lastSeenAt = Date.now();
-      saveOfflineUsers(users);
-      storageSetJson(OFFLINE_SESSION_KEY, key);
-      setCurrentUser(rec.profile);
-      return { ok: true, online: false, user: rec.profile };
+      var passInput = String(password || '');
+      if (rec.passwordHash && rec.passwordSalt) {
+        return hashOfflinePassword(passInput, rec.passwordSalt).then(function (derived) {
+          if (!constantTimeStrEq(derived.hash, rec.passwordHash)) {
+            return { ok: false, online: false, error: 'Invalid username or password' };
+          }
+          rec.profile.lastSeenAt = Date.now();
+          saveOfflineUsers(users);
+          storageSetJson(OFFLINE_SESSION_KEY, key);
+          setCurrentUser(rec.profile);
+          return { ok: true, online: false, user: rec.profile };
+        });
+      }
+      if (typeof rec.password === 'string' && constantTimeStrEq(rec.password, passInput)) {
+        return hashOfflinePassword(passInput).then(function (cred) {
+          delete rec.password;
+          rec.passwordHash = cred.hash;
+          rec.passwordSalt = cred.salt;
+          rec.profile.lastSeenAt = Date.now();
+          saveOfflineUsers(users);
+          storageSetJson(OFFLINE_SESSION_KEY, key);
+          setCurrentUser(rec.profile);
+          return { ok: true, online: false, user: rec.profile };
+        });
+      }
+      return { ok: false, online: false, error: 'Invalid username or password' };
     });
   }
 
@@ -2022,8 +2129,76 @@
       friends: [],
       gallery: [],
       leaderboard: [],
-      currentUserRank: null
+      currentUserRank: null,
+      featured: null
     };
+
+    function fetchFeaturedFeed() {
+      return apiRequest('/api/featured', { method: 'GET' }).then(function (res) {
+        if (!res.networkError && res.data && res.data.ok && res.data.featured) {
+          return res.data;
+        }
+        return null;
+      }).catch(function () {
+        return null;
+      });
+    }
+
+    function renderFeaturedSection() {
+      var data = cache.featured;
+      var f = data && data.featured ? data.featured : null;
+      if (!f) return '';
+      var items = [];
+      if (Array.isArray(f.realms)) {
+        f.realms.slice(0, 2).forEach(function (it) {
+          if (it) items.push({ kind: 'realm', id: it.id || '', title: it.name || it.title || 'Featured Realm', meta: (it.ownerName ? 'By ' + it.ownerName : 'Shared Realm'), badge: 'REALM' });
+        });
+      }
+      if (Array.isArray(f.replays)) {
+        f.replays.slice(0, 2).forEach(function (it) {
+          if (it) items.push({ kind: 'replay', id: it.id || '', title: it.title || 'Build Time-Lapse', meta: (it.authorName ? 'By ' + it.authorName : 'Replay'), badge: 'REPLAY' });
+        });
+      }
+      if (Array.isArray(f.packs)) {
+        f.packs.slice(0, 2).forEach(function (it) {
+          if (it) items.push({ kind: 'pack', id: it.id || '', title: it.name || it.title || 'Resource Pack', meta: (it.authorName ? 'By ' + it.authorName : 'Pack'), badge: 'PACK' });
+        });
+      }
+      if (Array.isArray(f.mapWorlds)) {
+        f.mapWorlds.slice(0, 2).forEach(function (it) {
+          if (it) items.push({ kind: 'worldmap', id: it.worldId || it.id || '', title: it.worldName || it.name || 'World Atlas', meta: (it.ownerName ? 'By ' + it.ownerName : 'World Map'), badge: 'MAP' });
+        });
+      }
+      if (Array.isArray(f.gallery)) {
+        f.gallery.slice(0, 2).forEach(function (it) {
+          if (it) items.push({ kind: 'gallery', id: it.id || '', title: it.title || 'Community Creation', meta: (it.authorName ? 'By ' + it.authorName : 'Gallery'), badge: String(it.kind || 'SKIN').toUpperCase() });
+        });
+      }
+      if (items.length === 0) return '';
+      var seasonLabel = data && data.season ? (' · ' + escapeHtml(String(data.season))) : '';
+      return '<div class="ov-hub-card" style="margin-top:10px">' +
+        '<div class="ov-hub-row" style="justify-content:space-between">' +
+          '<h3>Featured Community' + seasonLabel + '</h3>' +
+          '<div class="ov-hub-row">' +
+            '<button type="button" class="ov-hub-btn ghost" data-action="open-realms">Realms</button>' +
+            '<button type="button" class="ov-hub-btn ghost" data-action="open-replays">Replays</button>' +
+            '<button type="button" class="ov-hub-btn ghost" data-action="open-packs">Packs</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="ov-hub-list">' +
+        items.map(function (it) {
+          return '<div class="ov-hub-item">' +
+            '<div>' +
+              '<span style="color:#ffffff;text-shadow:2px 2px 0 #000000">' + escapeHtml(it.title) + '</span> ' +
+              '<span class="ov-hub-badge">' + escapeHtml(it.badge) + '</span>' +
+              '<div class="ov-hub-muted">' + escapeHtml(it.meta) + '</div>' +
+            '</div>' +
+            '<button type="button" class="ov-hub-btn green" data-featured-kind="' + escapeHtml(it.kind) + '" data-featured-id="' + escapeHtml(it.id) + '">Open</button>' +
+          '</div>';
+        }).join('') +
+        '</div>' +
+      '</div>';
+    }
 
     function notify(text, type) {
       statusBanner = text ? { text: text, type: type || 'info' } : null;
@@ -2103,6 +2278,8 @@
             '<h3>Public Lobbies</h3>' +
             '<div class="ov-hub-row">' +
               '<button type="button" class="ov-hub-btn green" data-action="quick-match">Quick Match</button>' +
+              '<button type="button" class="ov-hub-btn" data-action="open-realms">Realms</button>' +
+              '<button type="button" class="ov-hub-btn ghost" data-action="invite-friends">Invite Friends</button>' +
               '<button type="button" class="ov-hub-btn ghost" data-action="refresh-rooms">Refresh</button>' +
             '</div>' +
           '</div>' +
@@ -2126,7 +2303,8 @@
             '<button type="button" class="ov-hub-btn ghost" data-action="start-local-minigame">Launch Arena Locally</button>' +
           '</div>' +
         '</div>' +
-      '</div>';
+      '</div>' +
+      renderFeaturedSection();
     }
 
     function renderAccountTab() {
@@ -2197,11 +2375,14 @@
           }).join(''));
 
       var friendsCard = '<div class="ov-hub-card">' +
-        '<h3>Friends (' + cache.friends.length + ')</h3>' +
+        '<div class="ov-hub-row" style="justify-content:space-between">' +
+          '<h3>Friends (' + cache.friends.length + ')</h3>' +
+          (u ? '<button type="button" class="ov-hub-btn green" data-action="invite-friends">Invite Friends</button>' : '') +
+        '</div>' +
         (u ? ('<div class="ov-hub-row">' +
           '<input class="ov-hub-input" id="ov-hub-add-friend" placeholder="Friend Code (OV-XXXX)" style="flex:1;text-transform:uppercase" />' +
           '<button type="button" class="ov-hub-btn" data-action="add-friend">Add Friend</button>' +
-        '</div>') : '') +
+        '</div><div id="ov-hub-presence-friends"></div>') : '') +
         '<div class="ov-hub-list">' + friendsHtml + '</div>' +
       '</div>';
 
@@ -2214,11 +2395,19 @@
         : cache.gallery.map(function (item) {
           var swatches = '';
           if (item.kind === 'skin' && item.payload && Array.isArray(item.payload.previewColors)) {
-            swatches = '<div class="ov-hub-swatches">' + item.payload.previewColors.map(function (c) {
-              return '<span class="ov-hub-swatch" style="background:' + escapeHtml(c) + '"></span>';
+            var safeColors = item.payload.previewColors.slice(0, 8).filter(function (c) {
+              return typeof c === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c.trim());
+            });
+            swatches = '<div class="ov-hub-swatches">' + safeColors.map(function (c) {
+              return '<span class="ov-hub-swatch" style="background:' + escapeHtml(c.trim()) + '"></span>';
             }).join('') + '</div>';
           } else if (item.kind === 'blueprint' && item.payload && Array.isArray(item.payload.size)) {
-            swatches = '<div class="ov-hub-muted">Size: ' + item.payload.size.join('x') + ' · ' + ((item.payload.blocks && item.payload.blocks.length) || 0) + ' blocks</div>';
+            var safeDims = item.payload.size.slice(0, 3).map(function (n) {
+              var v = Number(n);
+              return Number.isFinite(v) ? Math.max(0, Math.min(256, Math.floor(v))) : 0;
+            });
+            var blkCount = (item.payload.blocks && Array.isArray(item.payload.blocks)) ? item.payload.blocks.length : 0;
+            swatches = '<div class="ov-hub-muted">Size: ' + escapeHtml(safeDims.join('x')) + ' · ' + blkCount + ' blocks</div>';
           }
           return '<div class="ov-hub-card">' +
             '<div class="ov-hub-row" style="justify-content:space-between">' +
@@ -2347,6 +2536,12 @@
           dmMountEl.innerHTML = '<div class="ov-hub-muted">Messaging module is unavailable.</div>';
         }
       }
+      if (activeTab === 'account') {
+        var presEl = root.querySelector('#ov-hub-presence-friends');
+        if (presEl && MC.Presence && typeof MC.Presence.renderFriendBadges === 'function') {
+          try { MC.Presence.renderFriendBadges(presEl); } catch (_) {}
+        }
+      }
     }
 
     function refreshActiveTab() {
@@ -2358,8 +2553,12 @@
         return Promise.resolve();
       }
       if (activeTab === 'play') {
-        return listPublicRooms().then(function (r) {
-          cache.rooms = r.rooms || [];
+        return Promise.all([
+          listPublicRooms(),
+          fetchFeaturedFeed()
+        ]).then(function (arr) {
+          cache.rooms = (arr[0] && arr[0].rooms) || [];
+          if (arr[1]) cache.featured = arr[1];
           render();
         });
       }
@@ -2474,9 +2673,52 @@
         return;
       }
 
+      if (target.dataset.featuredKind) {
+        var fKind = target.dataset.featuredKind;
+        var fId = target.dataset.featuredId || '';
+        if (fKind === 'realm') {
+          controller.close();
+          if (typeof cb.onOpenRealms === 'function') cb.onOpenRealms(fId);
+          else if (MC.Realms && typeof MC.Realms.openModal === 'function') MC.Realms.openModal();
+        } else if (fKind === 'replay') {
+          controller.close();
+          if (typeof cb.onOpenReplays === 'function') cb.onOpenReplays(fId);
+          else if (MC.Replays && typeof MC.Replays.openBrowser === 'function') MC.Replays.openBrowser(MC.gameInstance || null);
+        } else if (fKind === 'pack') {
+          controller.close();
+          if (typeof cb.onOpenPacks === 'function') cb.onOpenPacks(fId);
+          else if (MC.Packs && typeof MC.Packs.openModal === 'function') MC.Packs.openModal(MC.gameInstance || null);
+        } else if (fKind === 'worldmap') {
+          controller.close();
+          if (typeof cb.onOpenWorldMap === 'function') cb.onOpenWorldMap(fId);
+          else if (MC.WorldMap && typeof MC.WorldMap.openModal === 'function') MC.WorldMap.openModal(MC.gameInstance || null);
+        } else if (fKind === 'gallery') {
+          activeTab = 'gallery';
+          statusBanner = null;
+          render();
+          refreshActiveTab();
+        }
+        return;
+      }
+
       var action = target.dataset.action;
       if (action === 'close') {
         controller.close();
+      } else if (action === 'open-realms') {
+        controller.close();
+        if (typeof cb.onOpenRealms === 'function') cb.onOpenRealms();
+        else if (MC.Realms && typeof MC.Realms.openModal === 'function') MC.Realms.openModal();
+      } else if (action === 'open-replays') {
+        controller.close();
+        if (typeof cb.onOpenReplays === 'function') cb.onOpenReplays();
+        else if (MC.Replays && typeof MC.Replays.openBrowser === 'function') MC.Replays.openBrowser(MC.gameInstance || null);
+      } else if (action === 'open-packs') {
+        controller.close();
+        if (typeof cb.onOpenPacks === 'function') cb.onOpenPacks();
+        else if (MC.Packs && typeof MC.Packs.openModal === 'function') MC.Packs.openModal(MC.gameInstance || null);
+      } else if (action === 'invite-friends') {
+        if (typeof cb.onOpenInviteFriends === 'function') cb.onOpenInviteFriends();
+        else if (MC.Presence && typeof MC.Presence.openInviteModal === 'function') MC.Presence.openInviteModal(MC.gameInstance || null);
       } else if (action === 'refresh-rooms') {
         refreshActiveTab();
       } else if (action === 'quick-match') {

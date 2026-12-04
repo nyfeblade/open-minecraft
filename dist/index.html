@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>OpenVoxel 4.0</title>
 <link rel="stylesheet" href="./assets/style.min.css">
@@ -26,7 +28,6 @@
 </svg>
 </div>
 <div id="hud" class="hidden">
-<div id="fps-counter-hud" class="hidden" aria-label="FPS Counter">60 FPS</div>
 <div id="boss-bar" class="hidden" aria-label="Boss Health">
 <div id="boss-bar-name">Ender Dragon</div>
 <div id="boss-bar-track">
@@ -34,6 +35,7 @@
 <div id="boss-bar-segments"></div>
 </div>
 </div>
+<div id="hud-top-left">
 <div id="mini-hud">
 <div>
 <span id="mini-mode" class="mini-mode">Survival</span>
@@ -41,6 +43,8 @@
 </div>
 <div id="mini-info">Day 1 &middot; 06:00 &middot; Plains</div>
 <div class="mini-hint">E: Inv &middot; F5: Cam &middot; F3: Debug &middot; /: Cmd &middot; Esc: Menu</div>
+</div>
+<div id="fps-counter-hud" class="hidden" aria-label="FPS Counter">60 FPS</div>
 </div>
 <div id="f3-overlay" class="hidden">
 <div class="f3-col left" id="f3-left"></div>
@@ -106,10 +110,17 @@
 <div id="fatal-error-box" class="hidden"></div>
 <div class="title-menu-stack">
 <button id="btn-title-singleplayer" class="mc-btn" type="button">Singleplayer</button>
+<div class="title-menu-row">
 <button id="btn-title-multiplayer" class="mc-btn" type="button">Multiplayer</button>
+<button id="btn-title-realms" class="mc-btn" type="button">Realms</button>
+</div>
 <div class="title-menu-row">
 <button id="btn-title-skin-studio" class="mc-btn" type="button">Skin Studio</button>
 <button id="btn-title-shop" class="mc-btn" type="button">Voxel Market</button>
+</div>
+<div class="title-menu-row">
+<button id="btn-title-replays" class="mc-btn" type="button">Replays</button>
+<button id="btn-title-packs" class="mc-btn" type="button">Resource Packs</button>
 </div>
 <div class="title-menu-gap"></div>
 <div class="title-menu-row">
@@ -165,6 +176,7 @@
 <div class="sp-footer-row-secondary">
 <button type="button" id="btn-quick-play" class="mc-btn mc-btn-sm">Quick Survival</button>
 <button type="button" id="btn-quick-creative" class="mc-btn mc-btn-sm">Quick Creative</button>
+<button type="button" id="btn-sp-snapshots" class="mc-btn mc-btn-sm">Snapshots</button>
 <button type="button" id="btn-import-world" class="mc-btn mc-btn-sm">Import JSON</button>
 <button type="button" id="btn-delete-selected" class="mc-btn mc-btn-sm mc-btn-danger">Delete</button>
 <button type="button" id="btn-sp-cancel" class="mc-btn mc-btn-sm">Cancel</button>
@@ -179,15 +191,27 @@
 <div class="pause-stack">
 <button id="btn-resume" class="mc-btn" type="button">Back to Game</button>
 <div class="pause-row-2">
+<button id="btn-pause-worldmap" class="mc-btn" type="button">World Map (M)</button>
+<button id="btn-pause-snapshots" class="mc-btn" type="button">Snapshots &amp; Visit</button>
+</div>
+<div class="pause-row-2">
+<button id="btn-pause-record-replay" class="mc-btn" type="button">Record Replay (F9)</button>
+<button id="btn-pause-replays" class="mc-btn" type="button">Replays</button>
+</div>
+<div class="pause-row-2">
 <button id="btn-pause-online-hub" class="mc-btn" type="button">Online Hub</button>
+<button id="btn-pause-invite-friends" class="mc-btn" type="button">Invite Friends</button>
+</div>
+<div class="pause-row-2">
+<button id="btn-pause-realms" class="mc-btn" type="button">Realms</button>
+<button id="btn-pause-packs" class="mc-btn" type="button">Resource Packs</button>
+</div>
+<div class="pause-row-2">
 <button id="btn-pause-blueprints" class="mc-btn" type="button">Blueprints</button>
-</div>
-<div class="pause-row-2">
 <button id="btn-pause-skin-studio" class="mc-btn" type="button">Skin Studio</button>
-<button id="btn-pause-shop" class="mc-btn" type="button">Voxel Market</button>
 </div>
 <div class="pause-row-2">
-<button id="btn-pause-camera" class="mc-btn" type="button">Camera: 1st Person (F5)</button>
+<button id="btn-pause-shop" class="mc-btn" type="button">Voxel Market</button>
 <button id="btn-pause-emotes" class="mc-btn" type="button">Emotes (G)</button>
 </div>
 <div class="pause-row-2">
@@ -198,7 +222,10 @@
 <button id="btn-open-settings" class="mc-btn" type="button">Options...</button>
 <button id="btn-open-controls" class="mc-btn" type="button">Controls...</button>
 </div>
+<div class="pause-row-2">
+<button id="btn-pause-camera" class="mc-btn" type="button">Camera: 1st Person (F5)</button>
 <button id="btn-save-world" class="mc-btn" type="button">Save World</button>
+</div>
 <button id="btn-quit-title" class="mc-btn mc-btn-danger" type="button">Save and Quit to Title</button>
 </div>
 </div>
@@ -248,6 +275,7 @@
 <button id="btn-cycle-voice-mode" type="button" class="mc-btn">Voice: Push-to-Talk (V)</button>
 <button id="btn-cycle-skin" type="button" class="mc-btn">Skin: <span id="val-player-skin">Steve</span></button>
 <button id="btn-cycle-camera" type="button" class="mc-btn">Camera: 1st Person (F5)</button>
+<button id="btn-options-packs" type="button" class="mc-btn">Resource Packs...</button>
 </div>
 <div id="set-skin-group" class="hidden">
 <button type="button" class="js-skin-btn selected" data-skin="steve">Steve</button>
@@ -282,6 +310,8 @@
 <div class="ctrl-pair"><span>Push-to-Talk Voice</span><span class="kbd">V</span></div>
 <div class="ctrl-pair"><span>Emote Wheel</span><span class="kbd">G</span></div>
 <div class="ctrl-pair"><span>Blueprints</span><span class="kbd">B</span></div>
+<div class="ctrl-pair"><span>World Map</span><span class="kbd">M</span></div>
+<div class="ctrl-pair"><span>Record Replay</span><span class="kbd">F9</span></div>
 <div class="ctrl-pair"><span>Advancements</span><span class="kbd">L</span></div>
 <div class="ctrl-pair"><span>Quick Transfer</span><span class="kbd">Shift+Click</span></div>
 <div class="ctrl-pair"><span>Split / Place 1</span><span class="kbd">Slot RMB</span></div>
@@ -556,7 +586,9 @@
 </div>
 </div>
 <div class="mp-footer">
+<button type="button" id="mp-open-realms-btn" class="mc-btn">Realms...</button>
 <button type="button" id="mp-open-online-hub-btn" class="mc-btn">Online Server List...</button>
+<button type="button" id="mp-invite-friends-btn" class="mc-btn">Invite Friends</button>
 <button type="button" id="mp-disconnect-btn" class="mc-btn mc-btn-danger">Disconnect</button>
 <button type="button" id="mp-close-btn" class="mc-btn">Cancel</button>
 </div>

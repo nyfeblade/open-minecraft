@@ -4,20 +4,88 @@
 const SESSION_COOKIE_NAME = 'ov_session';
 const ONLINE_WINDOW_MS = 90 * 1000; // 90 seconds
 const MAX_JSON_FIELD_BYTES = 131072; // 128 KB
+const MAX_BODY_BYTES = 262144; // 256 KB
+const CODE_LOOKUP_WINDOW_MS = 60 * 1000;
+const CODE_LOOKUP_MAX = 30;
+const MAX_LOOKUP_BUCKETS = 2000;
+
+const STAT_CAPS = {
+  blocksMined: 5000000,
+  mobsSlain: 1000000,
+  bossesDefeated: 10000,
+  minigameWins: 100000,
+  advancements: 200
+};
+
+const MAX_STAT_DELTA_PER_SYNC = {
+  blocksMined: 50000,
+  mobsSlain: 10000,
+  bossesDefeated: 100,
+  minigameWins: 250,
+  advancements: 100
+};
+
+const MAX_COINS_INCREASE_PER_SYNC = 5000;
+const MAX_XP_INCREASE_PER_SYNC = 5000;
+const MAX_COINS_TOTAL = 10000000;
+const MAX_XP_TOTAL = 10000000;
+
+const PRODUCTION_ALLOWED_ORIGINS = new Set([
+  'https://openvoxel.space.fast'
+]);
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), geolocation=(), payment=(), microphone=(self)',
+  'Cache-Control': 'no-store'
+};
 
 const initializedDbs = new WeakSet();
+const codeLookupBuckets = new Map();
+
+export function resetProfileRateLimits() {
+  codeLookupBuckets.clear();
+}
+
+function isAllowedOrigin(origin, request) {
+  if (!origin || typeof origin !== 'string') return false;
+  if (PRODUCTION_ALLOWED_ORIGINS.has(origin)) return true;
+  if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/.test(origin)) return true;
+  if (request && request.url) {
+    try {
+      const reqOrigin = new URL(request.url).origin;
+      if (reqOrigin && reqOrigin !== 'null' && origin === reqOrigin) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+function validateCsrfOrigin(request) {
+  if (!request || !request.headers) return true;
+  const origin = request.headers.get('Origin');
+  if (origin) {
+    return isAllowedOrigin(origin, request);
+  }
+  const secFetchSite = (request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+  return true;
+}
 
 function buildCorsHeaders(request) {
   const origin = request && request.headers ? request.headers.get('Origin') : null;
   const headers = {
-    'Access-Control-Allow-Origin': origin || '*',
+    ...SECURITY_HEADERS,
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Cache-Control': 'no-store'
+    'Vary': 'Origin'
   };
-  if (origin) {
+  if (origin && isAllowedOrigin(origin, request)) {
+    headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Credentials'] = 'true';
-    headers['Vary'] = 'Origin';
   }
   return headers;
 }
@@ -34,6 +102,42 @@ function jsonResponse(request, payload, status = 200) {
 
 function getDb(context) {
   return context && context.env && context.env.DB ? context.env.DB : null;
+}
+
+function getClientIpKey(request) {
+  if (!request || !request.headers) return 'local';
+  const cfIp = request.headers.get('CF-Connecting-IP');
+  if (cfIp) return cfIp.trim().slice(0, 64);
+  const xff = request.headers.get('X-Forwarded-For');
+  if (xff) return xff.split(',')[0].trim().slice(0, 64);
+  return 'local';
+}
+
+function checkCodeLookupLimit(ipKey, now) {
+  if (codeLookupBuckets.size > MAX_LOOKUP_BUCKETS) {
+    const cutoffAll = now - CODE_LOOKUP_WINDOW_MS;
+    for (const [k, arr] of codeLookupBuckets.entries()) {
+      if (!arr.length || arr[arr.length - 1] < cutoffAll) {
+        codeLookupBuckets.delete(k);
+      }
+    }
+    if (codeLookupBuckets.size > MAX_LOOKUP_BUCKETS) {
+      const firstKey = codeLookupBuckets.keys().next().value;
+      if (firstKey !== undefined) codeLookupBuckets.delete(firstKey);
+    }
+  }
+  let arr = codeLookupBuckets.get(ipKey);
+  if (!arr) {
+    arr = [];
+    codeLookupBuckets.set(ipKey, arr);
+  }
+  const cutoff = now - CODE_LOOKUP_WINDOW_MS;
+  while (arr.length > 0 && arr[0] < cutoff) arr.shift();
+  if (arr.length >= CODE_LOOKUP_MAX) {
+    return false;
+  }
+  arr.push(now);
+  return true;
 }
 
 function parseCookies(headerValue) {
@@ -104,6 +208,61 @@ function clampInt(val, min, max, fallback = 0) {
   return Math.max(min, Math.min(max, Math.floor(n)));
 }
 
+function boundStatIncrease(existingVal, incomingVal, cap, maxDelta) {
+  const prev = Math.max(0, Math.floor(Number(existingVal) || 0));
+  const target = clampInt(incomingVal, 0, cap, prev);
+  if (target <= prev) return prev;
+  return Math.min(cap, prev + Math.min(maxDelta, target - prev));
+}
+
+function boundCoinsUpdate(existingCoins, incomingCoins) {
+  const prev = Math.max(0, Math.floor(Number(existingCoins) || 0));
+  const target = clampInt(incomingCoins, 0, MAX_COINS_TOTAL, prev);
+  if (target <= prev) return target; // Spending coins downward is permitted
+  return Math.min(MAX_COINS_TOTAL, prev + Math.min(MAX_COINS_INCREASE_PER_SYNC, target - prev));
+}
+
+function boundXpUpdate(existingXp, incomingXp) {
+  const prev = Math.max(0, Math.floor(Number(existingXp) || 0));
+  const target = clampInt(incomingXp, 0, MAX_XP_TOTAL, prev);
+  if (target <= prev) return prev;
+  return Math.min(MAX_XP_TOTAL, prev + Math.min(MAX_XP_INCREASE_PER_SYNC, target - prev));
+}
+
+function mergeBoundedStatsJson(existingJsonStr, incomingRaw) {
+  const prev = safeJsonParse(existingJsonStr, {});
+  const prevObj = (prev && typeof prev === 'object' && !Array.isArray(prev)) ? prev : {};
+  let incoming = incomingRaw;
+  if (typeof incoming === 'string') {
+    incoming = safeJsonParse(incoming, null);
+  }
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+    return existingJsonStr || '{}';
+  }
+
+  const next = Object.create(null);
+  // Copy existing keys safely
+  for (const k of Object.keys(prevObj)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    next[k] = prevObj[k];
+  }
+  // Apply incoming keys with anti-cheat delta bounds on leaderboard stats
+  for (const k of Object.keys(incoming)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (Object.prototype.hasOwnProperty.call(STAT_CAPS, k)) {
+      next[k] = boundStatIncrease(prevObj[k], incoming[k], STAT_CAPS[k], MAX_STAT_DELTA_PER_SYNC[k]);
+    } else if (typeof incoming[k] === 'number' && Number.isFinite(incoming[k])) {
+      next[k] = Math.max(0, Math.min(100000000, Math.floor(incoming[k])));
+    } else if (typeof incoming[k] === 'string') {
+      next[k] = incoming[k].slice(0, 64);
+    } else if (typeof incoming[k] === 'boolean') {
+      next[k] = incoming[k];
+    }
+  }
+  const serialized = JSON.stringify(next);
+  return serialized.length <= MAX_JSON_FIELD_BYTES ? serialized : (existingJsonStr || '{}');
+}
+
 function normalizeFriendCode(raw) {
   if (!raw || typeof raw !== 'string') return '';
   const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
@@ -143,6 +302,10 @@ function normalizeAvatarSkin(val, fallbackStr) {
   if (typeof val === 'string') {
     const t = val.trim();
     if (!t) return fallbackStr;
+    if (/^data:/i.test(t) && !/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(t)) {
+      return fallbackStr;
+    }
+    if (/^(?:javascript|vbscript):/i.test(t)) return fallbackStr;
     return t.slice(0, MAX_JSON_FIELD_BYTES);
   }
   if (typeof val === 'object') {
@@ -195,12 +358,11 @@ function sanitizeSelfUser(row) {
   };
 }
 
-function sanitizePublicPlayer(row, now, status = null) {
+function sanitizePublicPlayer(row, now, status = null, includePresenceDetails = true) {
   const xp = Number(row.xp) || 0;
   const lastSeenAt = Number(row.last_seen_at) || 0;
   const online = (now - lastSeenAt) < ONLINE_WINDOW_MS;
   const out = {
-    id: row.id,
     username: row.username,
     friendCode: row.friend_code,
     bio: row.bio || '',
@@ -209,10 +371,13 @@ function sanitizePublicPlayer(row, now, status = null) {
     stats: safeJsonParse(row.stats_json, {}),
     xp,
     level: computeLevel(xp),
-    online,
-    currentRoom: online ? (row.current_room || '') : '',
-    lastSeenAt
+    online
   };
+  if (includePresenceDetails) {
+    out.id = row.id;
+    out.currentRoom = online ? (row.current_room || '') : '';
+    out.lastSeenAt = lastSeenAt;
+  }
   if (status) out.status = status;
   return out;
 }
@@ -269,6 +434,17 @@ async function ensureSchema(db) {
   ).run();
 
   await db.prepare(
+    `CREATE TABLE IF NOT EXISTS ov_blocked_users (
+      user_id VARCHAR(64) NOT NULL,
+      blocked_user_id VARCHAR(64) NOT NULL,
+      blocked_username VARCHAR(32) NOT NULL DEFAULT '',
+      created_at BIGINT NOT NULL,
+      PRIMARY KEY (user_id, blocked_user_id),
+      INDEX idx_ov_block_blocked (blocked_user_id)
+    )`
+  ).run();
+
+  await db.prepare(
     `CREATE TABLE IF NOT EXISTS ov_leaderboard (
       player_key VARCHAR(64) NOT NULL,
       user_id VARCHAR(64) NOT NULL DEFAULT '',
@@ -303,7 +479,11 @@ async function resolveAuthenticatedUser(request, db, now) {
   const sess = await db.prepare(
     'SELECT token_hash, user_id, expires_at FROM ov_sessions WHERE token_hash = ?'
   ).bind(tokenHash).first();
-  if (!sess || Number(sess.expires_at) <= now) return null;
+  if (!sess) return null;
+  if (Number(sess.expires_at) <= now) {
+    await db.prepare('DELETE FROM ov_sessions WHERE token_hash = ?').bind(tokenHash).run();
+    return null;
+  }
 
   return db.prepare(
     `SELECT id, username, username_lower, friend_code, bio, avatar_skin, cosmetics_json,
@@ -325,20 +505,20 @@ async function loadFriendsList(db, userId, now) {
   ).bind(userId).all();
 
   const rows = Array.isArray(res && res.results) ? res.results : (Array.isArray(res) ? res : []);
-  return rows.map((r) => sanitizePublicPlayer(r, now, r.status || 'accepted'));
+  return rows.map((r) => sanitizePublicPlayer(r, now, r.status || 'accepted', true));
 }
 
 async function syncUserLeaderboardRow(db, userRow, now) {
   const stats = safeJsonParse(userRow.stats_json, {});
-  const xp = clampInt(userRow.xp, 0, 10000000, 0);
+  const xp = clampInt(userRow.xp, 0, MAX_XP_TOTAL, 0);
   const level = computeLevel(xp);
   const badge = computeBadge(level);
-  const blocksMined = clampInt(stats.blocksMined, 0, 5000000, 0);
-  const mobsSlain = clampInt(stats.mobsSlain, 0, 1000000, 0);
-  const bossesDefeated = clampInt(stats.bossesDefeated, 0, 10000, 0);
-  const coins = clampInt(userRow.coins, 0, 10000000, 0);
-  const minigameWins = clampInt(stats.minigameWins, 0, 100000, 0);
-  const advancements = clampInt(stats.advancements, 0, 200, 0);
+  const blocksMined = clampInt(stats.blocksMined, 0, STAT_CAPS.blocksMined, 0);
+  const mobsSlain = clampInt(stats.mobsSlain, 0, STAT_CAPS.mobsSlain, 0);
+  const bossesDefeated = clampInt(stats.bossesDefeated, 0, STAT_CAPS.bossesDefeated, 0);
+  const coins = clampInt(userRow.coins, 0, MAX_COINS_TOTAL, 0);
+  const minigameWins = clampInt(stats.minigameWins, 0, STAT_CAPS.minigameWins, 0);
+  const advancements = clampInt(stats.advancements, 0, STAT_CAPS.advancements, 0);
 
   await db.prepare(
     `INSERT INTO ov_leaderboard (
@@ -391,6 +571,10 @@ export async function GET(request, context) {
     const lookupCodeRaw = url.searchParams.get('code') || url.searchParams.get('friendCode');
 
     if (lookupCodeRaw) {
+      const ipKey = getClientIpKey(request);
+      if (!checkCodeLookupLimit(ipKey, now)) {
+        return jsonResponse(request, { ok: false, error: 'Too many friend code lookups. Please wait a moment.' }, 429);
+      }
       const code = normalizeFriendCode(lookupCodeRaw);
       if (!code) {
         return jsonResponse(request, { ok: false, error: 'Invalid friend code' }, 400);
@@ -406,9 +590,23 @@ export async function GET(request, context) {
         return jsonResponse(request, { ok: false, error: 'Player not found for friend code', code }, 404);
       }
 
+      // Only reveal currentRoom / internal id if requester is an authenticated friend
+      let includePresenceDetails = false;
+      const viewer = await resolveAuthenticatedUser(request, db, now);
+      if (viewer) {
+        if (viewer.id === target.id) {
+          includePresenceDetails = true;
+        } else {
+          const isFriend = await db.prepare(
+            'SELECT user_id FROM ov_friends WHERE user_id = ? AND friend_id = ?'
+          ).bind(viewer.id, target.id).first();
+          includePresenceDetails = Boolean(isFriend);
+        }
+      }
+
       return jsonResponse(request, {
         ok: true,
-        player: sanitizePublicPlayer(target, now),
+        player: sanitizePublicPlayer(target, now, null, includePresenceDetails),
         serverTime: now
       }, 200);
     }
@@ -433,23 +631,35 @@ export async function GET(request, context) {
       serverTime: now
     }, 200);
   } catch (err) {
+    console.error('[api/profile GET]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to load profile'
+      error: 'Internal server error'
     }, 500);
   }
 }
 
 async function handleProfileWrite(request, context) {
+  if (!validateCsrfOrigin(request)) {
+    return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
+  }
   const db = getDb(context);
   const now = Date.now();
   if (!db) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
 
+  const cl = request && request.headers ? Number(request.headers.get('Content-Length') || 0) : 0;
+  if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
+    return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+  }
+
   let body;
   try {
     const text = await request.text();
+    if (text && text.length > MAX_BODY_BYTES) {
+      return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+    }
     body = text && text.trim() ? JSON.parse(text) : {};
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
@@ -503,6 +713,20 @@ async function handleProfileWrite(request, context) {
         return jsonResponse(request, { ok: false, error: 'Cannot add yourself as a friend' }, 400);
       }
 
+      // Check bidirectional blocklist before creating friendship
+      const myBlock = await db.prepare(
+        'SELECT user_id FROM ov_blocked_users WHERE user_id = ? AND blocked_user_id = ?'
+      ).bind(me.id, target.id).first();
+      const theirBlock = await db.prepare(
+        'SELECT user_id FROM ov_blocked_users WHERE user_id = ? AND blocked_user_id = ?'
+      ).bind(target.id, me.id).first();
+      if (myBlock || theirBlock) {
+        return jsonResponse(request, {
+          ok: false,
+          error: 'Cannot add friend: user is blocked'
+        }, 403);
+      }
+
       await db.prepare(
         `INSERT INTO ov_friends (user_id, friend_id, status, created_at)
          VALUES (?, ?, 'accepted', ?)
@@ -519,7 +743,7 @@ async function handleProfileWrite(request, context) {
       return jsonResponse(request, {
         ok: true,
         action: 'add_friend',
-        friend: sanitizePublicPlayer(target, now, 'accepted'),
+        friend: sanitizePublicPlayer(target, now, 'accepted', true),
         friends,
         serverTime: now
       }, 200);
@@ -559,7 +783,7 @@ async function handleProfileWrite(request, context) {
       }, 200);
     }
 
-    // Default: sync / update / heartbeat
+    // Default: sync / update / heartbeat with server-side progression bounds
     const nextBio = body.bio !== undefined ? cleanText(body.bio, 280, '') : (me.bio || '');
     const nextAvatar = (body.avatar_skin !== undefined || body.avatarSkin !== undefined)
       ? normalizeAvatarSkin(body.avatar_skin !== undefined ? body.avatar_skin : body.avatarSkin, me.avatar_skin || 'steve')
@@ -571,13 +795,13 @@ async function handleProfileWrite(request, context) {
       ? normalizeJsonBlob(body.shop_json !== undefined ? body.shop_json : body.shop, me.shop_json || '{"owned":[]}')
       : (me.shop_json || '{"owned":[]}');
     const nextStats = (body.stats_json !== undefined || body.stats !== undefined)
-      ? normalizeJsonBlob(body.stats_json !== undefined ? body.stats_json : body.stats, me.stats_json || '{}')
+      ? mergeBoundedStatsJson(me.stats_json || '{}', body.stats_json !== undefined ? body.stats_json : body.stats)
       : (me.stats_json || '{}');
     const nextCoins = body.coins !== undefined
-      ? clampInt(body.coins, 0, 10000000, Number(me.coins) || 0)
+      ? boundCoinsUpdate(me.coins, body.coins)
       : (Number(me.coins) || 0);
     const nextXp = body.xp !== undefined
-      ? clampInt(body.xp, 0, 10000000, Number(me.xp) || 0)
+      ? boundXpUpdate(me.xp, body.xp)
       : (Number(me.xp) || 0);
     const nextRoom = (body.current_room !== undefined || body.currentRoom !== undefined)
       ? cleanText(body.current_room !== undefined ? body.current_room : body.currentRoom, 16, '').toUpperCase()
@@ -623,9 +847,10 @@ async function handleProfileWrite(request, context) {
       serverTime: now
     }, 200);
   } catch (err) {
+    console.error('[api/profile WRITE]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to update profile'
+      error: 'Internal server error'
     }, 500);
   }
 }
@@ -639,6 +864,9 @@ export async function PUT(request, context) {
 }
 
 export async function DELETE(request, context) {
+  if (!validateCsrfOrigin(request)) {
+    return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
+  }
   const db = getDb(context);
   const now = Date.now();
   if (!db) {
@@ -656,7 +884,7 @@ export async function DELETE(request, context) {
     if (!friendId) {
       try {
         const text = await request.text();
-        if (text && text.trim()) {
+        if (text && text.length <= 4096 && text.trim()) {
           const parsed = JSON.parse(text);
           if (parsed && parsed.friendId) friendId = cleanText(parsed.friendId, 64, '');
         }
@@ -683,9 +911,10 @@ export async function DELETE(request, context) {
       serverTime: now
     }, 200);
   } catch (err) {
+    console.error('[api/profile DELETE]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to remove friend'
+      error: 'Internal server error'
     }, 500);
   }
 }

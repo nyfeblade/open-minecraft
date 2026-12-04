@@ -469,6 +469,11 @@
 
   function importPNGDataUrl(dataUrl) {
     return new Promise(function (resolve, reject) {
+      if (typeof dataUrl !== 'string' || dataUrl.length > 2 * 1024 * 1024 ||
+          !/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(dataUrl)) {
+        reject(new Error('Invalid skin image data URL: only raster PNG/JPEG/WebP base64 images <= 2 MB are allowed'));
+        return;
+      }
       if (typeof Image !== 'undefined' && typeof document !== 'undefined' && document.createElement) {
         var img = new Image();
         img.onload = function () {
@@ -881,70 +886,291 @@
     return boxes;
   }
 
-  function buildCapeVoxelBoxes(capeSpec, animTime) {
-    if (!capeSpec) return [];
-    var boxes = [];
-    var p = hexToRgba(capeSpec.primaryColor || '#b91c1c');
-    var a = hexToRgba(capeSpec.accentColor || '#fbbf24');
-    var dark = shiftColor(p, -45);
-    var pat = capeSpec.pattern || 'heraldic';
-    var sway = 0.16 + Math.sin((animTime || 0) * 2.8) * 0.06;
-    var add = function (lx, lyDown, lzBack, w, h, d, col, em) {
-      boxes.push({
-        lx: lx, lyDown: lyDown, lzBack: lzBack,
-        w: w, h: h, d: d, color: col, emissive: em || 0,
-        attach: 'cape', capePitch: sway
-      });
+  var CAPE_TEX_CACHE = {};
+
+  function buildCapeTexture(capeSpec) {
+    var pat = (capeSpec && capeSpec.pattern) || 'heraldic';
+    var primHex = (capeSpec && capeSpec.primaryColor) || '#b91c1c';
+    var accHex = (capeSpec && capeSpec.accentColor) || '#fbbf24';
+    var cacheKey = pat + '|' + primHex + '|' + accHex;
+    if (CAPE_TEX_CACHE[cacheKey]) return CAPE_TEX_CACHE[cacheKey];
+
+    var W = 10, H = 16;
+    var back = new Uint8ClampedArray(W * H * 4);
+    var backEm = new Float32Array(W * H);
+    var front = new Uint8ClampedArray(W * H * 4);
+    var side = new Uint8ClampedArray(H * 4);
+    var top = new Uint8ClampedArray(W * 4);
+    var bottom = new Uint8ClampedArray(W * 4);
+
+    var p = hexToRgba(primHex);
+    var a = hexToRgba(accHex);
+    var pDark = shiftColor(p, -26);
+    var pDeep = shiftColor(p, -44);
+    var pLite = shiftColor(p, 16);
+    var aDark = shiftColor(a, -48);
+    var aLite = shiftColor(a, 42);
+    var lining = shiftColor(p, -34);
+
+    var put = function (x, y, col, em) {
+      if (x < 0 || x >= W || y < 0 || y >= H) return;
+      var i = (y * W + x) * 4;
+      back[i] = clampByte(col[0]);
+      back[i + 1] = clampByte(col[1]);
+      back[i + 2] = clampByte(col[2]);
+      back[i + 3] = 255;
+      backEm[y * W + x] = em || 0;
     };
-    add(0, 8.0, 0, 9.6, 15.6, 1.0, p, 0);
-    add(0, 0.7, 0.1, 10.0, 1.4, 1.2, a, 0.15);
-    add(0, 15.2, 0.15, 9.6, 1.1, 0.9, a, 0.12);
-    if (pat === 'heraldic') {
-      add(-4.0, 8.0, 0.35, 1.0, 13.0, 0.5, a, 0.15);
-      add(4.0, 8.0, 0.35, 1.0, 13.0, 0.5, a, 0.15);
-      add(0, 8.5, 0.45, 4.8, 1.6, 0.5, a, 0.25);
-      add(-1.8, 6.8, 0.45, 1.2, 2.2, 0.5, a, 0.25);
-      add(0, 6.5, 0.45, 1.4, 2.8, 0.5, a, 0.3);
-      add(1.8, 6.8, 0.45, 1.2, 2.2, 0.5, a, 0.25);
-    } else if (pat === 'starfield') {
-      var sw = [255, 250, 220, 255];
-      add(0, 7.6, 0.45, 1.4, 4.8, 0.5, a, 0.65);
-      add(0, 7.6, 0.45, 4.4, 1.4, 0.5, a, 0.65);
-      add(0, 7.6, 0.55, 1.8, 1.8, 0.4, sw, 0.85);
-      add(-2.6, 3.6, 0.45, 1.0, 1.0, 0.4, sw, 0.75);
-      add(2.8, 4.8, 0.45, 1.0, 1.0, 0.4, a, 0.7);
-      add(-2.4, 11.4, 0.45, 1.0, 1.0, 0.4, a, 0.7);
-      add(2.5, 11.0, 0.45, 1.0, 1.0, 0.4, sw, 0.8);
-    } else if (pat === 'dragon_scales') {
-      add(-1.9, 5.4, 0.45, 2.0, 1.2, 0.5, a, 0.8);
-      add(1.9, 5.4, 0.45, 2.0, 1.2, 0.5, a, 0.8);
-      add(0, 8.8, 0.42, 6.0, 1.1, 0.5, a, 0.5);
-      add(-2.6, 10.6, 0.42, 2.2, 1.2, 0.5, a, 0.45);
-      add(2.6, 10.6, 0.42, 2.2, 1.2, 0.5, a, 0.45);
-      add(0, 12.6, 0.42, 3.4, 1.2, 0.5, a, 0.55);
-    } else if (pat === 'creeper_grid') {
-      var cr = [15, 36, 18, 255];
-      add(-1.9, 5.4, 0.45, 2.0, 2.0, 0.5, cr, 0);
-      add(1.9, 5.4, 0.45, 2.0, 2.0, 0.5, cr, 0);
-      add(0, 7.8, 0.45, 2.0, 2.4, 0.5, cr, 0);
-      add(-1.7, 9.2, 0.45, 1.5, 2.8, 0.5, cr, 0);
-      add(1.7, 9.2, 0.45, 1.5, 2.8, 0.5, cr, 0);
-    } else if (pat === 'flame_gradient') {
-      var mid = [245, 122, 20, 255];
-      add(0, 5.2, 0.45, 3.6, 3.6, 0.5, a, 0.65);
-      add(0, 9.6, 0.42, 8.4, 2.8, 0.45, mid, 0.4);
-      add(-2.6, 12.2, 0.45, 2.2, 3.6, 0.5, a, 0.6);
-      add(0, 11.8, 0.45, 2.6, 4.2, 0.5, a, 0.75);
-      add(2.6, 12.2, 0.45, 2.2, 3.6, 0.5, a, 0.6);
-    } else if (pat === 'sculk_veins') {
-      add(0, 7.6, 0.45, 3.0, 4.0, 0.5, a, 0.8);
-      add(0, 7.6, 0.55, 1.4, 2.0, 0.4, dark, 0);
-      add(-2.8, 5.0, 0.42, 2.4, 0.9, 0.45, a, 0.65);
-      add(2.8, 5.0, 0.42, 2.4, 0.9, 0.45, a, 0.65);
-      add(-2.8, 10.2, 0.42, 2.4, 0.9, 0.45, a, 0.65);
-      add(2.8, 10.2, 0.42, 2.4, 0.9, 0.45, a, 0.65);
+    var rect = function (x, y, w, h, col, em) {
+      for (var ry = y; ry < y + h; ry++) {
+        for (var rx = x; rx < x + w; rx++) put(rx, ry, col, em);
+      }
+    };
+
+    // Base woven cloth + subtle pixel shading + inner lining
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var weave = (((x * 3 + y * 5) & 3) === 0 ? -7 : (((x + y) & 1) === 0 ? 5 : 0));
+        var edgeDim = (x === 0 || x === W - 1) ? -10 : 0;
+        var baseCol = shiftColor(p, weave + edgeDim);
+        put(x, y, baseCol, 0);
+
+        var li = (y * W + x) * 4;
+        var linCol = shiftColor(lining, ((x + y) & 1) ? -6 : 4);
+        front[li] = linCol[0];
+        front[li + 1] = linCol[1];
+        front[li + 2] = linCol[2];
+        front[li + 3] = 255;
+      }
     }
-    return boxes;
+
+    // Shoulder clasp (row 0) & bottom hem (row 15)
+    rect(0, 0, W, 1, a, 0.2);
+    put(0, 0, aDark, 0.1);
+    put(W - 1, 0, aDark, 0.1);
+    rect(0, H - 1, W, 1, aDark, 0.12);
+    rect(1, H - 1, W - 2, 1, a, 0.18);
+
+    if (pat === 'heraldic') {
+      // Royal Crimson: gold royal side borders + 3-prong monarch crown + ruby center
+      rect(0, 1, 1, H - 2, a, 0.18);
+      rect(W - 1, 1, 1, H - 2, a, 0.18);
+      rect(1, 1, 1, H - 2, pDark, 0);
+      rect(W - 2, 1, 1, H - 2, pDark, 0);
+      rect(2, 1, W - 4, 1, pDark, 0);
+      rect(2, H - 2, W - 4, 1, pDark, 0);
+      // 3-prong crown emblem
+      put(2, 5, aLite, 0.35);
+      put(4, 4, aLite, 0.45); put(5, 4, aLite, 0.45);
+      put(7, 5, aLite, 0.35);
+      rect(2, 6, 1, 3, a, 0.3);
+      rect(4, 5, 2, 4, a, 0.35);
+      rect(7, 6, 1, 3, a, 0.3);
+      rect(2, 8, 6, 2, a, 0.3);
+      rect(3, 9, 4, 1, aDark, 0.2);
+      put(4, 8, [239, 68, 68, 255], 0.55);
+      put(5, 8, [239, 68, 68, 255], 0.55);
+      // Heraldic diamond below crown
+      put(4, 11, a, 0.25); put(5, 11, a, 0.25);
+      put(3, 12, a, 0.2); put(6, 12, a, 0.2);
+      put(4, 12, aLite, 0.35); put(5, 12, aLite, 0.35);
+      put(4, 13, a, 0.25); put(5, 13, a, 0.25);
+    } else if (pat === 'starfield') {
+      // Starlight Galaxy: cosmic indigo gradient + nebula wisps + radiant 4-point star
+      var starWhite = [255, 252, 232, 255];
+      var nebula = [88, 28, 135, 255];
+      for (var sy = 1; sy < H - 1; sy++) {
+        for (var sx = 0; sx < W; sx++) {
+          var grad = Math.round(((sy - 8) / 8) * -12);
+          var nWave = ((sx * 7 + sy * 11) % 13 === 0) ? nebula : shiftColor(p, grad + (((sx + sy) & 1) ? 4 : -4));
+          put(sx, sy, nWave, 0);
+        }
+      }
+      rect(0, 0, W, 1, a, 0.35);
+      rect(0, H - 1, W, 1, a, 0.28);
+      // Central 4-point star
+      rect(4, 4, 2, 7, a, 0.75);
+      rect(2, 6, 6, 3, a, 0.75);
+      rect(3, 7, 4, 1, aLite, 0.9);
+      rect(4, 6, 2, 3, starWhite, 0.98);
+      // Scattered constellations
+      put(1, 2, starWhite, 0.9);
+      put(8, 3, aLite, 0.8);
+      put(1, 10, aLite, 0.75);
+      put(8, 11, starWhite, 0.9);
+      put(2, 13, starWhite, 0.85);
+      put(7, 13, a, 0.75);
+    } else if (pat === 'dragon_scales') {
+      // Ender Dragon: obsidian scale plates + glowing violet eyes + jagged wing chevrons
+      var scaleA = [28, 25, 36, 255];
+      var scaleB = [17, 15, 23, 255];
+      var scaleEdge = [44, 34, 58, 255];
+      var voidEdge = [88, 28, 135, 255];
+      var eyeWhite = [253, 244, 255, 255];
+      for (var dy = 1; dy < H - 1; dy++) {
+        for (var dx = 0; dx < W; dx++) {
+          var isScaleRim = ((dy % 3 === 0) && ((dx + (dy / 3 | 0)) % 2 === 0));
+          var colD = isScaleRim ? scaleEdge : (((dx + dy) & 1) ? scaleA : scaleB);
+          put(dx, dy, colD, 0);
+        }
+      }
+      // Side void piping & clasp
+      rect(0, 1, 1, H - 2, voidEdge, 0.22);
+      rect(W - 1, 1, 1, H - 2, voidEdge, 0.22);
+      rect(0, 0, W, 1, a, 0.5);
+      put(0, 0, voidEdge, 0.25); put(W - 1, 0, voidEdge, 0.25);
+      rect(0, H - 1, W, 1, voidEdge, 0.3);
+      rect(2, H - 1, 6, 1, a, 0.55);
+      // Ender Dragon glowing eyes (crisp symmetric slit eyes with bright pupils)
+      rect(1, 4, 3, 2, a, 0.88);
+      rect(6, 4, 3, 2, a, 0.88);
+      put(2, 4, eyeWhite, 1.0);
+      put(7, 4, eyeWhite, 1.0);
+      put(2, 5, aLite, 0.92);
+      put(7, 5, aLite, 0.92);
+      // Dark nose bridge & brow shadow
+      rect(4, 3, 2, 4, [10, 9, 14, 255], 0);
+      // Draconic wing chevrons & lower void energy sigil
+      rect(2, 8, 6, 1, a, 0.65);
+      rect(1, 9, 2, 1, a, 0.6);
+      rect(7, 9, 2, 1, a, 0.6);
+      rect(3, 10, 4, 1, aLite, 0.72);
+      rect(2, 11, 2, 1, a, 0.58);
+      rect(6, 11, 2, 1, a, 0.58);
+      rect(4, 12, 2, 2, a, 0.78);
+      put(4, 12, eyeWhite, 0.95);
+      put(5, 12, eyeWhite, 0.95);
+    } else if (pat === 'creeper_grid') {
+      // Creeper Emerald: classic Minecon mottled green camo + iconic dark Creeper face
+      var crFace = [10, 28, 14, 255];
+      var crDeep = [6, 18, 8, 255];
+      for (var cy = 1; cy < H - 1; cy++) {
+        for (var cx = 0; cx < W; cx++) {
+          var h = ((cx * 17 + cy * 31 + cx * cy * 7) & 15);
+          var delta = h < 4 ? -22 : (h < 8 ? -8 : (h < 12 ? 12 : 28));
+          put(cx, cy, shiftColor(p, delta), 0);
+        }
+      }
+      rect(0, 0, W, 1, a, 0.25);
+      rect(0, H - 1, W, 1, a, 0.2);
+      // Classic Creeper face pixels
+      rect(2, 4, 2, 2, crFace, 0);
+      rect(6, 4, 2, 2, crFace, 0);
+      put(2, 4, crDeep, 0); put(7, 4, crDeep, 0);
+      rect(4, 6, 2, 2, crFace, 0);
+      rect(3, 7, 4, 2, crFace, 0);
+      rect(3, 9, 1, 2, crFace, 0);
+      rect(6, 9, 1, 2, crFace, 0);
+      rect(4, 8, 2, 1, crDeep, 0);
+    } else if (pat === 'flame_gradient') {
+      // Sunset Flame: crimson-to-gold gradient + solar emblem + leaping yellow flames
+      var topFire = [154, 27, 12, 255];
+      var midFire = [234, 88, 12, 255];
+      var hiFire = [245, 158, 11, 255];
+      var hotCore = [254, 249, 195, 255];
+      for (var fy = 1; fy < H - 1; fy++) {
+        var rowCol = fy < 5 ? topFire : (fy < 9 ? midFire : (fy < 12 ? hiFire : a));
+        var rowEm = fy < 9 ? 0.1 : (fy < 12 ? 0.35 : 0.6);
+        for (var fx = 0; fx < W; fx++) {
+          put(fx, fy, shiftColor(rowCol, ((fx + fy) & 1) ? 8 : -8), rowEm);
+        }
+      }
+      // Radiant sun crest
+      rect(3, 3, 4, 4, a, 0.75);
+      rect(4, 4, 2, 2, hotCore, 0.95);
+      put(4, 2, a, 0.65); put(5, 2, a, 0.65);
+      put(2, 4, a, 0.65); put(7, 4, a, 0.65);
+      // Flame tongues rising from hem
+      rect(1, 10, 2, 5, a, 0.72);
+      rect(4, 9, 2, 6, hotCore, 0.92);
+      rect(7, 10, 2, 5, a, 0.72);
+      rect(2, 12, 6, 3, a, 0.8);
+      rect(3, 13, 4, 2, hotCore, 0.92);
+      rect(0, 0, W, 1, a, 0.4);
+      rect(0, H - 1, W, 1, hotCore, 0.85);
+    } else if (pat === 'sculk_veins') {
+      // Deep Dark Sculk: dark abyssal sculk + glowing Warden cyan ribs + soul core
+      var scDeep = [5, 26, 40, 255];
+      var scSpeck = [14, 116, 144, 255];
+      var scGlow = [165, 243, 252, 255];
+      for (var wy = 1; wy < H - 1; wy++) {
+        for (var wx = 0; wx < W; wx++) {
+          var spk = ((wx * 13 + wy * 19) % 11 === 0) ? scSpeck : (((wx + wy) & 1) ? p : scDeep);
+          put(wx, wy, spk, spk === scSpeck ? 0.35 : 0);
+        }
+      }
+      rect(0, 0, W, 1, a, 0.55);
+      rect(0, H - 1, W, 1, a, 0.5);
+      // Glowing rib tendrils
+      rect(1, 3, 2, 1, a, 0.78); rect(7, 3, 2, 1, a, 0.78);
+      rect(1, 5, 1, 2, a, 0.75); rect(8, 5, 1, 2, a, 0.75);
+      rect(1, 10, 2, 1, a, 0.78); rect(7, 10, 2, 1, a, 0.78);
+      rect(2, 12, 2, 1, a, 0.72); rect(6, 12, 2, 1, a, 0.72);
+      // Central Warden soul core
+      rect(3, 5, 4, 5, a, 0.88);
+      rect(4, 6, 2, 3, scDeep, 0);
+      put(4, 5, scGlow, 1.0); put(5, 5, scGlow, 1.0);
+      put(4, 9, scGlow, 1.0); put(5, 9, scGlow, 1.0);
+    } else {
+      // Generic / Founder cape: clean bordered emblem
+      rect(0, 1, 1, H - 2, a, 0.18);
+      rect(W - 1, 1, 1, H - 2, a, 0.18);
+      rect(3, 5, 4, 4, a, 0.45);
+      rect(4, 6, 2, 2, aLite, 0.65);
+    }
+
+    // Build edge strips directly from outer pixels of the back face for seamless thickness
+    for (var ey = 0; ey < H; ey++) {
+      var bi = (ey * W) * 4;
+      var si = ey * 4;
+      side[si] = clampByte(back[bi] * 0.85);
+      side[si + 1] = clampByte(back[bi + 1] * 0.85);
+      side[si + 2] = clampByte(back[bi + 2] * 0.85);
+      side[si + 3] = 255;
+    }
+    for (var ex = 0; ex < W; ex++) {
+      var ti = ex * 4;
+      top[ti] = back[ti]; top[ti + 1] = back[ti + 1]; top[ti + 2] = back[ti + 2]; top[ti + 3] = 255;
+      var bbi = ((H - 1) * W + ex) * 4;
+      bottom[ti] = back[bbi]; bottom[ti + 1] = back[bbi + 1]; bottom[ti + 2] = back[bbi + 2]; bottom[ti + 3] = 255;
+    }
+
+    var tex = { w: W, h: H, back: back, backEm: backEm, front: front, side: side, top: top, bottom: bottom };
+    CAPE_TEX_CACHE[cacheKey] = tex;
+    return tex;
+  }
+
+  function buildCapeVoxelBoxes(capeSpec, animTime, animMode, emotePose) {
+    if (!capeSpec) return [];
+    var t = Number(animTime) || 0;
+    var basePitch = (animMode === 'walk') ? 0.44 : ((emotePose && emotePose.sitSeat) ? 0.30 : 0.18);
+    var swayAmp = (animMode === 'walk') ? 0.07 : 0.04;
+    var swayFreq = (animMode === 'walk') ? 5.2 : 2.4;
+    var capePitch = basePitch + Math.sin(t * swayFreq) * swayAmp;
+    var tex = buildCapeTexture(capeSpec);
+    // Two seamlessly joined vertical panels (upper 10px aligns with torso center, lower 6px clears legs)
+    // so Painter's depth sorting stays exact at every yaw and pitch angle without floating motif overlap.
+    var capeW = 9.6;
+    var capeD = 0.9;
+    var pxH = 0.975;
+    var upperH = 10 * pxH;
+    var lowerH = 6 * pxH;
+    return [
+      {
+        lx: 0, lyDown: upperH * 0.5, lzBack: capeD * 0.5,
+        w: capeW, h: upperH, d: capeD,
+        capeTex: tex, rowStart: 0, rowCount: 10,
+        omitBottom: true, seamBottom: true,
+        attach: 'cape', capePitch: capePitch
+      },
+      {
+        lx: 0, lyDown: upperH + lowerH * 0.5, lzBack: capeD * 0.5,
+        w: capeW, h: lowerH, d: capeD,
+        capeTex: tex, rowStart: 10, rowCount: 6,
+        omitTop: true, seamBottom: false,
+        attach: 'cape', capePitch: capePitch
+      }
+    ];
   }
 
   function projectPreview(yaw, pitch, animTime, opts) {
@@ -1149,10 +1375,77 @@
     if (cos) {
       var capeSpec = resolveCosmeticSpec(cos.cape);
       if (capeSpec) {
-        var cBoxes = buildCapeVoxelBoxes(capeSpec, t);
-        for (var cbi = 0; cbi < cBoxes.length; cbi++) {
-          var cb = cBoxes[cbi];
-          projectSolidBox(cb.lx, -cb.lyDown, -cb.lzBack, cb.w, cb.h, cb.d, cb.color, cb.emissive, -cb.capePitch, 0, 0, 0, 7.6, -2.5, false);
+        var cPanels = buildCapeVoxelBoxes(capeSpec, t, animMode, emotePose);
+        for (var cbi = 0; cbi < cPanels.length; cbi++) {
+          var cb = cPanels[cbi];
+          var cTex = cb.capeTex;
+          var chx = cb.w * 0.5, chh = cb.h * 0.5, chd = cb.d * 0.5;
+          var ccx = cb.lx, ccy = -cb.lyDown, ccz = -cb.lzBack;
+          // Positive X rotation tilts -Y (downward cape) toward -Z (backward away from torso)
+          var cRx = cb.capePitch || 0;
+          var cCrx = Math.cos(cRx), cSrx = Math.sin(cRx);
+          var cPivY = 7.35, cPivZ = -2.55;
+          for (var cfi = 0; cfi < FACE_ORDER.length; cfi++) {
+            var cFaceName = FACE_ORDER[cfi];
+            if (cb.omitTop && cFaceName === 'top') continue;
+            if (cb.omitBottom && cFaceName === 'bottom') continue;
+            var cCorners = BOX_FACE_CORNERS[cFaceName];
+            var cPts = [];
+            var cDepthSum = 0;
+            for (var cci = 0; cci < 4; cci++) {
+              var clx = ccx + cCorners[cci][0] * chx;
+              var cly = ccy + cCorners[cci][1] * chh;
+              var clz = ccz + cCorners[cci][2] * chd;
+              var cy1 = cly * cCrx - clz * cSrx;
+              var cz1 = cly * cSrx + clz * cCrx;
+              var cPt = toCamera(clx, cPivY + cy1, cPivZ + cz1);
+              cPts.push(cPt);
+              cDepthSum += cPt.z;
+            }
+            var cCross = (cPts[1].x - cPts[0].x) * (cPts[3].y - cPts[0].y) - (cPts[1].y - cPts[0].y) * (cPts[3].x - cPts[0].x);
+            if (cCross <= 0) continue;
+            var cn = FACE_NORMALS[cFaceName];
+            var cny1 = cn[1] * cCrx - cn[2] * cSrx;
+            var cnz1 = cn[1] * cSrx + cn[2] * cCrx;
+            var cnox = cn[0] * cy + cnz1 * sy;
+            var cnoz = -cn[0] * sy + cnz1 * cy;
+            var cnoy = cny1 * cp - cnoz * sp;
+            var cnvz = cny1 * sp + cnoz * cp;
+            var cndl = Math.max(0, cnox * light[0] + cnoy * light[1] + cnvz * light[2]);
+            var cShade = 0.62 + cndl * 0.42;
+
+            var cTexBuf, cTexStride, cTexUv, cTexEm = null;
+            if (cFaceName === 'back') {
+              cTexBuf = cTex.back; cTexStride = cTex.w; cTexEm = cTex.backEm;
+              cTexUv = { x: 0, y: cb.rowStart, w: cTex.w, h: cb.rowCount };
+            } else if (cFaceName === 'front') {
+              cTexBuf = cTex.front; cTexStride = cTex.w;
+              cTexUv = { x: 0, y: cb.rowStart, w: cTex.w, h: cb.rowCount };
+            } else if (cFaceName === 'left' || cFaceName === 'right') {
+              cTexBuf = cTex.side; cTexStride = 1;
+              cTexUv = { x: 0, y: cb.rowStart, w: 1, h: cb.rowCount };
+            } else if (cFaceName === 'top') {
+              cTexBuf = cTex.top; cTexStride = cTex.w;
+              cTexUv = { x: 0, y: 0, w: cTex.w, h: 1 };
+            } else {
+              cTexBuf = cTex.bottom; cTexStride = cTex.w;
+              cTexUv = { x: 0, y: 0, w: cTex.w, h: 1 };
+            }
+
+            outFaces.push({
+              part: 'cape',
+              face: cFaceName,
+              isOverlay: false,
+              texBuf: cTexBuf,
+              texStride: cTexStride,
+              texEm: cTexEm,
+              uv: cTexUv,
+              seamBottom: !!(cb.seamBottom && cFaceName !== 'top' && cFaceName !== 'bottom'),
+              quad: cPts,
+              depth: cDepthSum * 0.25,
+              shade: cShade
+            });
+          }
         }
       }
       var hatSpec = resolveCosmeticSpec(cos.hat);
@@ -1280,16 +1573,21 @@
         continue;
       }
       var uv = f.uv;
+      var srcBuf = f.texBuf || buf;
+      var srcStride = f.texStride || SKIN_SIZE;
+      var srcEm = f.texEm || null;
       for (var ty = 0; ty < uv.h; ty++) {
         var v0 = Math.max(0, ty / uv.h - pad / uv.h);
-        var v1 = Math.min(1, (ty + 1) / uv.h + pad / uv.h);
+        var v1 = (f.seamBottom && ty === uv.h - 1) ? (1 + 0.015) : Math.min(1, (ty + 1) / uv.h + pad / uv.h);
         for (var tx = 0; tx < uv.w; tx++) {
-          var pi = ((uv.y + ty) * SKIN_SIZE + (uv.x + tx)) * 4;
-          var a = buf[pi + 3];
+          var pxIdx = (uv.y + ty) * srcStride + (uv.x + tx);
+          var pi = pxIdx * 4;
+          var a = srcBuf[pi + 3];
           if (a < 16) continue;
-          var r = clampByte(Math.round(buf[pi] * sh));
-          var g = clampByte(Math.round(buf[pi + 1] * sh));
-          var bl = clampByte(Math.round(buf[pi + 2] * sh));
+          var pxSh = srcEm ? Math.min(1.24, sh + (srcEm[pxIdx] || 0) * 0.48) : sh;
+          var r = clampByte(Math.round(srcBuf[pi] * pxSh));
+          var g = clampByte(Math.round(srcBuf[pi + 1] * pxSh));
+          var bl = clampByte(Math.round(srcBuf[pi + 2] * pxSh));
           var u0 = Math.max(0, tx / uv.w - pad / uv.w);
           var u1 = Math.min(1, (tx + 1) / uv.w + pad / uv.w);
           var c0 = bilerp(q, u0, v0);

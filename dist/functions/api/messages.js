@@ -6,8 +6,22 @@
 const SESSION_COOKIE_NAME = 'ov_session';
 const ONLINE_WINDOW_MS = 90 * 1000;
 const MAX_MESSAGE_LENGTH = 280;
+const MAX_BODY_BYTES = 32768; // 32 KB
 const RATE_LIMIT_WINDOW_MS = 10 * 1000;
 const RATE_LIMIT_MAX_IN_WINDOW = 8;
+const MAX_RATE_BUCKETS = 2000;
+
+const PRODUCTION_ALLOWED_ORIGINS = new Set([
+  'https://openvoxel.space.fast'
+]);
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), geolocation=(), payment=(), microphone=(self)',
+  'Cache-Control': 'no-store'
+};
 
 const initializedDbs = new WeakSet();
 const memoryRateBuckets = new Map();
@@ -17,6 +31,34 @@ const memoryRateBuckets = new Map();
 // ---------------------------------------------------------------------------
 
 const ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
+
+// Cyrillic / Greek visual homoglyphs folded to ASCII Latin before moderation checks
+const HOMOGLYPH_MAP = {
+  '\u0430': 'a', '\u0410': 'a', // Cyrillic а/А
+  '\u0435': 'e', '\u0415': 'e', // Cyrillic е/Е
+  '\u0456': 'i', '\u0406': 'i', // Cyrillic і/І
+  '\u043E': 'o', '\u041E': 'o', // Cyrillic о/О
+  '\u0440': 'p', '\u0420': 'p', // Cyrillic р/Р
+  '\u0441': 'c', '\u0421': 'c', // Cyrillic с/С
+  '\u0443': 'y', '\u0423': 'y', // Cyrillic у/У
+  '\u0445': 'x', '\u0425': 'x', // Cyrillic х/Х
+  '\u043A': 'k', '\u041A': 'k', // Cyrillic к/К
+  '\u043C': 'm', '\u041C': 'm', // Cyrillic м/М
+  '\u043D': 'h', '\u041D': 'h', // Cyrillic н/Н
+  '\u0442': 't', '\u0422': 't', // Cyrillic т/Т
+  '\u0455': 's', '\u0405': 's', // Cyrillic ѕ/Ѕ
+  '\u0458': 'j', '\u0408': 'j', // Cyrillic ј/Ј
+  '\u03B1': 'a', '\u0391': 'a', // Greek α/Α
+  '\u03B5': 'e', '\u0395': 'e', // Greek ε/Ε
+  '\u03B9': 'i', '\u0399': 'i', // Greek ι/Ι
+  '\u03BF': 'o', '\u039F': 'o', // Greek ο/Ο
+  '\u03C1': 'p', '\u03A1': 'p', // Greek ρ/Ρ
+  '\u03BA': 'k', '\u039A': 'k', // Greek κ/Κ
+  '\u03BD': 'v', '\u039D': 'n', // Greek ν/Ν
+  '\u03C4': 't', '\u03A4': 't', // Greek τ/Τ
+  '\u03C5': 'u', '\u03A5': 'y', // Greek υ/Υ
+  '\u03C7': 'x', '\u03A7': 'x'  // Greek χ/Χ
+};
 
 const LEET_MAP = {
   '0': 'o',
@@ -62,7 +104,7 @@ const SAFE_WORDS = new Set([
   'piston', 'bastion', 'chiseled', 'polished', 'flashed', 'smashed', 'crashed', 'blasted',
   'master', 'faster', 'plaster', 'blaster', 'disaster', 'caster', 'pastor', 'dam', 'dams',
   'damage', 'damaged', 'damp', 'dampen', 'madam', 'adam', 'sextant', 'sexton', 'essex', 'sussex',
-  'middlesex', 'wessex', 'hello'
+  'middlesex', 'wessex'
 ]);
 
 const COMMON_SHORT_WORDS = new Set([
@@ -139,7 +181,15 @@ const PROFANITY_EXACT = new Set([
   'wtf', 'stfu', 'gtfo', 'lmfao', 'omfg', 'fux', 'fuc', 'sht', 'btch', 'cnt'
 ]);
 
-// Precompute collapsed forms for exact profanity/severe sets (for stretched letters like fuuuuck)
+function foldHomoglyphs(str) {
+  let out = '';
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    out += HOMOGLYPH_MAP[ch] || ch;
+  }
+  return out;
+}
+
 function collapseRepeats(str, maxRun) {
   if (!str) return '';
   let out = '';
@@ -186,7 +236,7 @@ function normalizeCharLeet(ch, altOneAsL) {
 }
 
 function normalizeTokenVariants(raw) {
-  let cleaned = String(raw || '').replace(ZERO_WIDTH_RE, '');
+  let cleaned = foldHomoglyphs(String(raw || '').replace(ZERO_WIDTH_RE, ''));
   if (typeof cleaned.normalize === 'function') {
     cleaned = cleaned.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
   }
@@ -210,7 +260,7 @@ function normalizeTokenVariants(raw) {
 }
 
 function isUnsafeLink(text) {
-  const cleaned = String(text || '').replace(ZERO_WIDTH_RE, '');
+  const cleaned = foldHomoglyphs(String(text || '').replace(ZERO_WIDTH_RE, ''));
   if (URL_SCHEME_RE.test(cleaned)) return true;
   if (URL_JS_RE.test(cleaned)) return true;
   if (URL_WWW_RE.test(cleaned)) return true;
@@ -251,8 +301,6 @@ function isProfaneWord(variants) {
     const c2 = collapseRepeats(v, 2);
     const c1 = collapseRepeats(v, 1);
     if (PROFANITY_EXACT.has(v) || PROFANITY_EXACT.has(c2)) return true;
-    // Allow collapsed-to-1 match for stretched exact profanity (e.g. heeeelll -> hel, daaaamn -> damn)
-    // Only when original token actually had repeated characters so benign words aren't misclassified
     if (v !== c1 && PROFANITY_EXACT_COLLAPSED1.has(c1)) return true;
 
     for (let i = 0; i < PROFANITY_STEMS.length; i++) {
@@ -311,7 +359,7 @@ export function filterMessage(rawText) {
   }
 
   // Phrase-level severe harassment / hate speech check
-  const phraseNorm = input
+  const phraseNorm = foldHomoglyphs(input)
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -357,7 +405,6 @@ export function filterMessage(rawText) {
   }
 
   // Multi-token spaced obfuscation check:
-  // 1) Consecutive single-character tokens (e.g. "f u c k", "n i g g e r", "k y s", "s . h . i . t")
   let runStart = 0;
   while (runStart < wordNorms.length) {
     const vn = wordNorms[runStart].variants.leetA;
@@ -394,8 +441,7 @@ export function filterMessage(rawText) {
     }
   }
 
-  // 2) Adjacent 2-token split evasion (e.g. "fu ck", "bi tch", "sh it", "ni gger")
-  // Only join if at least one half is NOT a common benign word, preventing "bit cheap" false positives
+  // Adjacent 2-token split evasion
   for (let i = 0; i < wordNorms.length - 1; i++) {
     const a = wordNorms[i].variants.leetA;
     const b = wordNorms[i + 1].variants.leetA;
@@ -438,20 +484,46 @@ export function isCleanMessage(text) {
 }
 
 // ---------------------------------------------------------------------------
-// HTTP / Auth / DB Helpers (matches functions/api/auth.js & profile.js)
+// HTTP / Auth / DB Helpers
 // ---------------------------------------------------------------------------
+
+function isAllowedOrigin(origin, request) {
+  if (!origin || typeof origin !== 'string') return false;
+  if (PRODUCTION_ALLOWED_ORIGINS.has(origin)) return true;
+  if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/.test(origin)) return true;
+  if (request && request.url) {
+    try {
+      const reqOrigin = new URL(request.url).origin;
+      if (reqOrigin && reqOrigin !== 'null' && origin === reqOrigin) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+function validateCsrfOrigin(request) {
+  if (!request || !request.headers) return true;
+  const origin = request.headers.get('Origin');
+  if (origin) {
+    return isAllowedOrigin(origin, request);
+  }
+  const secFetchSite = (request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+  return true;
+}
 
 function buildCorsHeaders(request) {
   const origin = request && request.headers ? request.headers.get('Origin') : null;
   const headers = {
-    'Access-Control-Allow-Origin': origin || '*',
+    ...SECURITY_HEADERS,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Cache-Control': 'no-store'
+    'Vary': 'Origin'
   };
-  if (origin) {
+  if (origin && isAllowedOrigin(origin, request)) {
+    headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Credentials'] = 'true';
-    headers['Vary'] = 'Origin';
   }
   return headers;
 }
@@ -550,6 +622,18 @@ function rowsOf(res) {
 }
 
 function checkMemoryRateLimit(userId, now) {
+  if (memoryRateBuckets.size > MAX_RATE_BUCKETS) {
+    const cutoffAll = now - RATE_LIMIT_WINDOW_MS;
+    for (const [k, list] of memoryRateBuckets.entries()) {
+      if (!list.length || list[list.length - 1] < cutoffAll) {
+        memoryRateBuckets.delete(k);
+      }
+    }
+    if (memoryRateBuckets.size > MAX_RATE_BUCKETS) {
+      const firstKey = memoryRateBuckets.keys().next().value;
+      if (firstKey !== undefined) memoryRateBuckets.delete(firstKey);
+    }
+  }
   let arr = memoryRateBuckets.get(userId);
   if (!arr) {
     arr = [];
@@ -609,6 +693,17 @@ async function ensureSchema(db) {
   ).run();
 
   await db.prepare(
+    `CREATE TABLE IF NOT EXISTS ov_friends (
+      user_id VARCHAR(64) NOT NULL,
+      friend_id VARCHAR(64) NOT NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'accepted',
+      created_at BIGINT NOT NULL,
+      PRIMARY KEY (user_id, friend_id),
+      INDEX idx_ov_friends_friend (friend_id)
+    )`
+  ).run();
+
+  await db.prepare(
     `CREATE TABLE IF NOT EXISTS ov_direct_messages (
       id VARCHAR(64) NOT NULL,
       sender_id VARCHAR(64) NOT NULL,
@@ -647,7 +742,11 @@ async function resolveAuthenticatedUser(request, db, now) {
   const sess = await db.prepare(
     'SELECT token_hash, user_id, expires_at FROM ov_sessions WHERE token_hash = ?'
   ).bind(tokenHash).first();
-  if (!sess || Number(sess.expires_at) <= now) return null;
+  if (!sess) return null;
+  if (Number(sess.expires_at) <= now) {
+    await db.prepare('DELETE FROM ov_sessions WHERE token_hash = ?').bind(tokenHash).run();
+    return null;
+  }
 
   return db.prepare(
     `SELECT id, username, username_lower, friend_code, xp, last_seen_at, current_room
@@ -670,6 +769,13 @@ async function loadBlockedList(db, userId) {
   }));
 }
 
+async function loadBlockedBySet(db, userId) {
+  const res = await db.prepare(
+    'SELECT user_id FROM ov_blocked_users WHERE blocked_user_id = ?'
+  ).bind(userId).all();
+  return new Set(rowsOf(res).map((r) => r.user_id));
+}
+
 function formatMessageRow(row) {
   return {
     id: row.id,
@@ -684,7 +790,7 @@ function formatMessageRow(row) {
   };
 }
 
-function formatPlayerResult(row, now, blockedSet) {
+function formatPlayerResult(row, now, blockedSet, includeRoom = false) {
   const lastSeenAt = Number(row.last_seen_at) || 0;
   const online = (now - lastSeenAt) < ONLINE_WINDOW_MS;
   return {
@@ -693,7 +799,7 @@ function formatPlayerResult(row, now, blockedSet) {
     friendCode: row.friend_code || '',
     level: computeLevel(row.xp),
     online,
-    currentRoom: online ? (row.current_room || '') : '',
+    currentRoom: (includeRoom && online) ? (row.current_room || '') : '',
     lastSeenAt,
     blockedByMe: blockedSet ? blockedSet.has(row.id) : false
   };
@@ -727,23 +833,26 @@ export async function GET(request, context) {
     const blockedUsers = await loadBlockedList(db, me.id);
     const blockedSet = new Set(blockedUsers.map((b) => b.userId));
 
-    // 1. Player search: find ANY player by username (friends or non-friends)
+    // 1. Player search: find players by username (excluding blocked-by-them; strips active room)
     if (searchParam !== null) {
       const q = cleanText(searchParam, 32, '').toLowerCase();
+      const blockedBySet = await loadBlockedBySet(db, me.id);
       const res = await db.prepare(
         `SELECT id, username, username_lower, friend_code, xp, last_seen_at, current_room
          FROM ov_users
-         ORDER BY last_seen_at DESC`
+         ORDER BY last_seen_at DESC
+         LIMIT 200`
       ).all();
       const allUsers = rowsOf(res);
       const matches = [];
       for (let i = 0; i < allUsers.length; i++) {
         const u = allUsers[i];
         if (u.id === me.id) continue;
+        if (blockedBySet.has(u.id)) continue;
         const unameLower = String(u.username_lower || u.username || '').toLowerCase();
         const fcodeLower = String(u.friend_code || '').toLowerCase();
         if (!q || unameLower.includes(q) || fcodeLower.includes(q)) {
-          matches.push(formatPlayerResult(u, now, blockedSet));
+          matches.push(formatPlayerResult(u, now, blockedSet, false));
           if (matches.length >= 25) break;
         }
       }
@@ -755,7 +864,7 @@ export async function GET(request, context) {
       }, 200);
     }
 
-    // 2. Fetch thread with a specific player & mark incoming messages read
+    // 2. Fetch thread with a specific player (strictly read-only GET; use POST action: 'mark_read' to mutate)
     if (withParam) {
       const partner = await db.prepare(
         `SELECT id, username, username_lower, friend_code, xp, last_seen_at, current_room
@@ -772,36 +881,21 @@ export async function GET(request, context) {
                 body, filtered, read_at, created_at
          FROM ov_direct_messages
          WHERE (sender_id = ? AND recipient_id = ?) OR (sender_id = ? AND recipient_id = ?)
-         ORDER BY created_at ASC`
+         ORDER BY created_at DESC
+         LIMIT 100`
       ).bind(me.id, partner.id, partner.id, me.id).all();
 
-      const allMsgs = rowsOf(msgRes);
-      const recentMsgs = allMsgs.length > 100 ? allMsgs.slice(allMsgs.length - 100) : allMsgs;
+      const recentMsgs = rowsOf(msgRes).slice().reverse();
+      const messages = recentMsgs.map(formatMessageRow);
 
-      // Mark partner -> me unread messages as read
-      await db.prepare(
-        `UPDATE ov_direct_messages
-         SET read_at = ?
-         WHERE sender_id = ? AND recipient_id = ? AND read_at = 0`
-      ).bind(now, partner.id, me.id).run();
-
-      const blockedMeRow = await db.prepare(
-        `SELECT user_id FROM ov_blocked_users WHERE user_id = ? AND blocked_user_id = ?`
-      ).bind(partner.id, me.id).first();
-
-      const messages = recentMsgs.map((r) => {
-        const formatted = formatMessageRow(r);
-        if (formatted.senderId === partner.id && formatted.recipientId === me.id && formatted.readAt === 0) {
-          formatted.readAt = now;
-        }
-        return formatted;
-      });
+      const isFriendRow = await db.prepare(
+        'SELECT user_id FROM ov_friends WHERE user_id = ? AND friend_id = ?'
+      ).bind(me.id, partner.id).first();
 
       return jsonResponse(request, {
         ok: true,
-        partner: formatPlayerResult(partner, now, blockedSet),
+        partner: formatPlayerResult(partner, now, blockedSet, Boolean(isFriendRow)),
         blockedByMe: blockedSet.has(partner.id),
-        blockedMe: Boolean(blockedMeRow),
         messages,
         serverTime: now
       }, 200);
@@ -813,7 +907,8 @@ export async function GET(request, context) {
               body, filtered, read_at, created_at
        FROM ov_direct_messages
        WHERE sender_id = ? OR recipient_id = ?
-       ORDER BY created_at DESC`
+       ORDER BY created_at DESC
+       LIMIT 500`
     ).bind(me.id, me.id).all();
 
     const rows = rowsOf(dmRes);
@@ -855,7 +950,12 @@ export async function GET(request, context) {
       }
     }
 
-    // Hydrate online presence for conversation partners
+    // Hydrate online presence for conversation partners (only share room if friends)
+    const friendsRes = await db.prepare(
+      'SELECT friend_id FROM ov_friends WHERE user_id = ?'
+    ).bind(me.id).all();
+    const friendSet = new Set(rowsOf(friendsRes).map((r) => r.friend_id));
+
     const conversations = Array.from(convMap.values());
     for (let i = 0; i < conversations.length; i++) {
       const c = conversations[i];
@@ -866,7 +966,7 @@ export async function GET(request, context) {
         const lastSeen = Number(u.last_seen_at) || 0;
         c.partnerUsername = u.username || c.partnerUsername;
         c.partnerOnline = (now - lastSeen) < ONLINE_WINDOW_MS;
-        c.partnerRoom = c.partnerOnline ? (u.current_room || '') : '';
+        c.partnerRoom = (c.partnerOnline && friendSet.has(c.partnerId)) ? (u.current_room || '') : '';
       }
     }
 
@@ -880,14 +980,18 @@ export async function GET(request, context) {
       serverTime: now
     }, 200);
   } catch (err) {
+    console.error('[api/messages GET]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to fetch messages'
+      error: 'Internal server error'
     }, 500);
   }
 }
 
 export async function POST(request, context) {
+  if (!validateCsrfOrigin(request)) {
+    return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
+  }
   const db = getDb(context);
   const now = Date.now();
   if (!db) {
@@ -898,9 +1002,17 @@ export async function POST(request, context) {
     }, 503);
   }
 
+  const cl = request && request.headers ? Number(request.headers.get('Content-Length') || 0) : 0;
+  if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
+    return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+  }
+
   let body;
   try {
     const text = await request.text();
+    if (text && text.length > MAX_BODY_BYTES) {
+      return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+    }
     body = text && text.trim() ? JSON.parse(text) : null;
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
@@ -919,7 +1031,44 @@ export async function POST(request, context) {
 
     const action = cleanText(body.action, 24, '').toLowerCase();
 
-    // Block / Unblock action
+    // Mark messages from a partner as read (explicit state-changing POST)
+    if (action === 'mark_read') {
+      const partnerName = cleanText(body.with || body.username || body.partner, 32, '');
+      const partnerIdRaw = cleanText(body.userId || body.partnerId, 64, '');
+      let partner = null;
+      if (partnerName) {
+        partner = await db.prepare(
+          'SELECT id, username FROM ov_users WHERE username_lower = ?'
+        ).bind(partnerName.toLowerCase()).first();
+      } else if (partnerIdRaw) {
+        partner = await db.prepare(
+          'SELECT id, username FROM ov_users WHERE id = ?'
+        ).bind(partnerIdRaw).first();
+      } else {
+        return jsonResponse(request, { ok: false, error: 'with username is required' }, 400);
+      }
+
+      if (!partner) {
+        return jsonResponse(request, { ok: false, error: 'Player not found' }, 404);
+      }
+
+      await db.prepare(
+        `UPDATE ov_direct_messages
+         SET read_at = ?
+         WHERE sender_id = ? AND recipient_id = ? AND read_at = 0`
+      ).bind(now, partner.id, me.id).run();
+
+      return jsonResponse(request, {
+        ok: true,
+        action: 'mark_read',
+        partnerId: partner.id,
+        partnerUsername: partner.username,
+        readAt: now,
+        serverTime: now
+      }, 200);
+    }
+
+    // Block / Unblock action (blocking also removes mutual friendship)
     if (action === 'block' || action === 'unblock') {
       const targetUsername = cleanText(body.username || body.to, 32, '');
       const targetIdRaw = cleanText(body.userId, 64, '');
@@ -951,6 +1100,14 @@ export async function POST(request, context) {
              blocked_username = VALUES(blocked_username),
              created_at = VALUES(created_at)`
         ).bind(me.id, target.id, target.username, now).run();
+
+        // Automatically sever mutual friendship on block
+        await db.prepare('DELETE FROM ov_friends WHERE user_id = ? AND friend_id = ?')
+          .bind(me.id, target.id)
+          .run();
+        await db.prepare('DELETE FROM ov_friends WHERE user_id = ? AND friend_id = ?')
+          .bind(target.id, me.id)
+          .run();
       } else {
         await db.prepare(
           'DELETE FROM ov_blocked_users WHERE user_id = ? AND blocked_user_id = ?'
@@ -1098,9 +1255,10 @@ export async function POST(request, context) {
       serverTime: now
     }, 201);
   } catch (err) {
+    console.error('[api/messages POST]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to send direct message'
+      error: 'Internal server error'
     }, 500);
   }
 }

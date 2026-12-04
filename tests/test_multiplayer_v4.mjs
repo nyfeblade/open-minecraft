@@ -685,9 +685,10 @@ test('Spacefast Functions: create, list, filter, join, heartbeat, leave, close, 
   });
   assert.strictEqual(joinFullResp.status, 409);
 
-  // Heartbeat updates playerCount & updated_at
+  // Heartbeat updates playerCount & updated_at (authenticated with hostToken)
   const hb = await (await mockFetch(`/api/rooms/${r2.code}`, {
     method: 'POST',
+    headers: { 'X-Room-Token': r2.hostToken },
     body: JSON.stringify({ action: 'heartbeat', peerId: 'host_2', playerCount: 4, gameMode: 'build_battle', dimension: 'nether' })
   })).json();
   assert.strictEqual(hb.ok, true);
@@ -696,16 +697,19 @@ test('Spacefast Functions: create, list, filter, join, heartbeat, leave, close, 
   assert.strictEqual(hb.dimension, 'nether');
   assert.ok(hb.updatedAt > 0);
 
-  // POST action='leave' for guest_1 frees slot in r1 and signals host_1
+  // POST action='leave' for guest_1 frees slot in r1 and signals host_1 (authenticated with peerToken)
   const leaveGuest = await (await mockFetch(`/api/rooms/${r1.code}`, {
     method: 'POST',
+    headers: { 'X-Room-Token': join1.peerToken },
     body: JSON.stringify({ action: 'leave', peerId: 'guest_1' })
   })).json();
   assert.strictEqual(leaveGuest.ok, true);
   assert.strictEqual(leaveGuest.closed, false);
   assert.strictEqual(leaveGuest.playerCount, 1);
 
-  const hostSignals = await (await mockFetch(`/api/rooms/${r1.code}?peerId=host_1`)).json();
+  const hostSignals = await (await mockFetch(`/api/rooms/${r1.code}?peerId=host_1`, {
+    headers: { 'X-Room-Token': r1.hostToken }
+  })).json();
   assert.ok(hostSignals.signals.some((s) => s.type === 'peer_leave' && s.fromPeerId === 'guest_1'));
 
   // DELETE with mismatched hostId returns 403 and keeps room open
@@ -714,8 +718,11 @@ test('Spacefast Functions: create, list, filter, join, heartbeat, leave, close, 
   const stillOpen = await mockFetch(`/api/rooms/${r1.code}`);
   assert.strictEqual(stillOpen.status, 200);
 
-  // DELETE with matching hostId closes room
-  const goodDel = await (await mockFetch(`/api/rooms/${r1.code}?hostId=host_1`, { method: 'DELETE' })).json();
+  // DELETE with matching hostId + hostToken closes room
+  const goodDel = await (await mockFetch(`/api/rooms/${r1.code}?hostId=host_1`, {
+    method: 'DELETE',
+    headers: { 'X-Room-Token': r1.hostToken }
+  })).json();
   assert.strictEqual(goodDel.ok, true);
   assert.strictEqual(goodDel.closed, true);
   const goneResp = await mockFetch(`/api/rooms/${r1.code}`);

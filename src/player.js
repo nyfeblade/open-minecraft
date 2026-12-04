@@ -470,10 +470,28 @@
         world.setMeta(bx, by, bz, 0);
       }
     }
+    var dim = (world && world.dimension) ? world.dimension : 'overworld';
     if (MC.Multiplayer && typeof MC.Multiplayer.sendBlockEdit === 'function') {
       try {
-        var dim = (world && world.dimension) ? world.dimension : 'overworld';
         MC.Multiplayer.sendBlockEdit(dim, bx, by, bz, id, m);
+      } catch (_) {}
+    }
+    if (MC.Realms && typeof MC.Realms.queueBlockEdit === 'function') {
+      try {
+        var rSess = typeof MC.Realms.getActiveSession === 'function' ? MC.Realms.getActiveSession() : null;
+        if (rSess && rSess.active) {
+          MC.Realms.queueBlockEdit(dim, bx, by, bz, id, m);
+        }
+      } catch (_) {}
+    }
+    if (MC.WorldMap && typeof MC.WorldMap.markChunkDirty === 'function') {
+      try {
+        MC.WorldMap.markChunkDirty(Math.floor(bx) >> 4, Math.floor(bz) >> 4);
+      } catch (_) {}
+    }
+    if (MC.Snapshots && typeof MC.Snapshots.markDirty === 'function') {
+      try {
+        MC.Snapshots.markDirty();
       } catch (_) {}
     }
   }

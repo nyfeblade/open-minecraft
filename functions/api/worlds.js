@@ -4,24 +4,63 @@
 const SESSION_COOKIE_NAME = 'ov_session';
 const MAX_WORLDS_PER_ACCOUNT = 10;
 const MAX_WORLD_DATA_BYTES = 4 * 1024 * 1024; // 4 MB per world
+const MAX_BODY_BYTES = Math.floor(4.5 * 1024 * 1024); // 4.5 MB outer JSON cap
 const MAX_THUMBNAIL_BYTES = 65536; // 64 KB
 const WORLD_ID_RE = /^[A-Za-z0-9_-]{1,48}$/;
 const VALID_ENCODINGS = new Set(['json', 'rle-json', 'gzip-b64']);
 const DATA_URI_IMAGE_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
 
+const PRODUCTION_ALLOWED_ORIGINS = new Set([
+  'https://openvoxel.space.fast'
+]);
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), geolocation=(), payment=(), microphone=(self)',
+  'Cache-Control': 'no-store'
+};
+
 const initializedDbs = new WeakSet();
+
+function isAllowedOrigin(origin, request) {
+  if (!origin || typeof origin !== 'string') return false;
+  if (PRODUCTION_ALLOWED_ORIGINS.has(origin)) return true;
+  if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/.test(origin)) return true;
+  if (request && request.url) {
+    try {
+      const reqOrigin = new URL(request.url).origin;
+      if (reqOrigin && reqOrigin !== 'null' && origin === reqOrigin) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+function validateCsrfOrigin(request) {
+  if (!request || !request.headers) return true;
+  const origin = request.headers.get('Origin');
+  if (origin) {
+    return isAllowedOrigin(origin, request);
+  }
+  const secFetchSite = (request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+  return true;
+}
 
 function buildCorsHeaders(request) {
   const origin = request && request.headers ? request.headers.get('Origin') : null;
   const headers = {
-    'Access-Control-Allow-Origin': origin || '*',
+    ...SECURITY_HEADERS,
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Cache-Control': 'no-store'
+    'Vary': 'Origin'
   };
-  if (origin) {
+  if (origin && isAllowedOrigin(origin, request)) {
+    headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Credentials'] = 'true';
-    headers['Vary'] = 'Origin';
   }
   return headers;
 }
@@ -145,11 +184,12 @@ function normalizeEncoding(val, fallback = 'json') {
   return VALID_ENCODINGS.has(cleaned) ? cleaned : fallback;
 }
 
-function normalizeTimestamp(val, fallback) {
-  if (val === undefined || val === null || val === '') return fallback;
+function normalizeTimestamp(val, now) {
+  if (val === undefined || val === null || val === '') return now;
   const n = Number(val);
-  if (!Number.isFinite(n) || n <= 0) return fallback;
-  return Math.floor(n);
+  if (!Number.isFinite(n) || n <= 0) return now;
+  // Never allow future-forged timestamps beyond server clock
+  return Math.min(now, Math.floor(n));
 }
 
 function normalizeWorldId(raw) {
@@ -303,7 +343,11 @@ async function resolveAuthenticatedUser(request, db, now) {
   const sess = await db.prepare(
     'SELECT token_hash, user_id, expires_at FROM ov_sessions WHERE token_hash = ?'
   ).bind(tokenHash).first();
-  if (!sess || Number(sess.expires_at) <= now) return null;
+  if (!sess) return null;
+  if (Number(sess.expires_at) <= now) {
+    await db.prepare('DELETE FROM ov_sessions WHERE token_hash = ?').bind(tokenHash).run();
+    return null;
+  }
 
   return db.prepare(
     `SELECT id, username, friend_code
@@ -355,14 +399,18 @@ export async function GET(request, context) {
       serverTime: now
     }, 200);
   } catch (err) {
+    console.error('[api/worlds GET]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to list cloud worlds'
+      error: 'Internal server error'
     }, 500);
   }
 }
 
 export async function POST(request, context) {
+  if (!validateCsrfOrigin(request)) {
+    return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
+  }
   const db = getDb(context);
   const now = Date.now();
   if (!db) {
@@ -373,9 +421,17 @@ export async function POST(request, context) {
     }, 503);
   }
 
+  const cl = request && request.headers ? Number(request.headers.get('Content-Length') || 0) : 0;
+  if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
+    return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+  }
+
   let body;
   try {
     const text = await request.text();
+    if (text && text.length > MAX_BODY_BYTES) {
+      return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+    }
     body = text && text.trim() ? JSON.parse(text) : null;
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
@@ -423,7 +479,7 @@ export async function POST(request, context) {
     if (existing && existing.user_id !== me.id) {
       return jsonResponse(request, {
         ok: false,
-        error: 'World ID belongs to another account'
+        error: 'Cannot save world with the specified ID'
       }, 403);
     }
 
@@ -590,9 +646,10 @@ export async function POST(request, context) {
       serverTime: now
     }, 201);
   } catch (err) {
+    console.error('[api/worlds POST]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to save cloud world'
+      error: 'Internal server error'
     }, 500);
   }
 }

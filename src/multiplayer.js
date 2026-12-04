@@ -119,12 +119,23 @@
     return typeof trimmed === 'string' && (/^data:/i.test(trimmed) || trimmed.charAt(0) === '{');
   }
 
+  function isSafeCustomSkinPayload(trimmed) {
+    if (typeof trimmed !== 'string' || trimmed.length > 32768) return false;
+    if (/^data:/i.test(trimmed)) {
+      return /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed);
+    }
+    if (trimmed.charAt(0) === '{') return true;
+    return false;
+  }
+
   function normalizeSkin(skin) {
     if (typeof skin !== 'string') return 'steve';
     var trimmed = skin.trim();
     if (!trimmed) return 'steve';
-    if (isCustomSkinPayload(trimmed)) return trimmed;
-    return trimmed.toLowerCase() || 'steve';
+    if (isCustomSkinPayload(trimmed)) {
+      return isSafeCustomSkinPayload(trimmed) ? trimmed : 'steve';
+    }
+    return trimmed.toLowerCase().slice(0, 64) || 'steve';
   }
 
   function normalizeWireSkinId(skin) {
@@ -153,18 +164,33 @@
     return (cleaned.length >= 4 && cleaned.length <= 8) ? cleaned : '';
   }
 
-  function clonePlainObject(obj) {
-    if (!obj || typeof obj !== 'object') return {};
-    try {
-      return JSON.parse(JSON.stringify(obj));
-    } catch (_) {
+  function sanitizePlainValue(val, depth) {
+    if (depth > 8 || val == null) return val == null ? null : undefined;
+    var t = typeof val;
+    if (t === 'string' || t === 'number' || t === 'boolean') return val;
+    if (Array.isArray(val)) {
+      var arr = [];
+      for (var i = 0; i < val.length; i++) {
+        arr.push(sanitizePlainValue(val[i], depth + 1));
+      }
+      return arr;
+    }
+    if (t === 'object') {
       var out = {};
-      var keys = Object.keys(obj);
-      for (var i = 0; i < keys.length; i++) {
-        out[keys[i]] = obj[keys[i]];
+      var keys = Object.keys(val);
+      for (var j = 0; j < keys.length; j++) {
+        var k = keys[j];
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        out[k] = sanitizePlainValue(val[k], depth + 1);
       }
       return out;
     }
+    return undefined;
+  }
+
+  function clonePlainObject(obj) {
+    if (!obj || typeof obj !== 'object') return {};
+    return sanitizePlainValue(obj, 0) || {};
   }
 
   function getFetchFn() {
@@ -540,6 +566,8 @@
     this._apiBase = DEFAULT_API_BASE;
     this._iceServers = [];
     this._onlineRoom = null;
+    this._roomToken = null;
+    this._peerRates = new Map();
     this._onlineSessionToken = 0;
     this._onlinePollTimer = null;
     this._onlinePollInFlight = false;
@@ -1169,6 +1197,10 @@
           self._remoteAudioStreams.set(packet.from, link.remoteAudioStream);
         }
       }
+      // Enforce transport-bound sender identity on host/P2P links
+      if (link.remotePeerId) {
+        packet.from = link.remotePeerId;
+      }
 
       if (packet.type === '_rtc_signal') {
         self._handleRtcSignalingMessage(
@@ -1667,8 +1699,14 @@
     if (!fetchFn) {
       return Promise.reject(new Error('fetch is unavailable in this environment'));
     }
+    var opts = options ? Object.assign({}, options) : {};
+    var headers = opts.headers ? Object.assign({}, opts.headers) : {};
+    if (this._roomToken && !headers['X-Room-Token']) {
+      headers['X-Room-Token'] = this._roomToken;
+    }
+    opts.headers = headers;
     return Promise.resolve()
-      .then(function () { return fetchFn(url, options); })
+      .then(function () { return fetchFn(url, opts); })
       .then(function (resp) {
         return resp.text().then(function (text) {
           var data = null;
@@ -2177,7 +2215,8 @@
                 to: ev.toPeerId || undefined,
                 payload: ev.payload
               };
-          if (!pkt.from) pkt.from = ev.fromPeerId;
+          // Always bind sender identity to server-verified ev.fromPeerId
+          pkt.from = ev.fromPeerId;
           self._handlePacket(pkt, null);
         }
       });
@@ -2296,6 +2335,7 @@
 
       var data = res.data;
       self._room = data.code;
+      self._roomToken = data.hostToken || data.peerToken || null;
       self._connState = 'hosting';
       self._onlineRoom = {
         code: data.code,
@@ -2418,6 +2458,7 @@
       var data = res.data;
       self._hostId = data.hostId || null;
       self._connState = 'connecting';
+      self._roomToken = data.peerToken || null;
       self._onlineRoom = {
         code: data.code || cleanCode,
         roomUrl: '/?room=' + encodeURIComponent(data.code || cleanCode),
@@ -2498,6 +2539,7 @@
     var peerId = this._peerId;
     var role = this._role;
     var apiBase = this._apiBase;
+    var roomToken = this._roomToken;
     var wasOnline = this._mode === 'online' && Boolean(code);
 
     // Clear local state immediately (skip duplicate best-effort beacon inside disconnect)
@@ -2514,7 +2556,8 @@
       : ('?peerId=' + encodeURIComponent(peerId));
 
     return this._fetchJson(this._apiUrl(encodeURIComponent(code) + query, apiBase), {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: roomToken ? { 'X-Room-Token': roomToken } : undefined
     }).then(function (res) {
       return {
         ok: Boolean(res && res.ok && res.data && res.data.ok),
@@ -2625,10 +2668,14 @@
 
     if (this._mode === 'online' && this._onlineRoom && this._onlineRoom.code && !this._skipOnlineLeaveOnDisconnect) {
       var leaveUrl = this._apiUrl(encodeURIComponent(this._onlineRoom.code));
-      var leaveBody = JSON.stringify({
+      var leavePayload = {
         action: 'leave',
         peerId: this._peerId
-      });
+      };
+      if (this._roomToken) {
+        leavePayload.token = this._roomToken;
+      }
+      var leaveBody = JSON.stringify(leavePayload);
       try {
         if (typeof navigator !== 'undefined' && navigator && typeof navigator.sendBeacon === 'function' && typeof Blob === 'function') {
           navigator.sendBeacon(leaveUrl, new Blob([leaveBody], { type: 'application/json' }));
@@ -2638,9 +2685,11 @@
       var fetchFn = getFetchFn();
       if (fetchFn) {
         try {
+          var leaveHeaders = { 'Content-Type': 'application/json' };
+          if (this._roomToken) leaveHeaders['X-Room-Token'] = this._roomToken;
           Promise.resolve(fetchFn(leaveUrl, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: leaveHeaders,
             body: leaveBody,
             keepalive: true
           })).catch(function () {});
@@ -2700,6 +2749,8 @@
     this._remoteAudioStreams.clear();
     this._relayPeers.clear();
     this._peers.clear();
+    this._peerRates.clear();
+    this._roomToken = null;
 
     this._mode = 'none';
     this._role = 'none';
@@ -2777,13 +2828,28 @@
     var tot = chunk.tot | 0;
     var idx = chunk.idx | 0;
     if (tot <= 0 || tot > 256 || idx < 0 || idx >= tot) return null;
+    if (chunk.data.length > 32768) return null;
+
+    var now = nowMs();
+    // Evict stale chunk buffers (>15s TTL)
+    if (this._chunkBuffers.size > 0) {
+      this._chunkBuffers.forEach(function (val, key, map) {
+        if (!val || (now - val.createdAt) > 15000) map.delete(key);
+      });
+    }
 
     var entry = this._chunkBuffers.get(chunk.cid);
     if (!entry) {
-      entry = { parts: new Array(tot), received: 0, total: tot, createdAt: nowMs() };
+      if (this._chunkBuffers.size >= 16) return null;
+      entry = { parts: new Array(tot), received: 0, total: tot, totalChars: 0, createdAt: now };
       this._chunkBuffers.set(chunk.cid, entry);
     }
     if (entry.parts[idx] === undefined) {
+      entry.totalChars += chunk.data.length;
+      if (entry.totalChars > 262144) {
+        this._chunkBuffers.delete(chunk.cid);
+        return null;
+      }
       entry.parts[idx] = chunk.data;
       entry.received++;
     }
@@ -2796,6 +2862,25 @@
       }
     }
     return null;
+  };
+
+  MultiplayerSession.prototype._allowPeerRate = function (peerId, kind, maxCount, windowMs) {
+    var key = String(peerId || '') + ':' + kind;
+    var now = nowMs();
+    var arr = this._peerRates.get(key);
+    if (!arr) {
+      arr = [];
+      this._peerRates.set(key, arr);
+    }
+    var cutoff = now - windowMs;
+    while (arr.length > 0 && arr[0] < cutoff) arr.shift();
+    if (arr.length >= maxCount) return false;
+    arr.push(now);
+    if (this._peerRates.size > 512) {
+      var oldest = this._peerRates.keys().next().value;
+      if (oldest !== undefined) this._peerRates.delete(oldest);
+    }
+    return true;
   };
 
   MultiplayerSession.prototype._broadcast = function (fields, excludeLink) {
@@ -3070,6 +3155,8 @@
     }
 
     if (type === 'host_migrate') {
+      // Only permit unauthenticated host migration in local BroadcastChannel tabs
+      if (this._mode !== 'local') return;
       var newHostId = msg.hostId || from;
       this._hostId = newHostId;
       var migratedHost = this._ensurePeer(from, msg.name, msg.skin, 'host', msg.joinedAt);
@@ -3084,7 +3171,10 @@
     }
 
     if (type === 'welcome') {
-      this._hostId = msg.hostId || from;
+      // Reject duplicate welcomes or welcomes from non-host peers
+      if (this._welcomed) return;
+      if (this._hostId && from !== this._hostId) return;
+      this._hostId = this._hostId || msg.hostId || from;
       this._welcomed = true;
       this._connState = 'connected';
       this._needsInitialState = true;
@@ -3153,6 +3243,18 @@
     }
 
     if (type === 'block') {
+      if (!Number.isFinite(Number(msg.x)) || !Number.isFinite(Number(msg.y)) || !Number.isFinite(Number(msg.z))) {
+        return;
+      }
+      var bx = msg.x | 0;
+      var by = msg.y | 0;
+      var bz = msg.z | 0;
+      if (by < 0 || by >= 128 || Math.abs(bx) > 30000000 || Math.abs(bz) > 30000000) {
+        return;
+      }
+      if (!this._allowPeerRate(from, 'block', 60, 1000)) {
+        return;
+      }
       var bPeer = this._peers.get(from);
       if (bPeer) {
         bPeer.ageSec = 0;
@@ -3161,9 +3263,9 @@
       var blockEvt = {
         dim: normalizeDimension(msg.dim),
         dimension: normalizeDimension(msg.dim),
-        x: msg.x | 0,
-        y: msg.y | 0,
-        z: msg.z | 0,
+        x: bx,
+        y: by,
+        z: bz,
         id: (msg.id | 0) & 0xff,
         meta: (msg.meta | 0) & 0xff,
         peerId: from,
@@ -3180,11 +3282,17 @@
         cPeer.ageSec = 0;
         cPeer.lastSeenAt = nowMs();
       }
+      var senderName = normalizePlayerName(msg.name || (cPeer && cPeer.name) || 'Player');
+      if (MC.Messaging && typeof MC.Messaging.isBlocked === 'function' && MC.Messaging.isBlocked(senderName, from)) {
+        return;
+      }
+      if (!this._allowPeerRate(from, 'chat', 10, 10000)) {
+        return;
+      }
       var rawChat = String(msg.text == null ? '' : msg.text).trim().slice(0, MAX_CHAT_LEN);
       if (!rawChat) return;
       var chatFilter = this.filterChat(rawChat);
       if (chatFilter.blocked || !chatFilter.text) return;
-      var senderName = normalizePlayerName(msg.name || (cPeer && cPeer.name) || 'Player');
       var chatEvt = {
         peerId: from,
         name: senderName,
@@ -3206,11 +3314,17 @@
         dPeer.ageSec = 0;
         dPeer.lastSeenAt = nowMs();
       }
+      var dmSender = normalizePlayerName(msg.name || (dPeer && dPeer.name) || 'Player');
+      if (MC.Messaging && typeof MC.Messaging.isBlocked === 'function' && MC.Messaging.isBlocked(dmSender, from)) {
+        return;
+      }
+      if (!this._allowPeerRate(from, 'dm', 10, 10000)) {
+        return;
+      }
       var rawDm = String(msg.text == null ? (msg.body == null ? '' : msg.body) : msg.text).trim().slice(0, 280);
       if (!rawDm) return;
       var dmFilter = this.filterChat(rawDm);
       if (dmFilter.blocked || !dmFilter.text) return;
-      var dmSender = normalizePlayerName(msg.name || (dPeer && dPeer.name) || 'Player');
       var dmTs = finiteOr(msg.ts, nowMs());
       var dmEvt = {
         id: msg.id || ('p2p_' + from + '_' + dmTs),

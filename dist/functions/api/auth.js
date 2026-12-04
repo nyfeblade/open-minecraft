@@ -5,23 +5,107 @@ const SESSION_COOKIE_NAME = 'ov_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const SESSION_TTL_SEC = 30 * 24 * 60 * 60;
 const PBKDF2_ITERATIONS = 100000;
+const DUMMY_SALT_HEX = '0123456789abcdef0123456789abcdef';
 const FRIEND_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 const MAX_JSON_FIELD_BYTES = 131072; // 128 KB per JSON blob
+const MAX_BODY_BYTES = 262144; // 256 KB total request body cap
+const MAX_STARTER_COINS = 2500;
+const MAX_STARTER_XP = 5000;
+const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
+const MAX_LOGIN_FAILS_PER_WINDOW = 20;
+const MAX_REGISTERS_PER_WINDOW = 10;
+const MAX_RATE_BUCKETS = 2000;
 
 const initializedDbs = new WeakSet();
+const authRateBuckets = new Map();
+
+export function resetAuthRateLimits() {
+  authRateBuckets.clear();
+}
+
+function getClientIpKey(request) {
+  if (!request || !request.headers) return 'local';
+  const cfIp = request.headers.get('CF-Connecting-IP') || request.headers.get('cf-connecting-ip');
+  if (cfIp) return String(cfIp).trim().slice(0, 64);
+  const xff = request.headers.get('X-Forwarded-For') || request.headers.get('x-forwarded-for');
+  if (xff) return String(xff).split(',')[0].trim().slice(0, 64);
+  return 'local';
+}
+
+function checkAuthRateLimit(bucketKey, maxHits, now) {
+  if (authRateBuckets.size > MAX_RATE_BUCKETS) {
+    for (const [k, stamps] of authRateBuckets.entries()) {
+      const fresh = stamps.filter((t) => now - t < AUTH_RATE_WINDOW_MS);
+      if (fresh.length === 0) authRateBuckets.delete(k);
+      else authRateBuckets.set(k, fresh);
+    }
+    if (authRateBuckets.size > MAX_RATE_BUCKETS) {
+      const firstKey = authRateBuckets.keys().next().value;
+      if (firstKey !== undefined) authRateBuckets.delete(firstKey);
+    }
+  }
+  const existing = (authRateBuckets.get(bucketKey) || []).filter((t) => now - t < AUTH_RATE_WINDOW_MS);
+  if (existing.length >= maxHits) {
+    authRateBuckets.set(bucketKey, existing);
+    return false;
+  }
+  existing.push(now);
+  authRateBuckets.set(bucketKey, existing);
+  return true;
+}
+
+function isAllowedOrigin(origin, request) {
+  if (!origin || typeof origin !== 'string') return false;
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch (_) {
+    return false;
+  }
+  if (parsed.origin === 'https://openvoxel.space.fast') return true;
+  if (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]')
+  ) {
+    return true;
+  }
+  try {
+    if (request && request.url && parsed.origin === new URL(request.url).origin) {
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function validateCsrfOrigin(request) {
+  if (!request || !request.headers) return true;
+  const origin = request.headers.get('Origin') || request.headers.get('origin');
+  if (origin && !isAllowedOrigin(origin, request)) {
+    return false;
+  }
+  const fetchSite = String(request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (fetchSite === 'cross-site' && (!origin || !isAllowedOrigin(origin, request))) {
+    return false;
+  }
+  return true;
+}
 
 function buildCorsHeaders(request) {
   const origin = request && request.headers ? request.headers.get('Origin') : null;
   const headers = {
-    'Access-Control-Allow-Origin': origin || '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Cache-Control': 'no-store'
+    'Cache-Control': 'no-store',
+    'Vary': 'Origin',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), geolocation=(), payment=(), microphone=(self)'
   };
-  if (origin) {
+  if (origin && isAllowedOrigin(origin, request)) {
+    headers['Access-Control-Allow-Origin'] = origin;
     headers['Access-Control-Allow-Credentials'] = 'true';
-    headers['Vary'] = 'Origin';
   }
   return headers;
 }
@@ -41,6 +125,12 @@ function getDb(context) {
 
 function isHttpsRequest(request) {
   try {
+    if (request && request.headers) {
+      const xfp = request.headers.get('X-Forwarded-Proto') || request.headers.get('x-forwarded-proto');
+      if (xfp && String(xfp).split(',')[0].trim().toLowerCase() === 'https') {
+        return true;
+      }
+    }
     return new URL(request.url).protocol === 'https:';
   } catch (_) {
     return false;
@@ -366,7 +456,18 @@ async function allocateUniqueFriendCode(db) {
 }
 
 async function readJsonBody(request) {
+  const cl = request && request.headers ? Number(request.headers.get('Content-Length') || 0) : 0;
+  if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
+    const err = new Error('Request payload too large');
+    err.status = 413;
+    throw err;
+  }
   const text = await request.text();
+  if (text && text.length > MAX_BODY_BYTES) {
+    const err = new Error('Request payload too large');
+    err.status = 413;
+    throw err;
+  }
   if (!text || !text.trim()) return {};
   const parsed = JSON.parse(text);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -418,14 +519,18 @@ export async function GET(request, context) {
       serverTime: now
     }, 200);
   } catch (err) {
+    console.error('[api/auth GET]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Failed to verify session'
+      error: 'Internal server error'
     }, 500);
   }
 }
 
 export async function POST(request, context) {
+  if (!validateCsrfOrigin(request)) {
+    return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
+  }
   const db = getDb(context);
   if (!db) {
     return jsonResponse(request, {
@@ -437,17 +542,27 @@ export async function POST(request, context) {
   let body;
   try {
     body = await readJsonBody(request);
-  } catch (_) {
+  } catch (err) {
+    if (err && err.status === 413) {
+      return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
+    }
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
   }
 
   const action = cleanText(body.action, 24).toLowerCase();
   const now = Date.now();
+  const clientIp = getClientIpKey(request);
 
   try {
     await ensureSchema(db);
 
     if (action === 'register' || action === 'guest_upgrade') {
+      if (!checkAuthRateLimit(`reg:${clientIp}`, MAX_REGISTERS_PER_WINDOW, now)) {
+        return jsonResponse(request, {
+          ok: false,
+          error: 'Too many account registration attempts. Please try again later.'
+        }, 429);
+      }
       const username = cleanText(body.username, 32);
       const password = typeof body.password === 'string' ? body.password : '';
 
@@ -501,38 +616,46 @@ export async function POST(request, context) {
         guest.stats_json !== undefined ? guest.stats_json : (guest.stats !== undefined ? guest.stats : body.stats),
         {}
       );
-      const coins = clampInt(guest.coins !== undefined ? guest.coins : body.coins, 0, 10000000, 0);
-      const xp = clampInt(guest.xp !== undefined ? guest.xp : body.xp, 0, 10000000, 0);
+      const coins = clampInt(guest.coins !== undefined ? guest.coins : body.coins, 0, MAX_STARTER_COINS, 0);
+      const xp = clampInt(guest.xp !== undefined ? guest.xp : body.xp, 0, MAX_STARTER_XP, 0);
       const currentRoom = cleanText(
         guest.current_room !== undefined ? guest.current_room : (guest.currentRoom !== undefined ? guest.currentRoom : body.currentRoom),
         16,
         ''
       ).toUpperCase();
 
-      await db.prepare(
-        `INSERT INTO ov_users (
-          id, username, username_lower, password_hash, password_salt, friend_code,
-          bio, avatar_skin, cosmetics_json, shop_json, stats_json, coins, xp,
-          created_at, last_seen_at, current_room
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        userId,
-        username,
-        usernameLower,
-        passwordHash,
-        saltHex,
-        friendCode,
-        bio,
-        avatarSkin,
-        cosmeticsJson,
-        shopJson,
-        statsJson,
-        coins,
-        xp,
-        now,
-        now,
-        currentRoom
-      ).run();
+      try {
+        await db.prepare(
+          `INSERT INTO ov_users (
+            id, username, username_lower, password_hash, password_salt, friend_code,
+            bio, avatar_skin, cosmetics_json, shop_json, stats_json, coins, xp,
+            created_at, last_seen_at, current_room
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          userId,
+          username,
+          usernameLower,
+          passwordHash,
+          saltHex,
+          friendCode,
+          bio,
+          avatarSkin,
+          cosmeticsJson,
+          shopJson,
+          statsJson,
+          coins,
+          xp,
+          now,
+          now,
+          currentRoom
+        ).run();
+      } catch (insertErr) {
+        const msg = String(insertErr && insertErr.message ? insertErr.message : '');
+        if (/duplicate|unique/i.test(msg)) {
+          return jsonResponse(request, { ok: false, error: 'That username is already taken.' }, 409);
+        }
+        throw insertErr;
+      }
 
       const session = await createSession(db, userId, now);
       const createdRow = {
@@ -575,6 +698,15 @@ export async function POST(request, context) {
         }, 400);
       }
 
+      const rateKey = `login:${clientIp}:${username.toLowerCase()}`;
+      const existingFails = (authRateBuckets.get(rateKey) || []).filter((t) => now - t < AUTH_RATE_WINDOW_MS);
+      if (existingFails.length >= MAX_LOGIN_FAILS_PER_WINDOW) {
+        return jsonResponse(request, {
+          ok: false,
+          error: 'Too many failed login attempts. Please wait and try again.'
+        }, 429);
+      }
+
       const row = await db.prepare(
         `SELECT id, username, username_lower, password_hash, password_salt, friend_code,
                 bio, avatar_skin, cosmetics_json, shop_json, stats_json, coins, xp,
@@ -584,6 +716,8 @@ export async function POST(request, context) {
       ).bind(username.toLowerCase()).first();
 
       if (!row) {
+        await hashPasswordPBKDF2(password, DUMMY_SALT_HEX);
+        checkAuthRateLimit(rateKey, MAX_LOGIN_FAILS_PER_WINDOW + 1, now);
         return jsonResponse(request, {
           ok: false,
           error: 'Invalid username or password'
@@ -592,11 +726,13 @@ export async function POST(request, context) {
 
       const derivedHash = await hashPasswordPBKDF2(password, row.password_salt);
       if (!constantTimeEqualHex(derivedHash, row.password_hash)) {
+        checkAuthRateLimit(rateKey, MAX_LOGIN_FAILS_PER_WINDOW + 1, now);
         return jsonResponse(request, {
           ok: false,
           error: 'Invalid username or password'
         }, 401);
       }
+      authRateBuckets.delete(rateKey);
 
       await db.prepare('UPDATE ov_users SET last_seen_at = ? WHERE id = ?')
         .bind(now, row.id)
@@ -639,9 +775,10 @@ export async function POST(request, context) {
       error: `Unsupported auth action: ${action || '(missing)'}`
     }, 400);
   } catch (err) {
+    console.error('[api/auth POST]', err && err.message ? err.message : err);
     return jsonResponse(request, {
       ok: false,
-      error: err && err.message ? err.message : 'Authentication request failed'
+      error: 'Internal server error'
     }, 500);
   }
 }
@@ -654,6 +791,9 @@ export async function PUT(request) {
 }
 
 export async function DELETE(request, context) {
+  if (!validateCsrfOrigin(request)) {
+    return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
+  }
   const db = getDb(context);
   const now = Date.now();
   if (db) {

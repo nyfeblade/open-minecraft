@@ -184,6 +184,23 @@
   var SCAM_DOMAIN_RE = /\b(?:discord\.gg|discord\.com\x2finvite|discordapp\.com\x2finvite|bit\.ly|tinyurl\.com|t\.me|grabify\.link|iplogger\.org|ngrok\.io|pastebin\.com|free-?robux|free-?nitro|free-?minecraft|free-?coins|voxelcoins-?free)\b/i;
   var BARE_URL_RE = /\b[a-z0-9][a-z0-9-]{1,62}\.(?:com|net|org|io|gg|xyz|ru|cn|tk|ml|ga|cf|top|click|link|shop|site|online|club|vip|cc|ly|me|tv|info|biz|app|dev|co)(?:\x2f[^\s]*)?\b/i;
 
+  var HOMOGLYPH_MAP = {
+    '\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y', '\u0445': 'x',
+    '\u0456': 'i', '\u0458': 'j', '\u0455': 's', '\u04bb': 'h', '\u043a': 'k', '\u043c': 'm', '\u0442': 't',
+    '\u043d': 'h', '\u0432': 'b', '\u0433': 'r', '\u043f': 'n', '\u0438': 'u', '\u0434': 'd',
+    '\u03b1': 'a', '\u03b5': 'e', '\u03bf': 'o', '\u03c1': 'p', '\u03c5': 'u', '\u03c7': 'x', '\u03b9': 'i',
+    '\u03ba': 'k', '\u03bd': 'v', '\u03c4': 't'
+  };
+
+  function foldHomoglyphs(str) {
+    var out = '';
+    for (var i = 0; i < str.length; i++) {
+      var ch = str.charAt(i);
+      out += HOMOGLYPH_MAP[ch] || ch;
+    }
+    return out;
+  }
+
   function normalizeCharLeet(ch, altOneAsL) {
     if (altOneAsL && ch === '1') return 'l';
     return LEET_MAP[ch] || ch;
@@ -194,7 +211,7 @@
     if (typeof cleaned.normalize === 'function') {
       cleaned = cleaned.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
     }
-    cleaned = cleaned.toLowerCase();
+    cleaned = foldHomoglyphs(cleaned.toLowerCase());
 
     var alphaOnly = '';
     var leetA = '';
@@ -620,7 +637,7 @@
     var reqInit = {
       method: o.method || 'GET',
       headers: headers,
-      credentials: 'include'
+      credentials: 'same-origin'
     };
     if (o.body !== undefined) {
       headers['Content-Type'] = 'application/json';
@@ -657,6 +674,7 @@
     // threads keyed by lowercase partner username -> { partnerUsername, messages: [], unreadCount: 0, lastMessageAt: 0 }
     threads: Object.create(null),
     blockedMap: Object.create(null), // lower -> displayUsername
+    blockedIds: Object.create(null), // userId/peerId -> true
     lastPartner: null,
     activePartner: null,
     dmListeners: [],
@@ -840,9 +858,11 @@
     return true;
   }
 
-  function isBlocked(username) {
+  function isBlocked(username, userIdOrPeerId) {
     var key = normalizeUsernameKey(username);
-    return Boolean(key && dmState.blockedMap[key]);
+    if (key && dmState.blockedMap[key]) return true;
+    var idKey = userIdOrPeerId != null ? String(userIdOrPeerId).trim() : '';
+    return Boolean(idKey && dmState.blockedIds[idKey]);
   }
 
   function getBlockedUsers() {
@@ -900,10 +920,14 @@
   function syncBlockedFromServer(list) {
     if (!Array.isArray(list)) return;
     dmState.blockedMap = Object.create(null);
+    dmState.blockedIds = Object.create(null);
     for (var i = 0; i < list.length; i++) {
       var item = list[i];
       var name = typeof item === 'string' ? item : (item && item.username);
       if (name) dmState.blockedMap[String(name).toLowerCase()] = String(name);
+      if (item && typeof item === 'object' && item.userId) {
+        dmState.blockedIds[String(item.userId)] = true;
+      }
     }
     saveLocalBlocked();
   }
@@ -1169,19 +1193,25 @@
       return apiRequest('/api/messages?with=' + encodeURIComponent(target)).then(function (r) {
         if (r.ok && r.data) {
           var serverMsgs = Array.isArray(r.data.messages) ? r.data.messages : [];
+          var partnerName = r.data.partner ? r.data.partner.username : target;
           for (var i = 0; i < serverMsgs.length; i++) {
-            appendMessageToThread(r.data.partner ? r.data.partner.username : target, serverMsgs[i], false);
+            appendMessageToThread(partnerName, serverMsgs[i], false);
           }
-          thread = ensureThread(r.data.partner ? r.data.partner.username : target);
+          thread = ensureThread(partnerName);
           thread.messages.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
           thread.unreadCount = 0;
           saveOfflineThreads();
+          // Explicitly mark messages as read via POST (GET /api/messages is strictly read-only)
+          apiRequest('/api/messages', {
+            method: 'POST',
+            body: { action: 'mark_read', with: partnerName }
+          }).catch(function () {});
           return {
             ok: true,
             partner: r.data.partner || { username: target, online: Boolean(inRoomPeer) },
             inRoom: Boolean(inRoomPeer),
             blockedByMe: Boolean(r.data.blockedByMe || isBlocked(target)),
-            blockedMe: Boolean(r.data.blockedMe),
+            blockedMe: false,
             messages: thread.messages.slice()
           };
         }
@@ -1820,6 +1850,7 @@
     dmState.initialized = false;
     dmState.threads = Object.create(null);
     dmState.blockedMap = Object.create(null);
+    dmState.blockedIds = Object.create(null);
     dmState.lastPartner = null;
     dmState.activePartner = null;
     dmState.dmListeners = [];

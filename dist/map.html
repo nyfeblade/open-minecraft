@@ -1,0 +1,1949 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>OpenVoxel — Live World Map</title>
+<style>
+  :root {
+    --bg-void: #0b1016;
+    --bg-panel: #171c24;
+    --bg-panel-alt: #1f2630;
+    --bg-card: #242c38;
+    --border-dark: #0a0d12;
+    --border-mid: #3a4556;
+    --border-hi: #556378;
+    --text-main: #eef3f8;
+    --text-muted: #93a4b8;
+    --text-hover: #ffffa0;
+    --accent-green: #46a832;
+    --accent-green-hi: #6cd654;
+    --accent-green-lo: #2a6e1c;
+    --accent-cyan: #58d0ff;
+    --accent-gold: #ffd54f;
+    --accent-red: #d94c4c;
+    --font-mono: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+    border-radius: 0;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-void);
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select {
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: #0c1016; }
+  ::-webkit-scrollbar-thumb {
+    background: #4f5b6e;
+    box-shadow: inset 2px 2px 0 #707f96, inset -2px -2px 0 #313946;
+  }
+
+  .portal-shell {
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100vh;
+  }
+
+  /* Top Minecraft-beveled Header Bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 14px;
+    background: #222832;
+    border-bottom: 3px solid var(--border-dark);
+    box-shadow: inset 0 2px 0 #3b4454;
+    z-index: 30;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    text-decoration: none;
+    color: var(--text-main);
+  }
+
+  .brand-cube {
+    width: 26px;
+    height: 26px;
+    border: 2px solid #090c10;
+    background: linear-gradient(180deg, #5ec443 0%, #5ec443 34%, #8a5e3c 34%, #6e482b 100%);
+    box-shadow: inset 2px 2px 0 rgba(255,255,255,0.28), inset -2px -2px 0 rgba(0,0,0,0.38);
+    flex-shrink: 0;
+  }
+
+  .brand-title {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+    color: #80ff55;
+    text-shadow: 2px 2px 0 #000;
+  }
+
+  .brand-sub {
+    font-size: 10px;
+    color: var(--text-muted);
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+  }
+
+  .world-meta-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    background: #141920;
+    border: 2px solid var(--border-mid);
+    font-size: 12px;
+    max-width: 340px;
+  }
+
+  .world-meta-name {
+    font-weight: 700;
+    color: #ffffff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .world-meta-sub {
+    color: var(--text-muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .seg-group {
+    display: inline-flex;
+    border: 2px solid var(--border-dark);
+    background: #141920;
+  }
+
+  .mc-btn {
+    padding: 6px 11px;
+    background: #535c6b;
+    color: #ffffff;
+    border: 2px solid #13171d;
+    box-shadow: inset 2px 2px 0 #768296, inset -2px -2px 0 #363c47;
+    cursor: pointer;
+    font-weight: 700;
+    text-shadow: 1px 1px 0 #000;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .mc-btn:hover {
+    background: #667182;
+    color: var(--text-hover);
+  }
+
+  .mc-btn:active {
+    box-shadow: inset -2px -2px 0 #768296, inset 2px 2px 0 #363c47;
+  }
+
+  .mc-btn.active, .mc-btn.primary {
+    background: var(--accent-green);
+    box-shadow: inset 2px 2px 0 var(--accent-green-hi), inset -2px -2px 0 var(--accent-green-lo);
+  }
+
+  .mc-btn.primary:hover, .mc-btn.active:hover {
+    background: #52bd3c;
+    color: #ffffff;
+  }
+
+  .mc-btn.danger {
+    background: #8f2d2d;
+    box-shadow: inset 2px 2px 0 #bd4a4a, inset -2px -2px 0 #5b1919;
+  }
+
+  .seg-group .mc-btn {
+    border: none;
+    border-right: 2px solid var(--border-dark);
+  }
+  .seg-group .mc-btn:last-child { border-right: none; }
+
+  .spacer { flex: 1; }
+
+  /* Main Workspace */
+  .main-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    width: 310px;
+    background: var(--bg-panel);
+    border-right: 3px solid var(--border-dark);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    z-index: 20;
+    transition: width 0.15s ease;
+  }
+
+  .sidebar.collapsed {
+    width: 0;
+    border-right: none;
+    overflow: hidden;
+  }
+
+  .tabs {
+    display: flex;
+    background: #141820;
+    border-bottom: 2px solid var(--border-dark);
+  }
+
+  .tab-btn {
+    flex: 1;
+    padding: 9px 6px;
+    background: transparent;
+    color: var(--text-muted);
+    border: none;
+    border-right: 1px solid var(--border-dark);
+    cursor: pointer;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    font-size: 11px;
+  }
+
+  .tab-btn:last-child { border-right: none; }
+  .tab-btn:hover { color: #ffffff; background: #1e2530; }
+  .tab-btn.active {
+    background: #27303e;
+    color: var(--text-hover);
+    box-shadow: inset 0 -3px 0 #62ff7c;
+  }
+
+  .tab-badge {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 1px 5px;
+    background: #12161d;
+    border: 1px solid var(--border-mid);
+    color: #cfe0f5;
+    font-size: 10px;
+  }
+
+  .side-tools {
+    padding: 8px;
+    background: var(--bg-panel-alt);
+    border-bottom: 2px solid var(--border-dark);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .mc-input {
+    width: 100%;
+    padding: 6px 8px;
+    background: #0f131a;
+    color: #ffffff;
+    border: 2px solid var(--border-mid);
+    outline: none;
+  }
+
+  .mc-input:focus { border-color: #80ff55; }
+
+  .filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .chip {
+    padding: 3px 7px;
+    background: #171d26;
+    border: 1px solid var(--border-mid);
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 11px;
+  }
+
+  .chip:hover { color: #ffffff; border-color: var(--border-hi); }
+  .chip.active {
+    background: #2d5e22;
+    border-color: #6cd654;
+    color: #ffffff;
+  }
+
+  .side-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .card-item {
+    padding: 8px 10px;
+    background: var(--bg-card);
+    border: 2px solid #333e4f;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .card-item:hover {
+    border-color: #80ff55;
+    background: #2a3444;
+  }
+
+  .card-item.active {
+    border-color: #62ff7c;
+    background: #233627;
+  }
+
+  .card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .card-title {
+    font-weight: 700;
+    color: #ffffff;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .card-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .pill-tag {
+    padding: 1px 5px;
+    font-size: 10px;
+    border: 1px solid var(--border-mid);
+    background: #141921;
+    color: #b5c7db;
+    text-transform: uppercase;
+  }
+
+  .pill-tag.public { border-color: #4ea83b; color: #8aff70; }
+  .pill-tag.private { border-color: #b87c2a; color: #ffd57a; }
+  .pill-tag.live { border-color: #3ca3d8; color: #7ce0ff; }
+
+  .marker-form {
+    padding: 9px;
+    background: #1c222c;
+    border-top: 2px solid var(--border-mid);
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .marker-form.open { display: flex; }
+
+  .row-flex { display: flex; gap: 5px; align-items: center; }
+
+  /* Map Canvas Stage */
+  .map-stage {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background: var(--bg-void);
+  }
+
+  #map-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    image-rendering: pixelated;
+    cursor: grab;
+  }
+
+  #map-canvas:active { cursor: grabbing; }
+
+  .floating-hud {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    background: rgba(12, 16, 23, 0.90);
+    border: 2px solid var(--border-mid);
+    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    color: #dde8f5;
+    pointer-events: none;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  }
+
+  .live-dot {
+    width: 8px;
+    height: 8px;
+    background: #55ff55;
+    display: inline-block;
+    box-shadow: 0 0 6px #55ff55;
+  }
+
+  .live-dot.paused {
+    background: #ffb74d;
+    box-shadow: none;
+  }
+
+  .zoom-controls {
+    position: absolute;
+    right: 14px;
+    bottom: 52px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .zoom-controls .mc-btn {
+    justify-content: center;
+    min-width: 40px;
+    padding: 6px 8px;
+  }
+
+  .sidebar-toggle {
+    position: absolute;
+    left: 14px;
+    top: 14px;
+    z-index: 15;
+  }
+
+  .toast {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(24, 52, 22, 0.96);
+    border: 2px solid #62ff7c;
+    color: #ecffec;
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 700;
+    z-index: 40;
+    display: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+  }
+
+  .empty-banner {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    padding: 20px;
+  }
+
+  .empty-banner.visible { display: flex; }
+
+  .empty-card {
+    pointer-events: auto;
+    max-width: 440px;
+    background: rgba(20, 26, 35, 0.95);
+    border: 3px solid var(--border-mid);
+    box-shadow: inset 2px 2px 0 #3f4b5e, 0 12px 30px rgba(0, 0, 0, 0.65);
+    padding: 22px;
+    text-align: center;
+  }
+
+  .empty-card h2 {
+    margin: 0 0 8px 0;
+    font-size: 17px;
+    color: #80ff55;
+    text-shadow: 2px 2px 0 #000;
+  }
+
+  .empty-card p {
+    margin: 0 0 16px 0;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  @media (max-width: 820px) {
+    .sidebar {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      max-width: 84vw;
+      box-shadow: 6px 0 24px rgba(0,0,0,0.65);
+    }
+    .world-meta-pill { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="portal-shell">
+  <header class="topbar">
+    <a class="brand" href="/map" title="OpenVoxel Live World Map">
+      <span class="brand-cube" aria-hidden="true"></span>
+      <span>
+        <div class="brand-title">OPENVOXEL MAP</div>
+        <div class="brand-sub">Live Web Atlas</div>
+      </span>
+    </a>
+
+    <div class="world-meta-pill" id="world-meta-pill">
+      <span class="world-meta-name" id="active-world-name">Loading worlds...</span>
+      <span class="world-meta-sub" id="active-world-sub"></span>
+    </div>
+
+    <div class="seg-group" role="group" aria-label="Map projection mode">
+      <button type="button" class="mc-btn active" id="btn-mode-topdown">Top-Down Relief</button>
+      <button type="button" class="mc-btn" id="btn-mode-iso">Isometric 3D</button>
+    </div>
+
+    <button type="button" class="mc-btn" id="btn-grid">Chunk Grid</button>
+    <button type="button" class="mc-btn" id="btn-fit">Fit Map</button>
+    <button type="button" class="mc-btn" id="btn-share">Share URL</button>
+
+    <span class="spacer"></span>
+
+    <a class="mc-btn primary" href="/" id="btn-play-openvoxel">Play OpenVoxel</a>
+  </header>
+
+  <div class="main-body">
+    <aside class="sidebar" id="sidebar">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="worlds" role="tab">Worlds <span class="tab-badge" id="cnt-worlds">0</span></button>
+        <button type="button" class="tab-btn" data-tab="markers" role="tab">Markers <span class="tab-badge" id="cnt-markers">0</span></button>
+        <button type="button" class="tab-btn" data-tab="players" role="tab">Players <span class="tab-badge" id="cnt-players">0</span></button>
+      </div>
+
+      <div class="side-tools" id="side-tools">
+        <input class="mc-input" id="side-search" type="search" placeholder="Search worlds..." autocomplete="off" />
+        <div class="filter-chips" id="marker-filters" style="display:none;">
+          <button type="button" class="chip active" data-icon="all">All</button>
+          <button type="button" class="chip" data-icon="home">Home</button>
+          <button type="button" class="chip" data-icon="village">Village</button>
+          <button type="button" class="chip" data-icon="portal">Portal</button>
+          <button type="button" class="chip" data-icon="castle">Castle</button>
+          <button type="button" class="chip" data-icon="mine">Mine</button>
+          <button type="button" class="chip" data-icon="pin">Pin</button>
+        </div>
+        <div id="marker-owner-bar" style="display:none;">
+          <button type="button" class="mc-btn active" id="btn-new-marker" style="width:100%;justify-content:center;">+ Add Waypoint Marker</button>
+        </div>
+      </div>
+
+      <div class="side-list" id="side-list"></div>
+
+      <form class="marker-form" id="marker-form">
+        <div style="font-size:11px;color:#ffffa0;font-weight:700;">New Waypoint (click map to pick coords)</div>
+        <input class="mc-input" id="mk-label" maxlength="48" placeholder="Town / Base name" required />
+        <div class="row-flex">
+          <select class="mc-input" id="mk-icon">
+            <option value="home">Home</option>
+            <option value="village">Village</option>
+            <option value="portal">Portal</option>
+            <option value="castle">Castle</option>
+            <option value="mine">Mine</option>
+            <option value="pin" selected>Pin</option>
+          </select>
+          <input class="mc-input" id="mk-color" type="color" value="#ffd54f" style="width:46px;padding:2px;" />
+        </div>
+        <div class="row-flex">
+          <input class="mc-input" id="mk-x" type="number" placeholder="X" value="0" />
+          <input class="mc-input" id="mk-y" type="number" placeholder="Y" value="64" />
+          <input class="mc-input" id="mk-z" type="number" placeholder="Z" value="0" />
+        </div>
+        <div class="row-flex">
+          <button type="submit" class="mc-btn primary" style="flex:1;justify-content:center;">Save</button>
+          <button type="button" class="mc-btn" id="btn-cancel-marker">Cancel</button>
+        </div>
+      </form>
+    </aside>
+
+    <main class="map-stage">
+      <button type="button" class="mc-btn sidebar-toggle" id="btn-toggle-sidebar" title="Toggle Sidebar">Panels</button>
+      <canvas id="map-canvas" aria-label="Interactive voxel world map"></canvas>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+      <div class="empty-banner" id="empty-banner">
+        <div class="empty-card">
+          <h2 id="empty-title">No Mapped Worlds Yet</h2>
+          <p id="empty-desc">Jump into OpenVoxel, explore your world, press M to open the World Map, and sync your chunks to share a live web atlas here.</p>
+          <a class="mc-btn primary" href="/">Launch OpenVoxel</a>
+        </div>
+      </div>
+
+      <div class="floating-hud" id="cursor-hud">
+        <span class="live-dot" id="live-dot" title="Auto-refreshing live pins"></span>
+        <span id="hud-coords">X: 0  Y: --  Z: 0  |  Biome: --  |  Zoom: 2.0x</span>
+      </div>
+
+      <div class="zoom-controls">
+        <button type="button" class="mc-btn" id="btn-zoom-in" title="Zoom In">+</button>
+        <button type="button" class="mc-btn" id="btn-zoom-out" title="Zoom Out">-</button>
+        <button type="button" class="mc-btn" id="btn-center-spawn" title="Center on Spawn">Spawn</button>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var CHUNK_X = 16;
+  var CHUNK_Z = 16;
+  var SEA_LEVEL = 44;
+  var REFRESH_INTERVAL_MS = 10000;
+  var HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+  var BIOME_NAMES = [
+    'Ocean', 'Beach', 'Plains', 'Forest', 'Birch Forest', 'Taiga', 'Desert',
+    'Mountains', 'River', 'The Nether', 'The End', 'Jungle', 'Swamp',
+    'Savanna', 'Badlands', 'Cherry Grove', 'Crimson Forest', 'Warped Forest',
+    'Soul Sand Valley'
+  ];
+
+  function escHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function clampByte(v) {
+    return v <= 0 ? 0 : (v >= 255 ? 255 : (v | 0));
+  }
+
+  function getBiomeName(id) {
+    return BIOME_NAMES[id | 0] || 'Plains';
+  }
+
+  function formatRelativeTime(ts) {
+    if (!ts) return 'never';
+    var diff = Math.max(0, Math.floor((Date.now() - Number(ts)) / 1000));
+    if (diff < 10) return 'just now';
+    if (diff < 60) return diff + 's ago';
+    if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+    if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+    return Math.floor(diff / 86400) + 'd ago';
+  }
+
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  var B64_LOOKUP = new Uint8Array(128);
+  for (var bi = 0; bi < B64_CHARS.length; bi++) {
+    B64_LOOKUP[B64_CHARS.charCodeAt(bi)] = bi;
+  }
+
+  function base64ToBytes(b64) {
+    if (!b64 || typeof b64 !== 'string') return new Uint8Array(0);
+    var clean = b64.replace(/[^A-Za-z0-9+/=]/g, '');
+    var len = clean.length;
+    if (len === 0) return new Uint8Array(0);
+    var pad = 0;
+    if (clean.charCodeAt(len - 1) === 61) pad++;
+    if (len > 1 && clean.charCodeAt(len - 2) === 61) pad++;
+    var outLen = ((len * 3) >> 2) - pad;
+    if (outLen <= 0) return new Uint8Array(0);
+    var out = new Uint8Array(outLen);
+    var pos = 0;
+    for (var i = 0; i < len; i += 4) {
+      var c0 = B64_LOOKUP[clean.charCodeAt(i) & 127];
+      var c1 = B64_LOOKUP[clean.charCodeAt(i + 1) & 127];
+      var c2 = i + 2 < len ? B64_LOOKUP[clean.charCodeAt(i + 2) & 127] : 0;
+      var c3 = i + 3 < len ? B64_LOOKUP[clean.charCodeAt(i + 3) & 127] : 0;
+      var trip = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+      if (pos < outLen) out[pos++] = (trip >> 16) & 255;
+      if (pos < outLen) out[pos++] = (trip >> 8) & 255;
+      if (pos < outLen) out[pos++] = trip & 255;
+    }
+    return out;
+  }
+
+  function decodeTile(raw) {
+    var tx = raw.tx | 0;
+    var tz = raw.tz | 0;
+    var surfaceRgb = base64ToBytes(raw.surface_b64 || '');
+    if (surfaceRgb.length < 768) {
+      var p = new Uint8Array(768);
+      p.set(surfaceRgb.subarray(0, Math.min(768, surfaceRgb.length)));
+      surfaceRgb = p;
+    }
+    var hd = base64ToBytes(raw.height_b64 || '');
+    var heights = new Uint8Array(256);
+    var waterDepths = new Uint8Array(256);
+    if (hd.length >= 256) heights.set(hd.subarray(0, 256));
+    else if (hd.length > 0) heights.set(hd);
+    if (hd.length >= 512) waterDepths.set(hd.subarray(256, 512));
+
+    var biomes = base64ToBytes(raw.biome_b64 || '');
+    if (biomes.length < 256) {
+      var bp = new Uint8Array(256);
+      bp.fill(2);
+      if (biomes.length > 0) bp.set(biomes.subarray(0, Math.min(256, biomes.length)));
+      biomes = bp;
+    }
+
+    return {
+      tx: tx,
+      tz: tz,
+      surfaceRgb: surfaceRgb,
+      heights: heights,
+      waterDepths: waterDepths,
+      biomes: biomes,
+      updatedAt: Number(raw.updatedAt) || 0,
+      _cachedCanvas: null,
+      _cacheDirty: true
+    };
+  }
+
+  function drawMarkerIcon(ctx, icon, x, y, size, color) {
+    ctx.save();
+    ctx.translate(Math.round(x), Math.round(y));
+    var s = Math.max(8, size);
+    var half = s * 0.5;
+    var safeColor = HEX_COLOR_RE.test(color) ? color : '#ffd54f';
+
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(-half - 2, -half - 2, s + 4, s + 4);
+    ctx.fillStyle = safeColor;
+    ctx.fillRect(-half, -half, s, s);
+    ctx.fillStyle = 'rgba(255,255,255,0.34)';
+    ctx.fillRect(-half, -half, s, 2);
+    ctx.fillRect(-half, -half, 2, s);
+    ctx.fillStyle = 'rgba(0,0,0,0.36)';
+    ctx.fillRect(-half, half - 2, s, 2);
+    ctx.fillRect(half - 2, -half, 2, s);
+
+    ctx.fillStyle = '#181818';
+    var u = Math.max(1.5, s / 8);
+    if (icon === 'home') {
+      ctx.beginPath();
+      ctx.moveTo(0, -3 * u);
+      ctx.lineTo(3 * u, 0);
+      ctx.lineTo(2 * u, 0);
+      ctx.lineTo(2 * u, 2.8 * u);
+      ctx.lineTo(-2 * u, 2.8 * u);
+      ctx.lineTo(-2 * u, 0);
+      ctx.lineTo(-3 * u, 0);
+      ctx.closePath();
+      ctx.fill();
+    } else if (icon === 'village') {
+      ctx.fillRect(-3 * u, -1 * u, 2.5 * u, 3.5 * u);
+      ctx.fillRect(0.5 * u, -2.2 * u, 2.5 * u, 4.7 * u);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-2.2 * u, 0, u, u);
+      ctx.fillRect(1.2 * u, -1 * u, u, u);
+    } else if (icon === 'portal') {
+      ctx.fillRect(-2.5 * u, -3 * u, 5 * u, 6 * u);
+      ctx.fillStyle = '#b95cff';
+      ctx.fillRect(-1.4 * u, -1.9 * u, 2.8 * u, 3.8 * u);
+    } else if (icon === 'castle') {
+      ctx.fillRect(-3 * u, -2.5 * u, 1.5 * u, 5 * u);
+      ctx.fillRect(-0.75 * u, -2.5 * u, 1.5 * u, 5 * u);
+      ctx.fillRect(1.5 * u, -2.5 * u, 1.5 * u, 5 * u);
+      ctx.fillRect(-3 * u, -0.5 * u, 6 * u, 3 * u);
+    } else if (icon === 'mine') {
+      ctx.lineWidth = Math.max(1.5, u * 1.1);
+      ctx.strokeStyle = '#181818';
+      ctx.beginPath();
+      ctx.moveTo(-2.5 * u, 2.5 * u);
+      ctx.lineTo(2.2 * u, -2.2 * u);
+      ctx.moveTo(-1.2 * u, -2.6 * u);
+      ctx.lineTo(2.6 * u, -2.2 * u);
+      ctx.lineTo(2.2 * u, 1.4 * u);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, -0.6 * u, 2.2 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(-0.6 * u, 1 * u, 1.2 * u, 2.2 * u);
+    }
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Portal State
+  // ---------------------------------------------------------------------------
+
+  var state = {
+    worlds: [],
+    activeWorld: null,
+    activeWorldId: null,
+    canEdit: false,
+    tiles: new Map(),
+    markers: [],
+    pins: [],
+    tab: 'worlds',
+    search: '',
+    markerIconFilter: 'all',
+    mode: 'topdown',
+    centerX: 0,
+    centerZ: 0,
+    zoom: 2.0,
+    showGrid: false,
+    placingMarker: false,
+    hoveredMarkerId: null,
+    selectedMarkerId: null,
+    cursorCell: null,
+    lastRefreshAt: 0,
+    loading: false
+  };
+
+  // DOM References
+  var canvas = document.getElementById('map-canvas');
+  var ctx = canvas.getContext('2d');
+  var sidebar = document.getElementById('sidebar');
+  var sideList = document.getElementById('side-list');
+  var sideSearch = document.getElementById('side-search');
+  var markerFiltersEl = document.getElementById('marker-filters');
+  var markerOwnerBar = document.getElementById('marker-owner-bar');
+  var markerForm = document.getElementById('marker-form');
+  var hudCoords = document.getElementById('hud-coords');
+  var liveDot = document.getElementById('live-dot');
+  var toastEl = document.getElementById('toast');
+  var emptyBanner = document.getElementById('empty-banner');
+  var emptyTitle = document.getElementById('empty-title');
+  var emptyDesc = document.getElementById('empty-desc');
+  var activeWorldNameEl = document.getElementById('active-world-name');
+  var activeWorldSubEl = document.getElementById('active-world-sub');
+
+  var width = 800;
+  var height = 600;
+  var dpr = 1;
+  var needsRender = true;
+  var toastTimer = null;
+
+  function showToast(msg) {
+    toastEl.textContent = String(msg || '');
+    toastEl.style.display = 'block';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.style.display = 'none';
+    }, 2600);
+  }
+
+  function showEmptyState(title, desc) {
+    emptyTitle.textContent = title;
+    emptyDesc.textContent = desc;
+    emptyBanner.classList.add('visible');
+  }
+
+  function hideEmptyState() {
+    emptyBanner.classList.remove('visible');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Dual-Mode Canvas Renderer (Top-Down Relief + Isometric 3D Shaded)
+  // ---------------------------------------------------------------------------
+
+  function getHeightAtWorld(wx, wz) {
+    var t = state.tiles.get((wx >> 4) + ',' + (wz >> 4));
+    if (!t) return null;
+    return t.heights[((wz & 15) << 4) | (wx & 15)];
+  }
+
+  function sampleWorldCell(wx, wz) {
+    var ix = Math.floor(wx);
+    var iz = Math.floor(wz);
+    var t = state.tiles.get((ix >> 4) + ',' + (iz >> 4));
+    if (!t) return null;
+    var idx = ((iz & 15) << 4) | (ix & 15);
+    return {
+      x: ix,
+      y: t.heights[idx],
+      z: iz,
+      waterDepth: t.waterDepths[idx],
+      biomeId: t.biomes[idx],
+      biomeName: getBiomeName(t.biomes[idx])
+    };
+  }
+
+  function buildTopDownTileCanvas(tile) {
+    var c = tile._cachedCanvas;
+    if (!c) {
+      c = document.createElement('canvas');
+      c.width = CHUNK_X;
+      c.height = CHUNK_Z;
+      tile._cachedCanvas = c;
+    }
+    var tctx = c.getContext('2d');
+    var img = tctx.createImageData(CHUNK_X, CHUNK_Z);
+    var data = img.data;
+    var wx0 = tile.tx * CHUNK_X;
+    var wz0 = tile.tz * CHUNK_Z;
+
+    for (var lz = 0; lz < CHUNK_Z; lz++) {
+      for (var lx = 0; lx < CHUNK_X; lx++) {
+        var i = (lz << 4) | lx;
+        var r = tile.surfaceRgb[i * 3];
+        var g = tile.surfaceRgb[i * 3 + 1];
+        var b = tile.surfaceRgb[i * 3 + 2];
+        var h = tile.heights[i];
+        var wd = tile.waterDepths[i];
+
+        if (wd > 0) {
+          if ((wd & 3) === 0) {
+            r = Math.round(r * 0.90);
+            g = Math.round(g * 0.92);
+            b = Math.round(b * 0.96);
+          }
+        } else {
+          var hN = lz > 0 ? tile.heights[((lz - 1) << 4) | lx] : getHeightAtWorld(wx0 + lx, wz0 + lz - 1);
+          var hW = lx > 0 ? tile.heights[(lz << 4) | (lx - 1)] : getHeightAtWorld(wx0 + lx - 1, wz0 + lz);
+          if (hN === null) hN = h;
+          if (hW === null) hW = h;
+          var slope = (h - hN) * 0.65 + (h - hW) * 0.55;
+          var shade = 1.0 + Math.max(-0.28, Math.min(0.28, slope * 0.085));
+          var elevBoost = (h - SEA_LEVEL) * 0.0022;
+          var mult = Math.max(0.62, Math.min(1.30, shade + elevBoost));
+          r = clampByte(Math.round(r * mult));
+          g = clampByte(Math.round(g * mult));
+          b = clampByte(Math.round(b * mult));
+        }
+
+        var p = i * 4;
+        data[p] = r;
+        data[p + 1] = g;
+        data[p + 2] = b;
+        data[p + 3] = 255;
+      }
+    }
+    tctx.putImageData(img, 0, 0);
+    tile._cacheDirty = false;
+    return c;
+  }
+
+  function worldToScreen(wx, wy, wz) {
+    var hw = width * 0.5;
+    var hh = height * 0.5;
+    if (state.mode === 'topdown') {
+      return {
+        x: hw + (wx - state.centerX) * state.zoom,
+        y: hh + (wz - state.centerZ) * state.zoom
+      };
+    }
+    var dx = wx - state.centerX;
+    var dz = wz - state.centerZ;
+    var isoScale = state.zoom * 0.85;
+    var hScale = state.zoom * 0.55;
+    var yOff = ((wy !== undefined && wy !== null) ? wy : SEA_LEVEL) - SEA_LEVEL;
+    return {
+      x: hw + (dx - dz) * isoScale,
+      y: hh + (dx + dz) * isoScale * 0.5 - yOff * hScale
+    };
+  }
+
+  function screenToWorld(sx, sy) {
+    var hw = width * 0.5;
+    var hh = height * 0.5;
+    if (state.mode === 'topdown') {
+      return {
+        x: state.centerX + (sx - hw) / state.zoom,
+        z: state.centerZ + (sy - hh) / state.zoom
+      };
+    }
+    var isoScale = state.zoom * 0.85;
+    var ux = (sx - hw) / isoScale;
+    var uy = (sy - hh) / (isoScale * 0.5);
+    var approxX = state.centerX + (ux + uy) * 0.5;
+    var approxZ = state.centerZ + (uy - ux) * 0.5;
+    var cell = sampleWorldCell(approxX, approxZ);
+    if (cell) {
+      var hScale = state.zoom * 0.55;
+      var yAdj = (cell.y - SEA_LEVEL) * hScale;
+      var uy2 = (sy + yAdj - hh) / (isoScale * 0.5);
+      return {
+        x: state.centerX + (ux + uy2) * 0.5,
+        z: state.centerZ + (uy2 - ux) * 0.5
+      };
+    }
+    return { x: approxX, z: approxZ };
+  }
+
+  function renderTopDown() {
+    ctx.imageSmoothingEnabled = false;
+    var minWx = state.centerX - (width * 0.5) / state.zoom - 16;
+    var maxWx = state.centerX + (width * 0.5) / state.zoom + 16;
+    var minWz = state.centerZ - (height * 0.5) / state.zoom - 16;
+    var maxWz = state.centerZ + (height * 0.5) / state.zoom + 16;
+
+    var minTx = Math.floor(minWx / CHUNK_X);
+    var maxTx = Math.floor(maxWx / CHUNK_X);
+    var minTz = Math.floor(minWz / CHUNK_Z);
+    var maxTz = Math.floor(maxWz / CHUNK_Z);
+    var tilePx = CHUNK_X * state.zoom;
+
+    state.tiles.forEach(function (tile) {
+      if (tile.tx < minTx || tile.tx > maxTx || tile.tz < minTz || tile.tz > maxTz) return;
+      if (tile._cacheDirty || !tile._cachedCanvas) {
+        buildTopDownTileCanvas(tile);
+      }
+      var pt = worldToScreen(tile.tx * CHUNK_X, 0, tile.tz * CHUNK_Z);
+      ctx.drawImage(tile._cachedCanvas, Math.floor(pt.x), Math.floor(pt.y), Math.ceil(tilePx) + 0.5, Math.ceil(tilePx) + 0.5);
+      if (state.showGrid && state.zoom >= 1.0) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.floor(pt.x) + 0.5, Math.floor(pt.y) + 0.5, Math.ceil(tilePx), Math.ceil(tilePx));
+      }
+    });
+  }
+
+  function renderIsometric3D() {
+    var isoScale = state.zoom * 0.85;
+    var hScale = state.zoom * 0.55;
+    var hw = width * 0.5;
+    var hh = height * 0.5;
+    var margin = CHUNK_X * isoScale * 2.2 + 128 * hScale;
+
+    var visible = [];
+    state.tiles.forEach(function (tile) {
+      var cx = tile.tx * CHUNK_X + 8;
+      var cz = tile.tz * CHUNK_Z + 8;
+      var dx = cx - state.centerX;
+      var dz = cz - state.centerZ;
+      var sx = hw + (dx - dz) * isoScale;
+      var sy = hh + (dx + dz) * isoScale * 0.5;
+      if (sx < -margin || sx > width + margin || sy < -margin || sy > height + margin) return;
+      visible.push(tile);
+    });
+
+    visible.sort(function (a, b) {
+      var da = a.tx + a.tz;
+      var db = b.tx + b.tz;
+      if (da !== db) return da - db;
+      return a.tx - b.tx;
+    });
+
+    var step = (state.zoom < 1.0 || visible.length > 90) ? 2 : 1;
+    var halfW = isoScale * step;
+    var halfH = isoScale * 0.5 * step;
+
+    for (var ti = 0; ti < visible.length; ti++) {
+      var tile = visible[ti];
+      var wx0 = tile.tx * CHUNK_X;
+      var wz0 = tile.tz * CHUNK_Z;
+
+      for (var lz = 0; lz < CHUNK_Z; lz += step) {
+        for (var lx = 0; lx < CHUNK_X; lx += step) {
+          var idx = (lz << 4) | lx;
+          var y = tile.heights[idx];
+          var wd = tile.waterDepths[idx];
+          var r = tile.surfaceRgb[idx * 3];
+          var g = tile.surfaceRgb[idx * 3 + 1];
+          var b = tile.surfaceRgb[idx * 3 + 2];
+
+          var wx = wx0 + lx;
+          var wz = wz0 + lz;
+          var dx = wx - state.centerX;
+          var dz = wz - state.centerZ;
+          var sx = hw + (dx - dz) * isoScale;
+          var sy = hh + (dx + dz) * isoScale * 0.5 - (y - SEA_LEVEL) * hScale;
+          if (sx < -halfW * 2 || sx > width + halfW * 2 || sy < -64 || sy > height + 128) continue;
+
+          var hSouth = (lz + step < CHUNK_Z) ? tile.heights[((lz + step) << 4) | lx] : getHeightAtWorld(wx, wz + step);
+          var hEast = (lx + step < CHUNK_X) ? tile.heights[(lz << 4) | (lx + step)] : getHeightAtWorld(wx + step, wz);
+          var dropSouth = hSouth === null ? 4 : Math.max(0, y - hSouth);
+          var dropEast = hEast === null ? 4 : Math.max(0, y - hEast);
+
+          if (dropSouth > 0) {
+            var extS = Math.min(dropSouth, 48) * hScale + 1;
+            ctx.fillStyle = 'rgb(' + clampByte(Math.round(r * 0.72)) + ',' + clampByte(Math.round(g * 0.72)) + ',' + clampByte(Math.round(b * 0.74)) + ')';
+            ctx.beginPath();
+            ctx.moveTo(sx - halfW, sy);
+            ctx.lineTo(sx, sy + halfH);
+            ctx.lineTo(sx, sy + halfH + extS);
+            ctx.lineTo(sx - halfW, sy + extS);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          if (dropEast > 0) {
+            var extE = Math.min(dropEast, 48) * hScale + 1;
+            ctx.fillStyle = 'rgb(' + clampByte(Math.round(r * 0.55)) + ',' + clampByte(Math.round(g * 0.55)) + ',' + clampByte(Math.round(b * 0.58)) + ')';
+            ctx.beginPath();
+            ctx.moveTo(sx, sy + halfH);
+            ctx.lineTo(sx + halfW, sy);
+            ctx.lineTo(sx + halfW, sy + extE);
+            ctx.lineTo(sx, sy + halfH + extE);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          var lift = 1.0 + Math.max(-0.14, Math.min(0.18, (y - SEA_LEVEL) * 0.0045));
+          var tr = clampByte(Math.round(r * lift));
+          var tg = clampByte(Math.round(g * lift));
+          var tb = clampByte(Math.round(b * lift));
+          if (wd > 0 && ((wd & 3) === 0)) {
+            tr = clampByte(Math.round(tr * 0.92));
+            tg = clampByte(Math.round(tg * 0.95));
+            tb = clampByte(Math.round(tb * 1.04));
+          }
+          ctx.fillStyle = 'rgb(' + tr + ',' + tg + ',' + tb + ')';
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - halfH - 0.35);
+          ctx.lineTo(sx + halfW + 0.35, sy);
+          ctx.lineTo(sx, sy + halfH + 0.35);
+          ctx.lineTo(sx - halfW - 0.35, sy);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      if (state.showGrid) {
+        var p0 = worldToScreen(wx0, SEA_LEVEL + 1, wz0);
+        var p1 = worldToScreen(wx0 + CHUNK_X, SEA_LEVEL + 1, wz0);
+        var p2 = worldToScreen(wx0 + CHUNK_X, SEA_LEVEL + 1, wz0 + CHUNK_Z);
+        var p3 = worldToScreen(wx0, SEA_LEVEL + 1, wz0 + CHUNK_Z);
+        ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+  }
+
+  function renderOverlays(nowMs) {
+    // Spawn icon
+    if (state.activeWorld) {
+      var sx0 = state.activeWorld.spawnX || 0;
+      var sz0 = state.activeWorld.spawnZ || 0;
+      var sc = sampleWorldCell(sx0, sz0);
+      var sp = worldToScreen(sx0, sc ? sc.y + 1 : SEA_LEVEL + 1, sz0);
+      if (sp.x >= -30 && sp.x <= width + 30 && sp.y >= -30 && sp.y <= height + 30) {
+        ctx.save();
+        ctx.translate(Math.round(sp.x), Math.round(sp.y));
+        ctx.fillStyle = 'rgba(0,0,0,0.72)';
+        ctx.fillRect(-7, -7, 14, 14);
+        ctx.fillStyle = '#55ff55';
+        ctx.fillRect(-5, -5, 10, 10);
+        ctx.fillStyle = '#183818';
+        ctx.fillRect(-2, -2, 4, 4);
+        ctx.restore();
+      }
+    }
+
+    // Filtered markers
+    var visibleMarkers = getFilteredMarkers();
+    for (var mi = 0; mi < visibleMarkers.length; mi++) {
+      var mk = visibleMarkers[mi];
+      var mp = worldToScreen(mk.x, mk.y, mk.z);
+      if (mp.x < -70 || mp.x > width + 70 || mp.y < -70 || mp.y > height + 70) continue;
+      var isHot = mk.id === state.hoveredMarkerId || mk.id === state.selectedMarkerId;
+      var sz = isHot ? 20 : 16;
+      drawMarkerIcon(ctx, mk.icon, mp.x, mp.y, sz, mk.color);
+
+      ctx.font = 'bold 11px monospace';
+      var lbl = String(mk.label || 'Marker');
+      var tw = ctx.measureText(lbl).width;
+      var lx = Math.round(mp.x - tw * 0.5 - 5);
+      var ly = Math.round(mp.y + sz * 0.5 + 4);
+      ctx.fillStyle = isHot ? 'rgba(18,24,34,0.95)' : 'rgba(11,14,20,0.82)';
+      ctx.fillRect(lx, ly, Math.ceil(tw) + 10, 16);
+      ctx.strokeStyle = isHot ? (HEX_COLOR_RE.test(mk.color) ? mk.color : '#ffd54f') : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx + 0.5, ly + 0.5, Math.ceil(tw) + 9, 15);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(lbl, lx + 5, ly + 12);
+    }
+
+    // Animated live player pins
+    var pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.005);
+    for (var pi = 0; pi < state.pins.length; pi++) {
+      var pin = state.pins[pi];
+      var pp = worldToScreen(pin.x, pin.y + 1, pin.z);
+      if (pp.x < -80 || pp.x > width + 80 || pp.y < -80 || pp.y > height + 80) continue;
+
+      ctx.save();
+      ctx.translate(pp.x, pp.y);
+      ctx.beginPath();
+      ctx.arc(0, 0, 10 + pulse * 6, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(88, 208, 255, ' + (0.68 - pulse * 0.48).toFixed(2) + ')';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      var rot = state.mode === 'isometric' ? ((pin.yaw || 0) + Math.PI * 0.25) : (pin.yaw || 0);
+      ctx.rotate(rot);
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.moveTo(0, -11);
+      ctx.lineTo(8, 8);
+      ctx.lineTo(0, 4);
+      ctx.lineTo(-8, 8);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#58d0ff';
+      ctx.beginPath();
+      ctx.moveTo(0, -8.5);
+      ctx.lineTo(5.8, 6);
+      ctx.lineTo(0, 2.8);
+      ctx.lineTo(-5.8, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      ctx.font = 'bold 11px monospace';
+      var uname = String(pin.username || 'Player');
+      var nw = ctx.measureText(uname).width;
+      var nx = Math.round(pp.x - nw * 0.5 - 5);
+      var ny = Math.round(pp.y - 28);
+      ctx.fillStyle = 'rgba(10,14,20,0.88)';
+      ctx.fillRect(nx, ny, Math.ceil(nw) + 10, 16);
+      ctx.strokeStyle = '#58d0ff';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(nx + 0.5, ny + 0.5, Math.ceil(nw) + 9, 15);
+      ctx.fillStyle = '#d4f3ff';
+      ctx.fillText(uname, nx + 5, ny + 12);
+    }
+
+    // Compass rose
+    var cx = width - 38;
+    var cy = 38;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = 'rgba(12,16,23,0.84)';
+    ctx.fillRect(-22, -22, 44, 44);
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(-21.5, -21.5, 43, 43);
+    var nAng = state.mode === 'isometric' ? Math.PI * 0.25 : 0;
+    ctx.rotate(nAng);
+    ctx.fillStyle = '#ff5555';
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(4, 0);
+    ctx.lineTo(-4, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#cfd8dc';
+    ctx.beginPath();
+    ctx.moveTo(0, 14);
+    ctx.lineTo(4, 0);
+    ctx.lineTo(-4, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.rotate(-nAng);
+    ctx.font = 'bold 10px monospace';
+    ctx.fillStyle = '#ff8a80';
+    ctx.fillText('N', -3.5, -13);
+    ctx.restore();
+
+    // Scale bar
+    var blocksPerBar = state.zoom >= 4 ? 16 : (state.zoom >= 1.5 ? 32 : 64);
+    var barPx = Math.round(blocksPerBar * state.zoom);
+    var bx = width - barPx - 20;
+    var by = height - 22;
+    ctx.fillStyle = 'rgba(12,16,23,0.84)';
+    ctx.fillRect(bx - 6, by - 16, barPx + 12, 24);
+    ctx.fillStyle = '#e0e0e0';
+    ctx.fillRect(bx, by, barPx, 3);
+    ctx.fillRect(bx, by - 4, 2, 7);
+    ctx.fillRect(bx + barPx - 2, by - 4, 2, 7);
+    ctx.font = '10px monospace';
+    ctx.fillStyle = '#e0e0e0';
+    ctx.fillText(blocksPerBar + ' blocks', bx + 2, by - 5);
+  }
+
+  function renderFrame(ts) {
+    var nowMs = ts || Date.now();
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0b1016';
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+    ctx.lineWidth = 1;
+    for (var gx = 0; gx < width; gx += 32) {
+      ctx.beginPath();
+      ctx.moveTo(gx + 0.5, 0);
+      ctx.lineTo(gx + 0.5, height);
+      ctx.stroke();
+    }
+    for (var gy = 0; gy < height; gy += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, gy + 0.5);
+      ctx.lineTo(width, gy + 0.5);
+      ctx.stroke();
+    }
+
+    if (state.tiles.size > 0) {
+      if (state.mode === 'isometric') renderIsometric3D();
+      else renderTopDown();
+    }
+    renderOverlays(nowMs);
+    ctx.restore();
+    needsRender = false;
+  }
+
+  function rafLoop(ts) {
+    if (needsRender || state.pins.length > 0) {
+      renderFrame(ts);
+    }
+    requestAnimationFrame(rafLoop);
+  }
+
+  function resizeCanvas() {
+    var rect = canvas.getBoundingClientRect();
+    width = Math.max(1, Math.floor(rect.width || 800));
+    height = Math.max(1, Math.floor(rect.height || 500));
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    needsRender = true;
+  }
+
+  function fitToTiles() {
+    if (state.tiles.size === 0) {
+      if (state.activeWorld) {
+        state.centerX = state.activeWorld.spawnX || 0;
+        state.centerZ = state.activeWorld.spawnZ || 0;
+      }
+      needsRender = true;
+      return;
+    }
+    var minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    state.tiles.forEach(function (t) {
+      var x0 = t.tx * CHUNK_X;
+      var z0 = t.tz * CHUNK_Z;
+      if (x0 < minX) minX = x0;
+      if (x0 + CHUNK_X > maxX) maxX = x0 + CHUNK_X;
+      if (z0 < minZ) minZ = z0;
+      if (z0 + CHUNK_Z > maxZ) maxZ = z0 + CHUNK_Z;
+    });
+    state.centerX = (minX + maxX) * 0.5;
+    state.centerZ = (minZ + maxZ) * 0.5;
+    var spanX = Math.max(32, maxX - minX);
+    var spanZ = Math.max(32, maxZ - minZ);
+    var z = Math.min((width * 0.78) / spanX, (height * 0.78) / spanZ);
+    state.zoom = Math.max(0.5, Math.min(4.0, Math.round(z * 100) / 100));
+    updateCursorHud();
+    needsRender = true;
+  }
+
+  function updateCursorHud() {
+    var c = state.cursorCell;
+    var xTxt = c ? c.x : Math.floor(state.centerX);
+    var yTxt = (c && c.y !== null && c.y !== undefined) ? c.y : '--';
+    var zTxt = c ? c.z : Math.floor(state.centerZ);
+    var bTxt = c ? c.biomeName : '--';
+    var wdTxt = (c && c.waterDepth > 0) ? (' (Water ' + c.waterDepth + 'm)') : '';
+    hudCoords.textContent =
+      'X: ' + xTxt + '  Y: ' + yTxt + '  Z: ' + zTxt +
+      '  |  Biome: ' + bTxt + wdTxt +
+      '  |  Zoom: ' + state.zoom.toFixed(1) + 'x';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sidebar Rendering (strict XSS-safe escHtml + textContent)
+  // ---------------------------------------------------------------------------
+
+  function getFilteredMarkers() {
+    var q = state.search.trim().toLowerCase();
+    return state.markers.filter(function (mk) {
+      if (state.markerIconFilter !== 'all' && mk.icon !== state.markerIconFilter) return false;
+      if (q && String(mk.label || '').toLowerCase().indexOf(q) === -1 && String(mk.icon || '').toLowerCase().indexOf(q) === -1) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  function renderSidebar() {
+    document.getElementById('cnt-worlds').textContent = String(state.worlds.length);
+    document.getElementById('cnt-markers').textContent = String(state.markers.length);
+    document.getElementById('cnt-players').textContent = String(state.pins.length);
+
+    markerFiltersEl.style.display = state.tab === 'markers' ? 'flex' : 'none';
+    markerOwnerBar.style.display = (state.tab === 'markers' && state.canEdit) ? 'block' : 'none';
+    sideSearch.placeholder = state.tab === 'worlds'
+      ? 'Search worlds...'
+      : (state.tab === 'markers' ? 'Search markers...' : 'Filter players...');
+
+    var q = state.search.trim().toLowerCase();
+    sideList.innerHTML = '';
+
+    if (state.tab === 'worlds') {
+      var list = state.worlds.filter(function (w) {
+        if (!q) return true;
+        return String(w.name || '').toLowerCase().indexOf(q) !== -1 ||
+               String(w.ownerName || '').toLowerCase().indexOf(q) !== -1;
+      });
+      if (list.length === 0) {
+        var em = document.createElement('div');
+        em.style.cssText = 'color:#8a9cb0;padding:12px;text-align:center;';
+        em.textContent = state.worlds.length === 0 ? 'No public worlds mapped yet.' : 'No worlds match your search.';
+        sideList.appendChild(em);
+        return;
+      }
+      for (var i = 0; i < list.length; i++) {
+        (function (w) {
+          var card = document.createElement('div');
+          card.className = 'card-item' + (w.worldId === state.activeWorldId ? ' active' : '');
+          card.innerHTML =
+            '<div class="card-top">' +
+              '<span class="card-title">' + escHtml(w.name) + '</span>' +
+              '<span class="pill-tag ' + (w.isPublic ? 'public' : 'private') + '">' + (w.isPublic ? 'Public' : 'Private') + '</span>' +
+            '</div>' +
+            '<div class="card-sub">' +
+              '<span>by ' + escHtml(w.ownerName || 'Player') + ' · ' + escHtml(w.mode || 'default') + '</span>' +
+              '<span>' + escHtml(String(w.tileCount || 0)) + ' tiles</span>' +
+            '</div>' +
+            '<div class="card-sub">' +
+              '<span>Seed: ' + escHtml(String(w.seed || 0)) + '</span>' +
+              '<span>' + escHtml(formatRelativeTime(w.updatedAt)) + '</span>' +
+            '</div>';
+          card.addEventListener('click', function () {
+            selectWorld(w.worldId, true);
+          });
+          sideList.appendChild(card);
+        })(list[i]);
+      }
+      return;
+    }
+
+    if (state.tab === 'markers') {
+      var mList = getFilteredMarkers();
+      if (mList.length === 0) {
+        var emM = document.createElement('div');
+        emM.style.cssText = 'color:#8a9cb0;padding:12px;text-align:center;';
+        emM.textContent = state.markers.length === 0 ? 'No waypoint markers in this world.' : 'No markers match filter.';
+        sideList.appendChild(emM);
+        return;
+      }
+      for (var j = 0; j < mList.length; j++) {
+        (function (mk) {
+          var safeColor = HEX_COLOR_RE.test(mk.color) ? mk.color : '#ffd54f';
+          var card = document.createElement('div');
+          card.className = 'card-item' + (mk.id === state.selectedMarkerId ? ' active' : '');
+          card.innerHTML =
+            '<div class="card-top">' +
+              '<span class="row-flex" style="min-width:0;">' +
+                '<span style="width:10px;height:10px;flex-shrink:0;border:1px solid #000;background:' + escHtml(safeColor) + ';"></span>' +
+                '<span class="card-title">' + escHtml(mk.label) + '</span>' +
+              '</span>' +
+              '<span class="pill-tag">' + escHtml(mk.icon) + '</span>' +
+            '</div>' +
+            '<div class="card-sub">' +
+              '<span>X: ' + escHtml(String(mk.x)) + '  Y: ' + escHtml(String(mk.y)) + '  Z: ' + escHtml(String(mk.z)) + '</span>' +
+              (state.canEdit ? '<button type="button" class="mc-btn danger" data-del-mk="' + escHtml(mk.id) + '" style="padding:1px 6px;font-size:10px;">Del</button>' : '') +
+            '</div>';
+          var delBtn = card.querySelector('[data-del-mk]');
+          if (delBtn) {
+            delBtn.addEventListener('click', function (ev) {
+              ev.stopPropagation();
+              deleteMarkerRemote(mk.id);
+            });
+          }
+          card.addEventListener('click', function () {
+            state.centerX = mk.x;
+            state.centerZ = mk.z;
+            state.selectedMarkerId = mk.id;
+            if (state.zoom < 2.0) state.zoom = 2.5;
+            updateCursorHud();
+            needsRender = true;
+            renderSidebar();
+          });
+          sideList.appendChild(card);
+        })(mList[j]);
+      }
+      return;
+    }
+
+    // Players tab
+    var pList = state.pins.filter(function (p) {
+      if (!q) return true;
+      return String(p.username || '').toLowerCase().indexOf(q) !== -1;
+    });
+    if (pList.length === 0) {
+      var emP = document.createElement('div');
+      emP.style.cssText = 'color:#8a9cb0;padding:12px;text-align:center;';
+      emP.textContent = 'No live players active in this world (90s window).';
+      sideList.appendChild(emP);
+      return;
+    }
+    for (var k = 0; k < pList.length; k++) {
+      (function (pin) {
+        var card = document.createElement('div');
+        card.className = 'card-item';
+        card.innerHTML =
+          '<div class="card-top">' +
+            '<span class="card-title" style="color:#7ce0ff;">' + escHtml(pin.username) + '</span>' +
+            '<span class="pill-tag live">' + escHtml(pin.dimension || 'overworld') + '</span>' +
+          '</div>' +
+          '<div class="card-sub">' +
+            '<span>X: ' + escHtml(String(Math.floor(pin.x))) + '  Y: ' + escHtml(String(Math.floor(pin.y))) + '  Z: ' + escHtml(String(Math.floor(pin.z))) + '</span>' +
+            '<span>' + escHtml(formatRelativeTime(pin.updatedAt)) + '</span>' +
+          '</div>';
+        card.addEventListener('click', function () {
+          state.centerX = pin.x;
+          state.centerZ = pin.z;
+          if (state.zoom < 2.0) state.zoom = 2.5;
+          updateCursorHud();
+          needsRender = true;
+        });
+        sideList.appendChild(card);
+      })(pList[k]);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // API Fetching & Live 10s Refresh
+  // ---------------------------------------------------------------------------
+
+  function apiFetch(url, opts) {
+    return fetch(url, Object.assign({ credentials: 'include' }, opts || {}))
+      .then(function (res) {
+        return res.json().catch(function () { return { ok: false, error: 'Invalid server response' }; })
+          .then(function (data) {
+            data._status = res.status;
+            return data;
+          });
+      })
+      .catch(function () {
+        return { ok: false, offline: true, error: 'Unable to reach /api/worldmap' };
+      });
+  }
+
+  function loadWorldsList() {
+    return apiFetch('/api/worldmap').then(function (data) {
+      if (!data || !data.ok) {
+        activeWorldNameEl.textContent = 'Offline / Unavailable';
+        showEmptyState('World Map Unavailable', (data && data.error) || 'Could not load worlds from /api/worldmap.');
+        return;
+      }
+      state.worlds = Array.isArray(data.worlds) ? data.worlds : [];
+      renderSidebar();
+
+      var params = new URLSearchParams(window.location.search);
+      var requestedId = params.get('world') || params.get('worldId');
+      if (requestedId) {
+        selectWorld(requestedId, false);
+      } else if (state.worlds.length > 0) {
+        selectWorld(state.worlds[0].worldId, true);
+      } else {
+        activeWorldNameEl.textContent = 'No Worlds Mapped';
+        activeWorldSubEl.textContent = '';
+        showEmptyState(
+          'No Public Worlds Yet',
+          'Launch OpenVoxel, explore your world, press M to open the World Map, and sync your chunks to publish your live web atlas!'
+        );
+      }
+    });
+  }
+
+  function selectWorld(worldId, pushUrl) {
+    if (!worldId) return;
+    state.activeWorldId = worldId;
+    if (pushUrl && window.history && window.history.replaceState) {
+      try {
+        window.history.replaceState(null, '', '/map?world=' + encodeURIComponent(worldId));
+      } catch (_) {}
+    }
+    return fetchWorldDetails(worldId, true);
+  }
+
+  function fetchWorldDetails(worldId, shouldFit) {
+    if (!worldId) return Promise.resolve();
+    state.loading = true;
+    return apiFetch('/api/worldmap?worldId=' + encodeURIComponent(worldId)).then(function (data) {
+      state.loading = false;
+      state.lastRefreshAt = Date.now();
+      if (!data || !data.ok) {
+        if (data && data.private) {
+          activeWorldNameEl.textContent = 'Private World';
+          activeWorldSubEl.textContent = '';
+          state.tiles.clear();
+          state.markers = [];
+          state.pins = [];
+          needsRender = true;
+          showEmptyState('This World Map Is Private', 'Sign in as the world owner in OpenVoxel to view this private world map.');
+        } else {
+          showEmptyState('World Not Found', (data && data.error) || 'The requested world map does not exist.');
+        }
+        renderSidebar();
+        return;
+      }
+
+      hideEmptyState();
+      state.activeWorld = data.world || null;
+      state.canEdit = Boolean(data.canEdit);
+      state.markers = Array.isArray(data.markers) ? data.markers : [];
+      state.pins = Array.isArray(data.pins) ? data.pins : [];
+
+      if (shouldFit) state.tiles.clear();
+      if (Array.isArray(data.tiles)) {
+        for (var i = 0; i < data.tiles.length; i++) {
+          var dec = decodeTile(data.tiles[i]);
+          state.tiles.set(dec.tx + ',' + dec.tz, dec);
+        }
+        state.tiles.forEach(function (t) { t._cacheDirty = true; });
+      }
+
+      if (state.activeWorld) {
+        activeWorldNameEl.textContent = state.activeWorld.name || 'OpenVoxel World';
+        activeWorldSubEl.textContent =
+          'Seed ' + state.activeWorld.seed + ' · ' + (state.activeWorld.tileCount || state.tiles.size) + ' chunks';
+        document.title = (state.activeWorld.name || 'World') + ' — OpenVoxel Live Map';
+      }
+
+      if (shouldFit) fitToTiles();
+      else needsRender = true;
+
+      renderSidebar();
+    });
+  }
+
+  function deleteMarkerRemote(markerId) {
+    if (!state.activeWorldId || !state.canEdit) return;
+    apiFetch('/api/worldmap', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'delete_marker',
+        worldId: state.activeWorldId,
+        id: markerId
+      })
+    }).then(function (res) {
+      if (res && res.ok) {
+        state.markers = state.markers.filter(function (m) { return m.id !== markerId; });
+        needsRender = true;
+        renderSidebar();
+        showToast('Marker deleted');
+      } else {
+        showToast((res && res.error) || 'Could not delete marker');
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pointer, Wheel & Control Bindings
+  // ---------------------------------------------------------------------------
+
+  var dragging = false;
+  var dragMoved = false;
+  var dragStartX = 0;
+  var dragStartY = 0;
+  var dragOriginX = 0;
+  var dragOriginZ = 0;
+
+  function findMarkerAtScreen(sx, sy) {
+    var list = getFilteredMarkers();
+    for (var i = list.length - 1; i >= 0; i--) {
+      var mk = list[i];
+      var pt = worldToScreen(mk.x, mk.y, mk.z);
+      if (Math.abs(sx - pt.x) <= 14 && Math.abs(sy - pt.y) <= 14) return mk;
+    }
+    return null;
+  }
+
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    var rect = canvas.getBoundingClientRect();
+    var sx = e.clientX - rect.left;
+    var sy = e.clientY - rect.top;
+    var before = screenToWorld(sx, sy);
+    var factor = e.deltaY < 0 ? 1.22 : (1 / 1.22);
+    state.zoom = Math.max(0.5, Math.min(8.0, Math.round(state.zoom * factor * 1000) / 1000));
+    var after = screenToWorld(sx, sy);
+    state.centerX += (before.x - after.x);
+    state.centerZ += (before.z - after.z);
+    updateCursorHud();
+    needsRender = true;
+  }, { passive: false });
+
+  canvas.addEventListener('pointerdown', function (e) {
+    if (e.button !== 0) return;
+    dragging = true;
+    dragMoved = false;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    dragOriginX = state.centerX;
+    dragOriginZ = state.centerZ;
+    if (canvas.setPointerCapture) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+  });
+
+  canvas.addEventListener('pointermove', function (e) {
+    var rect = canvas.getBoundingClientRect();
+    var sx = e.clientX - rect.left;
+    var sy = e.clientY - rect.top;
+
+    if (dragging) {
+      var ddx = e.clientX - dragStartX;
+      var ddy = e.clientY - dragStartY;
+      if (Math.abs(ddx) > 3 || Math.abs(ddy) > 3) dragMoved = true;
+      if (state.mode === 'topdown') {
+        state.centerX = dragOriginX - ddx / state.zoom;
+        state.centerZ = dragOriginZ - ddy / state.zoom;
+      } else {
+        var isoScale = state.zoom * 0.85;
+        var ux = -ddx / isoScale;
+        var uy = -ddy / (isoScale * 0.5);
+        state.centerX = dragOriginX + (ux + uy) * 0.5;
+        state.centerZ = dragOriginZ + (uy - ux) * 0.5;
+      }
+      needsRender = true;
+      return;
+    }
+
+    var hit = findMarkerAtScreen(sx, sy);
+    var nextHover = hit ? hit.id : null;
+    if (nextHover !== state.hoveredMarkerId) {
+      state.hoveredMarkerId = nextHover;
+      needsRender = true;
+    }
+    canvas.style.cursor = state.placingMarker ? 'crosshair' : (hit ? 'pointer' : 'grab');
+
+    var wpt = screenToWorld(sx, sy);
+    state.cursorCell = sampleWorldCell(wpt.x, wpt.z) || {
+      x: Math.floor(wpt.x),
+      y: null,
+      z: Math.floor(wpt.z),
+      waterDepth: 0,
+      biomeName: 'Unexplored'
+    };
+    updateCursorHud();
+  });
+
+  function finishDrag(e) {
+    if (!dragging) return;
+    dragging = false;
+    if (!dragMoved && e) {
+      var rect = canvas.getBoundingClientRect();
+      var sx = e.clientX - rect.left;
+      var sy = e.clientY - rect.top;
+      if (state.placingMarker) {
+        var wpt = screenToWorld(sx, sy);
+        var cell = sampleWorldCell(wpt.x, wpt.z);
+        document.getElementById('mk-x').value = String(Math.floor(wpt.x));
+        document.getElementById('mk-y').value = String(cell ? cell.y : 64);
+        document.getElementById('mk-z').value = String(Math.floor(wpt.z));
+        showToast('Picked X:' + Math.floor(wpt.x) + ' Z:' + Math.floor(wpt.z));
+        return;
+      }
+      var hit = findMarkerAtScreen(sx, sy);
+      if (hit) {
+        state.selectedMarkerId = hit.id;
+        needsRender = true;
+        showToast(hit.label + ' (' + hit.x + ', ' + hit.y + ', ' + hit.z + ')');
+      }
+    }
+  }
+
+  canvas.addEventListener('pointerup', finishDrag);
+  canvas.addEventListener('pointercancel', finishDrag);
+
+  // Toolbar controls
+  var btnTop = document.getElementById('btn-mode-topdown');
+  var btnIso = document.getElementById('btn-mode-iso');
+  btnTop.addEventListener('click', function () {
+    state.mode = 'topdown';
+    btnTop.classList.add('active');
+    btnIso.classList.remove('active');
+    needsRender = true;
+  });
+  btnIso.addEventListener('click', function () {
+    state.mode = 'isometric';
+    btnIso.classList.add('active');
+    btnTop.classList.remove('active');
+    needsRender = true;
+  });
+
+  var btnGrid = document.getElementById('btn-grid');
+  btnGrid.addEventListener('click', function () {
+    state.showGrid = !state.showGrid;
+    btnGrid.classList.toggle('active', state.showGrid);
+    needsRender = true;
+  });
+
+  document.getElementById('btn-fit').addEventListener('click', fitToTiles);
+  document.getElementById('btn-zoom-in').addEventListener('click', function () {
+    state.zoom = Math.min(8.0, Math.round(state.zoom * 1.3 * 100) / 100);
+    updateCursorHud();
+    needsRender = true;
+  });
+  document.getElementById('btn-zoom-out').addEventListener('click', function () {
+    state.zoom = Math.max(0.5, Math.round((state.zoom / 1.3) * 100) / 100);
+    updateCursorHud();
+    needsRender = true;
+  });
+  document.getElementById('btn-center-spawn').addEventListener('click', function () {
+    state.centerX = state.activeWorld ? (state.activeWorld.spawnX || 0) : 0;
+    state.centerZ = state.activeWorld ? (state.activeWorld.spawnZ || 0) : 0;
+    updateCursorHud();
+    needsRender = true;
+  });
+
+  document.getElementById('btn-share').addEventListener('click', function () {
+    var shareUrl = window.location.origin + '/map' + (state.activeWorldId ? ('?world=' + encodeURIComponent(state.activeWorldId)) : '');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(shareUrl).then(function () {
+        showToast('Copied share link!');
+      }, function () {
+        showToast(shareUrl);
+      });
+    } else {
+      showToast(shareUrl);
+    }
+  });
+
+  document.getElementById('btn-toggle-sidebar').addEventListener('click', function () {
+    sidebar.classList.toggle('collapsed');
+    setTimeout(resizeCanvas, 170);
+  });
+
+  // Tabs & Search
+  var tabBtns = document.querySelectorAll('.tab-btn');
+  for (var ti = 0; ti < tabBtns.length; ti++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        state.tab = btn.getAttribute('data-tab') || 'worlds';
+        for (var k = 0; k < tabBtns.length; k++) {
+          tabBtns[k].classList.toggle('active', tabBtns[k] === btn);
+        }
+        renderSidebar();
+      });
+    })(tabBtns[ti]);
+  }
+
+  sideSearch.addEventListener('input', function () {
+    state.search = sideSearch.value || '';
+    renderSidebar();
+    needsRender = true;
+  });
+
+  var chipBtns = markerFiltersEl.querySelectorAll('.chip');
+  for (var ci = 0; ci < chipBtns.length; ci++) {
+    (function (chip) {
+      chip.addEventListener('click', function () {
+        state.markerIconFilter = chip.getAttribute('data-icon') || 'all';
+        for (var k = 0; k < chipBtns.length; k++) {
+          chipBtns[k].classList.toggle('active', chipBtns[k] === chip);
+        }
+        renderSidebar();
+        needsRender = true;
+      });
+    })(chipBtns[ci]);
+  }
+
+  // Marker creation form (for signed-in owners)
+  document.getElementById('btn-new-marker').addEventListener('click', function () {
+    var open = !markerForm.classList.contains('open');
+    markerForm.classList.toggle('open', open);
+    state.placingMarker = open;
+    canvas.style.cursor = open ? 'crosshair' : 'grab';
+  });
+
+  document.getElementById('btn-cancel-marker').addEventListener('click', function () {
+    markerForm.classList.remove('open');
+    state.placingMarker = false;
+    canvas.style.cursor = 'grab';
+  });
+
+  markerForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!state.activeWorldId || !state.canEdit) return;
+    var label = String(document.getElementById('mk-label').value || '').trim();
+    var icon = String(document.getElementById('mk-icon').value || 'pin');
+    var color = String(document.getElementById('mk-color').value || '#ffd54f');
+    var x = parseInt(document.getElementById('mk-x').value, 10) || 0;
+    var y = parseInt(document.getElementById('mk-y').value, 10) || 64;
+    var z = parseInt(document.getElementById('mk-z').value, 10) || 0;
+    if (!label) return;
+
+    apiFetch('/api/worldmap', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'upsert_marker',
+        worldId: state.activeWorldId,
+        label: label,
+        icon: icon,
+        x: x,
+        y: y,
+        z: z,
+        color: color
+      })
+    }).then(function (res) {
+      if (res && res.ok && res.marker) {
+        state.markers.push(res.marker);
+        document.getElementById('mk-label').value = '';
+        markerForm.classList.remove('open');
+        state.placingMarker = false;
+        needsRender = true;
+        renderSidebar();
+        showToast('Saved marker "' + res.marker.label + '"');
+      } else {
+        showToast((res && res.error) || 'Failed to save marker');
+      }
+    });
+  });
+
+  // Auto-refresh player pins & tiles every 10s ONLY when tab is visible
+  setInterval(function () {
+    if (document.visibilityState !== 'visible') {
+      liveDot.classList.add('paused');
+      return;
+    }
+    liveDot.classList.remove('paused');
+    if (state.activeWorldId && !state.loading) {
+      fetchWorldDetails(state.activeWorldId, false);
+    }
+  }, REFRESH_INTERVAL_MS);
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') {
+      liveDot.classList.remove('paused');
+      if (state.activeWorldId && !state.loading) {
+        fetchWorldDetails(state.activeWorldId, false);
+      }
+    } else {
+      liveDot.classList.add('paused');
+    }
+  });
+
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+  requestAnimationFrame(rafLoop);
+  loadWorldsList();
+})();
+</script>
+</body>
+</html>

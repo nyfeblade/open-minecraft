@@ -64,9 +64,15 @@ const ORDERED_MODULES = [
   { name: 'multiplayer.js', required: true },
   { name: 'messaging.js', required: false },
   { name: 'online_platform.js', required: false },
+  { name: 'presence.js', required: false },
   { name: 'cloud_worlds.js', required: false },
+  { name: 'realms.js', required: false },
+  { name: 'snapshots.js', required: false },
+  { name: 'replays.js', required: false },
+  { name: 'worldmap.js', required: false },
   { name: 'voice.js', required: false },
   { name: 'skin_studio.js', required: false },
+  { name: 'packs.js', required: false },
   { name: 'shop.js', required: false },
   { name: 'ui.js', required: true },
   { name: 'main.js', required: true },
@@ -893,7 +899,11 @@ function main() {
     workerWritten = true;
   }
 
+  const CSP_META_TAG = '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data: blob:; font-src \'self\' data:; media-src \'self\' blob:; connect-src \'self\'; worker-src \'self\' blob:; object-src \'none\'; base-uri \'none\'">';
   let indexHtml = htmlWithPlaceholder.replace(
+    '<meta charset="UTF-8">',
+    () => '<meta charset="UTF-8">\n' + CSP_META_TAG
+  ).replace(
     '<!--__STYLE_SLOT__-->',
     () => '<link rel="stylesheet" href="./assets/style.min.css">'
   );
@@ -918,6 +928,20 @@ function main() {
     path.join(PROJECT_DIR, 'functions'),
     path.join(DIST_DIR, 'functions')
   );
+
+  // Copy Spacefast deployment config (sf.jsonc) and Live Web World Map portal (map.html)
+  const sfConfigSrc = path.join(PROJECT_DIR, 'sf.jsonc');
+  let sfConfigCopied = false;
+  if (fs.existsSync(sfConfigSrc)) {
+    fs.copyFileSync(sfConfigSrc, path.join(DIST_DIR, 'sf.jsonc'));
+    sfConfigCopied = true;
+  }
+  const mapHtmlSrc = path.join(PROJECT_DIR, 'map.html');
+  let mapHtmlCopied = false;
+  if (fs.existsSync(mapHtmlSrc)) {
+    fs.copyFileSync(mapHtmlSrc, path.join(DIST_DIR, 'map.html'));
+    mapHtmlCopied = true;
+  }
 
   const htmlBytes = Buffer.byteLength(indexHtml, 'utf8');
   const cssRawBytes = Buffer.byteLength(cssRaw, 'utf8');
@@ -949,6 +973,8 @@ function main() {
   console.log(`  Total core bundle:             ${formatBytes(totalBytes).padStart(9)}`);
   if (sfxCopy.copied) console.log(`  Copied assets/sfx/ -> dist/assets/sfx/ (${sfxCopy.files} files)`);
   if (fnCopy.copied) console.log(`  Copied functions/ -> dist/functions/ (${fnCopy.files} files)`);
+  if (sfConfigCopied) console.log(`  Copied sf.jsonc -> dist/sf.jsonc`);
+  if (mapHtmlCopied) console.log(`  Copied map.html -> dist/map.html`);
   console.log('\nValidations:     node --check OK (src + game.min.js + mesh_worker.min.js) | zero external URLs OK');
 }
 

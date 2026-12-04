@@ -293,6 +293,15 @@
     return { __rleSparse: 1, d: out };
   }
 
+  var MAX_RLE_RUN_LEN = 65536;
+  var MAX_RLE_DECODED_SPARSE = 131072;
+  var MAX_RLE_DECODED_DENSE = 65536;
+  var MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024;
+
+  function isSafeKey(k) {
+    return k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
+  }
+
   function decodeSparsePairsRLE(encoded) {
     if (!encoded || typeof encoded !== 'object' || encoded.__rleSparse !== 1 || !Array.isArray(encoded.d)) {
       return encoded;
@@ -308,12 +317,18 @@
       var token = d[i++] | 0;
       if (token < 0) {
         var runLen = -token;
+        if (runLen > MAX_RLE_RUN_LEN || (out.length + runLen * 2) > MAX_RLE_DECODED_SPARSE) {
+          throw new RangeError('RLE sparse payload exceeds safety bounds');
+        }
         var val = d[i++] | 0;
         for (var r = 0; r < runLen; r++) {
           out.push(cursor + r, val);
         }
         cursor += runLen;
       } else {
+        if ((out.length + 2) > MAX_RLE_DECODED_SPARSE) {
+          throw new RangeError('RLE sparse payload exceeds safety bounds');
+        }
         out.push(cursor, token);
         cursor += 1;
       }
@@ -353,9 +368,15 @@
       var tok = d[i++] | 0;
       if (tok < 0) {
         var run = -tok;
+        if (run > MAX_RLE_RUN_LEN || (out.length + run) > MAX_RLE_DECODED_DENSE) {
+          throw new RangeError('RLE dense payload exceeds safety bounds');
+        }
         var val = d[i++] | 0;
         for (var r = 0; r < run; r++) out.push(val);
       } else {
+        if ((out.length + 1) > MAX_RLE_DECODED_DENSE) {
+          throw new RangeError('RLE dense payload exceeds safety bounds');
+        }
         out.push(tok);
       }
     }
@@ -394,10 +415,11 @@
 
   function decodeChunkMap(chunkMap) {
     if (!chunkMap || typeof chunkMap !== 'object' || Array.isArray(chunkMap)) return chunkMap;
-    var out = {};
+    var out = Object.create(null);
     var keys = Object.keys(chunkMap);
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
+      if (!isSafeKey(k)) continue;
       var entry = chunkMap[k];
       if (entry && typeof entry === 'object' && entry.__rleSparse === 1) {
         out[k] = decodeSparsePairsRLE(entry);
@@ -481,10 +503,11 @@
     if (!out || typeof out !== 'object') return ws;
 
     if (ws.dimensions && typeof ws.dimensions === 'object') {
-      var dimsOut = {};
+      var dimsOut = Object.create(null);
       var dimNames = Object.keys(ws.dimensions);
       for (var i = 0; i < dimNames.length; i++) {
         var dn = dimNames[i];
+        if (!isSafeKey(dn)) continue;
         dimsOut[dn] = decodeDimStoreObj(ws.dimensions[dn]);
       }
       out.dimensions = dimsOut;
@@ -688,7 +711,37 @@
     var g = getGlobal();
     var bytes = base64ToUint8(b64);
     var stream = new g.Blob([bytes]).stream().pipeThrough(new g.DecompressionStream('gzip'));
-    return new g.Response(stream).text();
+    var reader = stream.getReader();
+    var chunks = [];
+    var total = 0;
+
+    function pump() {
+      return reader.read().then(function (step) {
+        if (step.done) {
+          var combined = new Uint8Array(total);
+          var offset = 0;
+          for (var i = 0; i < chunks.length; i++) {
+            combined.set(chunks[i], offset);
+            offset += chunks[i].byteLength;
+          }
+          if (typeof g.TextDecoder === 'function') {
+            return new g.TextDecoder('utf-8').decode(combined);
+          }
+          var str = '';
+          for (var j = 0; j < combined.length; j++) str += String.fromCharCode(combined[j]);
+          return str;
+        }
+        var part = step.value instanceof Uint8Array ? step.value : new Uint8Array(step.value);
+        total += part.byteLength;
+        if (total > MAX_DECOMPRESSED_BYTES) {
+          try { reader.cancel(); } catch (_) {}
+          throw new RangeError('Decompressed world payload exceeds 16 MB safety limit');
+        }
+        chunks.push(part);
+        return pump();
+      });
+    }
+    return pump();
   }
 
   function decodeWorldPayload(payloadOrEnvelope, encoding) {
@@ -1259,12 +1312,6 @@
       var pt = MC.Platform.getToken();
       if (pt) return pt;
     }
-    var ls = getLocalStorageSafe();
-    if (ls) {
-      try {
-        return ls.getItem(PLATFORM_TOKEN_KEY) || null;
-      } catch (_) {}
-    }
     return null;
   }
 
@@ -1328,7 +1375,7 @@
     return fetchFn(url, {
       method: cfg.method || 'GET',
       headers: headers,
-      credentials: 'include',
+      credentials: 'same-origin',
       body: cfg.body !== undefined ? JSON.stringify(cfg.body) : undefined
     }).then(function (resp) {
       var status = resp.status;

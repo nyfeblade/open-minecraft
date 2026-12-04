@@ -992,8 +992,8 @@ await test('Enforces anti-spam bounds on absurd leaderboard spikes', async () =>
   assert.equal(d.ok, true);
   // Existing blocksMined was 2200; single-post delta capped at +50000 -> 52200
   assert.equal(d.entry.stats.blocksMined, 52200);
-  // Coins capped at 10,000,000
-  assert.equal(d.entry.stats.coins, 10000000);
+  // Existing coins was 1500; single-post delta capped at +50000 -> 51500
+  assert.equal(d.entry.stats.coins, 51500);
   // Advancements capped at 200 (or delta +100 from 22 -> 122)
   assert.equal(d.entry.stats.advancements, 122);
 });

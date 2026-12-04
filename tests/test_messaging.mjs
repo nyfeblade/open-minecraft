@@ -780,7 +780,7 @@ async function runAll() {
     assert.equal(bobList.data.conversations[0].partnerUsername, 'AliceCraft');
     assert.equal(bobList.data.conversations[0].unreadCount, 2);
 
-    // Bob opens thread with Alice -> retrieves both messages and marks them read
+    // Bob opens thread with Alice (GET is read-only) then explicitly marks read via POST
     const bobThread = await callFn(messagesFn.GET, {
       url: 'https://openvoxel.test/api/messages?with=AliceCraft',
       token: bobToken,
@@ -789,6 +789,17 @@ async function runAll() {
     assert.equal(bobThread.status, 200);
     assert.equal(bobThread.data.messages.length, 2);
     assert.equal(bobThread.data.messages[1].body, 'Watch out for that **** creeper!');
+
+    const markReadRes = await callFn(messagesFn.POST, {
+      url: 'https://openvoxel.test/api/messages',
+      method: 'POST',
+      token: bobToken,
+      body: { action: 'mark_read', with: 'AliceCraft' },
+      db
+    });
+    assert.equal(markReadRes.status, 200);
+    assert.equal(markReadRes.data.ok, true);
+    assert.equal(markReadRes.data.action, 'mark_read');
 
     // Bob lists conversations again -> unread count is now 0
     const bobListAfter = await callFn(messagesFn.GET, {
