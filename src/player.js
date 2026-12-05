@@ -2331,6 +2331,41 @@
       return true;
     }
 
+    // Multiplayer PvP melee hit check (honors room pvpEnabled setting)
+    if (MC.Multiplayer && typeof MC.Multiplayer.isConnected === 'function' && MC.Multiplayer.isConnected() && MC.MPEntitiesPvP) {
+      var pvpRemotes = MC.Multiplayer.getRemotePlayers(world && world.dimension);
+      if (pvpRemotes && pvpRemotes.length > 0) {
+        var pvpHeld = this.inventory ? this.inventory.getSelected() : null;
+        var pvpInfo = pvpHeld ? getItemInfo(pvpHeld.id) : null;
+        var pvpDmg = (pvpInfo && typeof pvpInfo.damage === 'number' && pvpInfo.damage > 0) ? pvpInfo.damage : 1;
+        var pvpStr = this.getEffectLevel('strength');
+        if (pvpStr > 0) pvpDmg += 3 * pvpStr;
+        var pvpSharp = getEnchantLevel(pvpHeld, 'sharpness');
+        if (pvpSharp > 0) pvpDmg += pvpSharp * 1.25;
+        var pvpFire = getEnchantLevel(pvpHeld, 'fire_aspect');
+        var pvpWeaponName = (pvpInfo && pvpInfo.name) ? String(pvpInfo.name) : (pvpHeld && pvpHeld.id ? String(pvpHeld.id) : '');
+        var pvpRes = MC.MPEntitiesPvP.checkPvpHit(this, pvpRemotes, {
+          multiplayer: MC.Multiplayer,
+          world: world,
+          ui: (MC.UI && MC.UI._instance) ? MC.UI._instance : null,
+          damage: pvpDmg,
+          weapon: pvpWeaponName,
+          fireAspect: pvpFire,
+          reach: (MC.CombatAI && typeof MC.CombatAI.getPlayerReach === 'function')
+            ? MC.CombatAI.getPlayerReach(this)
+            : (this.gameMode === 'creative' ? 5.0 : 3.0)
+        });
+        if (pvpRes && pvpRes.hit) {
+          this.startSwing();
+          this.attackCooldown = this.combatPolish ? 0.12 : 0.35;
+          if (!pvpRes.blocked) {
+            playSound(audio, ['playHit', 'playAttack'], 'hit');
+          }
+          return true;
+        }
+      }
+    }
+
     if (typeof entities.raycastMob !== 'function') return false;
     var mobReach = (MC.CombatAI && typeof MC.CombatAI.getPlayerReach === 'function')
       ? MC.CombatAI.getPlayerReach(this)
@@ -2410,6 +2445,15 @@
       fireAspectLevel: fireAspectLvl,
       lootingLevel: lootingLvl
     };
+    if (mob && mob.netId && MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.isGuestManaged === 'function' && MC.MPEntitiesPvP.isGuestManaged()) {
+      var weaponLabel = (hInfo && hInfo.name) ? String(hInfo.name) : (held && held.id ? String(held.id) : '');
+      MC.MPEntitiesPvP.sendMobHit(mob.netId, dmg, kbDir, weaponLabel, fireAspectLvl);
+      this.addExhaustion(0.1);
+      this.startSwing();
+      this.attackCooldown = this.combatPolish ? 0.12 : 0.35;
+      playSound(audio, ['playHit', 'playAttack'], 'hit');
+      return true;
+    }
     if (typeof entities.hitMob === 'function') {
       if (entities.hitMob(mob, dmg, kbDir, this) === false) return false;
     } else if (typeof entities.damageMob === 'function') {
@@ -3323,6 +3367,35 @@
 
     var mob = mHit.mob || mHit;
     if (!mob || mob.dead) return null;
+
+    // Guest-managed multiplayer: forward mob interactions to authoritative host
+    if (mob.netId && MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.isGuestManaged === 'function' && MC.MPEntitiesPvP.isGuestManaged()) {
+      var mpAction = 'interact';
+      if (heldId === (I.NAME_TAG || 333) && held && held.customName && String(held.customName).trim().length > 0) {
+        mpAction = 'name';
+      } else if (mob.type === 'cow' && !mob.isBaby && heldId === (I.BUCKET || 139)) {
+        mpAction = 'milk';
+      } else if (mob.type === 'villager') {
+        mpAction = 'trade';
+      } else if (mob.type === 'sheep' && !mob.sheared && heldId === (I.SHEARS || 184)) {
+        mpAction = 'shear';
+      } else if (mob.type === 'wolf' && !mob.tamed && heldId === (I.BONE || 152)) {
+        mpAction = 'tame';
+      } else if (mob.type === 'wolf' && mob.tamed && !heldId) {
+        mpAction = 'sit';
+      } else if (heldId === (I.WHEAT || 158) || heldId === (I.CARROT || 168) || heldId === (I.WHEAT_SEEDS || 157)) {
+        mpAction = 'breed';
+      }
+      MC.MPEntitiesPvP.sendMobInteract(mob.netId, mpAction, heldId, {
+        customName: held && held.customName ? String(held.customName) : undefined
+      });
+      if (mpAction === 'trade' && callbacks && typeof callbacks.onOpenTrading === 'function') {
+        callbacks.onOpenTrading(mob);
+      }
+      this.startSwing();
+      this.placeCooldown = 0.25;
+      return { action: 'mpMobInteract', mob: mob, intentAction: mpAction };
+    }
 
     // 0. Name Tag: right-clicking any mob with a renamed Name Tag applies persistent customName
     if (heldId === (I.NAME_TAG || 333) && held && held.customName && String(held.customName).trim().length > 0) {

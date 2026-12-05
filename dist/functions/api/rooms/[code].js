@@ -8,13 +8,37 @@ const MAX_ALLOWED_PLAYERS = 32;
 const MAX_BODY_BYTES = 262144; // 256 KB
 const MAX_BLOCK_EDITS_PER_SYNC = 64;
 const MAX_EVENTS_PER_SYNC = 20;
-const MAX_EVENT_PAYLOAD_BYTES = 4096;
+const MAX_EVENT_PAYLOAD_BYTES = 8192;
 const MAX_EVENTS_KEPT_PER_ROOM = 200;
 const BLOCKS_PAGE_LIMIT = 5000;
 const SESSION_COOKIE_NAME = 'ov_session';
 const VALID_VISIBILITIES = new Set(['public', 'friends', 'private']);
 const VALID_DIMENSIONS = new Set(['overworld', 'nether', 'end']);
-const VALID_EVENT_TYPES = new Set(['chat', 'combat', 'sound', 'emote', 'dm', 'minigame', 'block_entity']);
+const VALID_WEATHERS = new Set(['clear', 'rain', 'snow', 'thunder']);
+const VALID_EVENT_TYPES = new Set([
+  'chat',
+  'combat',
+  'sound',
+  'emote',
+  'dm',
+  'minigame',
+  'block_entity',
+  'block_entity_update',
+  'clock_sync',
+  'world_clock',
+  'sleep_state',
+  'sleep_skip',
+  'drop_spawn',
+  'drop_pickup',
+  'drop_claim',
+  'drop_despawn',
+  'mob_snap',
+  'mob_hit',
+  'mob_interact',
+  'rtc_offer',
+  'rtc_answer',
+  'rtc_ice'
+]);
 const VALID_GAME_MODES = new Set([
   'survival',
   'creative',
@@ -377,6 +401,7 @@ async function ensureSchema(db) {
       world_time DOUBLE NOT NULL DEFAULT 0.14,
       day_count INT NOT NULL DEFAULT 1,
       weather VARCHAR(16) NOT NULL DEFAULT 'clear',
+      pvp_enabled TINYINT NOT NULL DEFAULT 1,
       seq BIGINT NOT NULL DEFAULT 0,
       status VARCHAR(16) NOT NULL DEFAULT 'open',
       player_count INT NOT NULL DEFAULT 1,
@@ -406,6 +431,7 @@ async function ensureSchema(db) {
     'ALTER TABLE ov_rooms ADD COLUMN world_time DOUBLE NOT NULL DEFAULT 0.14',
     'ALTER TABLE ov_rooms ADD COLUMN day_count INT NOT NULL DEFAULT 1',
     "ALTER TABLE ov_rooms ADD COLUMN weather VARCHAR(16) NOT NULL DEFAULT 'clear'",
+    'ALTER TABLE ov_rooms ADD COLUMN pvp_enabled TINYINT NOT NULL DEFAULT 1',
     'ALTER TABLE ov_rooms ADD COLUMN seq BIGINT NOT NULL DEFAULT 0',
     "ALTER TABLE ov_rooms ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'open'"
   ];
@@ -475,6 +501,23 @@ async function ensureSchema(db) {
     )`
   ).run();
 
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS ov_room_block_entities (
+      room_code VARCHAR(8) NOT NULL,
+      dim VARCHAR(16) NOT NULL DEFAULT 'overworld',
+      x INT NOT NULL,
+      y INT NOT NULL,
+      z INT NOT NULL,
+      entity_type VARCHAR(32) NOT NULL DEFAULT '',
+      rev BIGINT NOT NULL DEFAULT 1,
+      peer_id VARCHAR(64) NOT NULL DEFAULT '',
+      data_json LONGTEXT NOT NULL,
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (room_code, dim, x, y, z),
+      INDEX idx_ov_room_be_room (room_code, updated_at)
+    )`
+  ).run();
+
   initializedDbs.add(db);
 }
 
@@ -537,6 +580,10 @@ function formatRoomObject(row, activePlayers, isOwner) {
   const worldOptions = parseWorldOptionsJson(row.world_options_json, worldMode);
   const status = row.status === 'closed' ? 'closed' : 'open';
   const ownerUserId = row.owner_user_id || row.host_user_id || '';
+  const pvpEnabled = row.pvp_enabled === undefined || row.pvp_enabled === null
+    ? (worldOptions.pvp !== undefined ? Boolean(worldOptions.pvp) : true)
+    : Boolean(Number(row.pvp_enabled));
+  worldOptions.pvp = pvpEnabled;
 
   return {
     code: row.code,
@@ -561,6 +608,7 @@ function formatRoomObject(row, activePlayers, isOwner) {
     dayTime: Number.isFinite(Number(row.world_time)) ? Number(row.world_time) : 0.14,
     dayCount: Number.isFinite(Number(row.day_count)) ? Number(row.day_count) : 1,
     weather: row.weather || 'clear',
+    pvpEnabled,
     seq: Number(row.seq) || 0,
     status,
     visibility,
@@ -595,7 +643,7 @@ async function fetchRoom(db, code) {
     `SELECT code, owner_user_id, host_id, host_name, host_user_id, host_token_hash,
             visibility, is_public, seed_int, seed, world_mode, game_mode, dimension,
             world_name, world_options_json, spawn_x, spawn_y, spawn_z, world_fingerprint,
-            world_time, day_count, weather, seq, status, player_count, max_players,
+            world_time, day_count, weather, pvp_enabled, seq, status, player_count, max_players,
             players_json, created_at, updated_at
      FROM ov_rooms WHERE code = ?`
   ).bind(code).first();
@@ -818,6 +866,7 @@ export async function GET(request, context) {
       worldTime: room.worldTime,
       dayCount: room.dayCount,
       weather: room.weather,
+      pvpEnabled: room.pvpEnabled,
       seq: room.seq,
       status: room.status,
       playerCount: room.playerCount,
@@ -885,6 +934,67 @@ export async function POST(request, context) {
     // -------------------------------------------------------------------------
     if (action === 'close') {
       return await handleCloseRoom(request, db, row, me, providedToken, body, now);
+    }
+
+    // -------------------------------------------------------------------------
+    // ACTION: UPDATE_SETTINGS (Host / Owner room settings such as PvP toggle)
+    // -------------------------------------------------------------------------
+    if (action === 'update_settings') {
+      if (row.status === 'closed') {
+        return jsonResponse(request, { ok: false, code: 'ROOM_CLOSED', error: 'This room was closed by the host.' }, 410);
+      }
+      const pRows = await fetchActivePlayersRaw(db, code, now);
+      let canEdit = isOwner;
+      const callerId = sanitizePlayerId(body.playerId || body.peerId);
+      if (!canEdit && providedToken && row.host_id) {
+        const hostRow = pRows.find((p) => p.player_id === row.host_id && (!callerId || p.player_id === callerId));
+        if (hostRow && hostRow.token_hash) {
+          const h = await sha256Hex(providedToken);
+          if (constantTimeEqual(h, hostRow.token_hash)) canEdit = true;
+        }
+      }
+      if (!canEdit) {
+        return jsonResponse(request, { ok: false, error: 'Only the host or room owner can update room settings.' }, 403);
+      }
+
+      const worldOpts = parseWorldOptionsJson(row.world_options_json, row.world_mode);
+      const nextPvp = body.pvpEnabled !== undefined
+        ? Boolean(body.pvpEnabled)
+        : (body.pvp !== undefined
+          ? Boolean(body.pvp)
+          : (row.pvp_enabled === undefined || row.pvp_enabled === null ? true : Boolean(Number(row.pvp_enabled))));
+      const nextPvpInt = nextPvp ? 1 : 0;
+      worldOpts.pvp = nextPvp;
+
+      const nextSeq = (Number(row.seq) || 0) + 1;
+      const senderId = callerId || row.host_id || '';
+      const senderName = (me && me.username) || row.host_name || 'Host';
+      await appendEvent(db, code, nextSeq, 'settings_updated', senderId, senderName, {
+        pvpEnabled: nextPvp
+      }, now);
+      await pruneOldEvents(db, code, nextSeq);
+
+      row.pvp_enabled = nextPvpInt;
+      row.world_options_json = JSON.stringify(worldOpts);
+      row.seq = nextSeq;
+      row.updated_at = now;
+
+      await db.prepare(
+        'UPDATE ov_rooms SET pvp_enabled = ?, world_options_json = ?, seq = ?, updated_at = ? WHERE code = ?'
+      ).bind(nextPvpInt, row.world_options_json, nextSeq, now, code).run();
+
+      const players = pRows.map((p) => formatPlayerRow(p, row.host_id));
+      const room = formatRoomObject(row, players, isOwner);
+      return jsonResponse(request, {
+        ok: true,
+        version: 2,
+        code,
+        seq: nextSeq,
+        pvpEnabled: nextPvp,
+        room,
+        players,
+        serverTime: now
+      });
     }
 
     // -------------------------------------------------------------------------
@@ -1016,14 +1126,36 @@ export async function POST(request, context) {
       }));
       const nextBlockSeq = hasMoreBlocks && blocks.length > 0 ? blocks[blocks.length - 1].seq : 0;
 
-      // Fetch recent events (latest 50)
+      // Fetch recent events (latest 50, excluding stale WebRTC signaling)
       const eRes = await db.prepare(
         'SELECT id, seq, type, sender_id, sender_name, target_id, payload_json, created_at FROM ov_room_events WHERE room_code = ? ORDER BY seq DESC LIMIT 50'
       ).bind(code).all();
       const eRows = (Array.isArray(eRes && eRes.results) ? eRes.results : (Array.isArray(eRes) ? eRes : [])).reverse();
       const events = eRows
+        .filter((ev) => !String(ev.type || '').startsWith('rtc_'))
         .filter((ev) => !ev.target_id || ev.target_id === playerId || ev.sender_id === playerId)
         .map(formatEventRow);
+
+      // Fetch persisted block entities (chests, furnaces, signs, brewing stands, jukeboxes, etc.)
+      const beRes = await db.prepare(
+        'SELECT dim, x, y, z, entity_type, rev, peer_id, data_json FROM ov_room_block_entities WHERE room_code = ? LIMIT 1000'
+      ).bind(code).all();
+      const beRows = Array.isArray(beRes && beRes.results) ? beRes.results : (Array.isArray(beRes) ? beRes : []);
+      const blockEntities = [];
+      for (const r of beRows) {
+        let parsedData = null;
+        try { parsedData = JSON.parse(r.data_json); } catch (_) { continue; }
+        blockEntities.push({
+          dim: r.dim || 'overworld',
+          x: Number(r.x),
+          y: Number(r.y),
+          z: Number(r.z),
+          type: r.entity_type || (parsedData && parsedData.type) || '',
+          rev: Number(r.rev) || 1,
+          peerId: r.peer_id || '',
+          data: parsedData
+        });
+      }
 
       const room = formatRoomObject(row, players, isOwner);
       const isHost = row.host_id === playerId;
@@ -1046,9 +1178,11 @@ export async function POST(request, context) {
         gameMode: room.gameMode,
         worldName: room.worldName,
         dimension: room.dimension,
+        pvpEnabled: room.pvpEnabled,
         room,
         players,
         blocks,
+        blockEntities,
         hasMoreBlocks,
         nextBlockSeq,
         events,
@@ -1318,7 +1452,7 @@ export async function POST(request, context) {
         ).bind(code, bDim, bx, by, bz, bid, bMeta, seqRef.val, playerId, now).run();
       }
 
-      // 3. Append incoming events (chat, combat, sound, emote, dm, minigame)
+      // 3. Append incoming events (chat, combat, co-op, entity, WebRTC signaling, etc.)
       const incomingEvents = Array.isArray(body.events) ? body.events.slice(0, MAX_EVENTS_PER_SYNC) : [];
       for (let i = 0; i < incomingEvents.length; i++) {
         const ev = incomingEvents[i];
@@ -1328,20 +1462,65 @@ export async function POST(request, context) {
         const payloadObj = (ev.payload && typeof ev.payload === 'object' && !Array.isArray(ev.payload)) ? ev.payload : {};
         const serialized = JSON.stringify(payloadObj);
         if (serialized.length > MAX_EVENT_PAYLOAD_BYTES) continue;
-        const targetId = evType === 'dm' ? sanitizePlayerId(ev.targetId || payloadObj.to) : '';
+        const isTargeted =
+          evType === 'dm' ||
+          evType === 'rtc_offer' ||
+          evType === 'rtc_answer' ||
+          evType === 'rtc_ice' ||
+          ((evType === 'mob_hit' || evType === 'mob_interact') && Boolean(ev.targetId || payloadObj.to));
+        const targetId = isTargeted ? sanitizePlayerId(ev.targetId || payloadObj.to) : '';
         seqRef.val += 1;
         await appendEvent(db, code, seqRef.val, evType, playerId, callerRow.name, payloadObj, now, targetId);
+
+        if (evType === 'block_entity_update' || evType === 'block_entity') {
+          const beX = Number(payloadObj.x);
+          const beY = Number(payloadObj.y);
+          const beZ = Number(payloadObj.z);
+          if (
+            Number.isInteger(beX) && Math.abs(beX) <= 30000000 &&
+            Number.isInteger(beY) && beY >= 0 && beY < 128 &&
+            Number.isInteger(beZ) && Math.abs(beZ) <= 30000000
+          ) {
+            const beDim = normalizeDimension(payloadObj.dim || payloadObj.dimension || dim);
+            const beRev = Math.max(1, Math.floor(Number(payloadObj.rev) || 1));
+            const bePeer = sanitizePlayerId(payloadObj.peerId) || playerId;
+            if (payloadObj.deleted || payloadObj.data === null) {
+              await db.prepare(
+                'DELETE FROM ov_room_block_entities WHERE room_code = ? AND dim = ? AND x = ? AND y = ? AND z = ?'
+              ).bind(code, beDim, beX, beY, beZ).run();
+            } else if (payloadObj.data && typeof payloadObj.data === 'object') {
+              const dataJson = JSON.stringify(payloadObj.data);
+              if (dataJson.length <= 3600) {
+                const entityType = cleanString(payloadObj.type || payloadObj.data.type, '', 32);
+                // Update data/type/peer_id before rev so left-to-right MySQL evaluation and SQLite snapshot match identically.
+                await db.prepare(
+                  `INSERT INTO ov_room_block_entities
+                     (room_code, dim, x, y, z, entity_type, rev, peer_id, data_json, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON DUPLICATE KEY UPDATE
+                     entity_type = CASE WHEN VALUES(rev) > rev OR (VALUES(rev) = rev AND VALUES(peer_id) >= peer_id) THEN VALUES(entity_type) ELSE entity_type END,
+                     data_json = CASE WHEN VALUES(rev) > rev OR (VALUES(rev) = rev AND VALUES(peer_id) >= peer_id) THEN VALUES(data_json) ELSE data_json END,
+                     peer_id = CASE WHEN VALUES(rev) > rev OR (VALUES(rev) = rev AND VALUES(peer_id) >= peer_id) THEN VALUES(peer_id) ELSE peer_id END,
+                     rev = GREATEST(rev, VALUES(rev)),
+                     updated_at = VALUES(updated_at)`
+                ).bind(code, beDim, beX, beY, beZ, entityType, beRev, bePeer, dataJson, now).run();
+              }
+            }
+          }
+        }
       }
 
       // 4. Refresh active players & auto-migrate host if timed out
       const freshPlayersRaw = await fetchActivePlayersRaw(db, code, now);
       await ensureHostConsistency(db, row, freshPlayersRaw, seqRef, now);
 
-      // 5. Update world clock / weather if caller is current host
+      // 5. Update world clock / weather / room settings if caller is current host or owner
       const isHost = row.host_id === playerId;
       let worldTime = Number.isFinite(Number(row.world_time)) ? Number(row.world_time) : 0.14;
       let dayCount = Number.isFinite(Number(row.day_count)) ? Number(row.day_count) : 1;
       let weather = row.weather || 'clear';
+      let pvpEnabledInt = (row.pvp_enabled === undefined || row.pvp_enabled === null) ? 1 : (Number(row.pvp_enabled) ? 1 : 0);
+      let worldOptionsJson = row.world_options_json || JSON.stringify({ worldType: row.world_mode || 'default', pvp: Boolean(pvpEnabledInt) });
       if (isHost) {
         if (typeof body.worldTime === 'number' && Number.isFinite(body.worldTime)) {
           worldTime = body.worldTime;
@@ -1351,8 +1530,22 @@ export async function POST(request, context) {
         if (typeof body.dayCount === 'number' && Number.isFinite(body.dayCount) && body.dayCount >= 1) {
           dayCount = Math.min(1000000, Math.floor(body.dayCount));
         }
-        if (body.weather === 'clear' || body.weather === 'rain' || body.weather === 'snow') {
+        if (VALID_WEATHERS.has(body.weather)) {
           weather = body.weather;
+        }
+      }
+      if ((isHost || isOwner) && body.pvpEnabled !== undefined) {
+        const nextPvp = Boolean(body.pvpEnabled);
+        const nextPvpInt = nextPvp ? 1 : 0;
+        if (nextPvpInt !== pvpEnabledInt) {
+          pvpEnabledInt = nextPvpInt;
+          const optsObj = parseWorldOptionsJson(worldOptionsJson, row.world_mode);
+          optsObj.pvp = nextPvp;
+          worldOptionsJson = JSON.stringify(optsObj);
+          seqRef.val += 1;
+          await appendEvent(db, code, seqRef.val, 'settings_updated', playerId, callerRow.name, {
+            pvpEnabled: nextPvp
+          }, now);
         }
       }
 
@@ -1365,13 +1558,15 @@ export async function POST(request, context) {
       row.world_time = worldTime;
       row.day_count = dayCount;
       row.weather = weather;
+      row.pvp_enabled = pvpEnabledInt;
+      row.world_options_json = worldOptionsJson;
       row.player_count = players.length;
       row.updated_at = now;
 
       await db.prepare(
         `UPDATE ov_rooms
          SET host_id = ?, host_name = ?, host_user_id = ?, world_time = ?, day_count = ?, weather = ?,
-             seq = ?, player_count = ?, players_json = ?, updated_at = ?
+             pvp_enabled = ?, world_options_json = ?, seq = ?, player_count = ?, players_json = ?, updated_at = ?
          WHERE code = ?`
       ).bind(
         row.host_id,
@@ -1380,6 +1575,8 @@ export async function POST(request, context) {
         worldTime,
         dayCount,
         weather,
+        pvpEnabledInt,
+        worldOptionsJson,
         seqRef.val,
         players.length,
         JSON.stringify(players.map((p) => ({ peerId: p.playerId, name: p.name, skin: p.skin, role: p.role, dimension: p.dimension, joinedAt: p.joinedAt }))),
@@ -1413,7 +1610,11 @@ export async function POST(request, context) {
         ).bind(code, sinceSeq).all();
         const eRows = Array.isArray(eRes && eRes.results) ? eRes.results : (Array.isArray(eRes) ? eRes : []);
         events = eRows
-          .filter((ev) => !ev.target_id || ev.target_id === playerId || ev.sender_id === playerId)
+          .filter((ev) => {
+            const isRtc = String(ev.type || '').startsWith('rtc_');
+            if (isRtc) return ev.target_id === playerId && ev.sender_id !== playerId;
+            return !ev.target_id || ev.target_id === playerId || ev.sender_id === playerId;
+          })
           .map(formatEventRow);
       }
 
@@ -1423,6 +1624,7 @@ export async function POST(request, context) {
         ok: true,
         version: 2,
         seq: seqRef.val,
+        pvpEnabled: room.pvpEnabled,
         room,
         players,
         blockEdits,

@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 const CONFLICT_TARGETS = {
   ov_room_players: '(room_code, player_id)',
   ov_room_blocks: '(room_code, dim, x, y, z)',
+  ov_room_block_entities: '(room_code, dim, x, y, z)',
   ov_rooms: '(code)',
   ov_users: '(id)',
   ov_sessions: '(token)',

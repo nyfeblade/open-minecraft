@@ -5015,6 +5015,7 @@
 
     // 1. Remote Multiplayer Player Nametags
     if (remotePlayers && remotePlayers.length > 0) {
+      var overlayNowMs = Date.now();
       for (var ri = 0; ri < remotePlayers.length; ri++) {
         var rp = remotePlayers[ri];
         if (!rp || typeof rp.x !== 'number') continue;
@@ -5025,11 +5026,14 @@
         var rdz = rp.z - camPos[2];
         var rDistSq = rdx * rdx + rdy * rdy + rdz * rdz;
         if (rDistSq > 48.0 * 48.0) continue;
-        var rPosY = rp.y + (rp.sneaking ? 1.88 : 2.18);
+        var rpVisTag = (MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.getRemotePlayerVisualState === 'function')
+          ? MC.MPEntitiesPvP.getRemotePlayerVisualState(rp, overlayNowMs)
+          : null;
+        var rPosY = rp.y + (rpVisTag ? rpVisTag.nametagYOffset : (rp.sneaking ? 1.88 : 2.18));
         var rProj = projectWorldToScreen(viewProj, rp.x, rPosY, rp.z, w, h);
         if (!rProj) continue;
         var rDist = Math.sqrt(rDistSq);
-        var rAlpha = clamp((48.0 - rDist) / 12.0, 0.0, 1.0) * (rp.sneaking ? 0.65 : 1.0);
+        var rAlpha = clamp((48.0 - rDist) / 12.0, 0.0, 1.0) * (rpVisTag ? rpVisTag.nametagAlpha : (rp.sneaking ? 0.65 : 1.0));
         var rSpeaking = !!(rp.speaking || rp.isSpeaking);
         if (!rSpeaking && MC.Voice && typeof MC.Voice.isPeerSpeaking === 'function') {
           var vPeerKey = rp.peerId || rp.id;
@@ -7779,6 +7783,18 @@
       for (var rpi2 = 0; rpi2 < remotePlayers.length; rpi2++) {
         var rp = remotePlayers[rpi2];
         if (!rp || typeof rp.x !== 'number') continue;
+        var rpVis = (MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.getRemotePlayerVisualState === 'function')
+          ? MC.MPEntitiesPvP.getRemotePlayerVisualState(rp, timeSec * 1000)
+          : null;
+        if (rpVis) {
+          rp = Object.assign({}, rp, {
+            sneaking: rpVis.crouching,
+            swingProgress: rpVis.swingProgress,
+            isBlocking: rpVis.isBlocking,
+            hurtFlash: rpVis.hurtFlash,
+            fireTimer: rpVis.burning ? 1.0 : 0
+          });
+        }
         var rpLight = this._sampleLightPair(state.world, rp.x, rp.y + 1.0, rp.z);
         var rpPeerKey = rp.peerId || rp.id || null;
         var rpObj = this._resolveActorLocomotion(rp, dt, rpPeerKey ? ('remote_' + rpPeerKey) : ('remote_' + rpi2));

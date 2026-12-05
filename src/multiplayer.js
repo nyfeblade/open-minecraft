@@ -8,7 +8,8 @@
   var SYNC_IDLE_MS = 450;
   var FLUSH_COALESCE_MS = 25;
   var BACKOFF_INITIAL_MS = 500;
-  var BACKOFF_MAX_MS = 5000;
+  var BACKOFF_MAX_MS = 8000;
+  var MAX_RECONNECT_ATTEMPTS = 12;
   var MAX_BLOCK_COORD = 30000000;
   var MAX_BLOCK_Y = 127;
   var MAX_LOCAL_BLOCK_EDIT_LOG = 5000;
@@ -206,6 +207,9 @@
     opts = opts || {};
     this._apiBase = typeof opts.apiBase === 'string' && opts.apiBase ? opts.apiBase.replace(/\/+$/, '') : DEFAULT_API_BASE;
     this._fetchFn = typeof opts.fetch === 'function' ? opts.fetch : null;
+    this._backoffInitialMs = (typeof opts.backoffInitialMs === 'number' && opts.backoffInitialMs > 0) ? opts.backoffInitialMs : BACKOFF_INITIAL_MS;
+    this._backoffMaxMs = (typeof opts.backoffMaxMs === 'number' && opts.backoffMaxMs > 0) ? opts.backoffMaxMs : BACKOFF_MAX_MS;
+    this._maxReconnectAttempts = (typeof opts.maxReconnectAttempts === 'number' && opts.maxReconnectAttempts > 0) ? Math.floor(opts.maxReconnectAttempts) : MAX_RECONNECT_ATTEMPTS;
 
     this._listeners = {
       blockEdit: [],
@@ -218,7 +222,14 @@
       emote: [],
       minigame: [],
       combat: [],
+      coopEvent: [],
+      blockEntity: [],
+      mobSnapshot: [],
+      entityIntent: [],
       statusChange: [],
+      connectionStateChange: [],
+      transportStatsChange: [],
+      settingsChange: [],
       remoteAudio: []
     };
 
@@ -227,6 +238,10 @@
   }
 
   MultiplayerSession.prototype._resetState = function () {
+    if (this._fastPath) {
+      try { this._fastPath.destroy(); } catch (_) {}
+      this._fastPath = null;
+    }
     this._connected = false;
     this._mode = 'offline'; // 'offline' | 'online' | 'local'
     this._roomCode = '';
@@ -253,27 +268,46 @@
     this._worldTime = 0.14;
     this._dayCount = 1;
     this._weather = 'clear';
+    this._pvpEnabled = true;
     this._maxPlayers = 8;
     this._statusText = 'offline';
+    this._connectionState = 'disconnected'; // 'connected' | 'reconnecting' | 'disconnected'
+    this._reconnectAttempts = 0;
+    this._rejoinInFlight = false;
     this._lastError = '';
     this._seq = 0;
 
-    // Local player transform snapshot (pushed on every sync tick)
+    // Local player transform snapshot (pushed on every sync tick & 25Hz P2P UDP)
     this._localState = {
       x: 0, y: 72, z: 0,
       yaw: 0, pitch: 0,
       vx: 0, vy: 0, vz: 0,
       anim: 'idle',
       heldItem: '',
+      offhand: '',
+      hp: 20,
+      hurt: 0,
+      burning: false,
+      gamemode: 'survival',
+      isBlocking: false,
       swinging: false,
       sneaking: false,
       dimension: 'overworld'
     };
 
-    // Pending outbound queues (batched & flushed within 25ms)
+    // Pending outbound queues (batched & flushed adaptively)
     this._pendingBlocks = [];
     this._pendingBlockKeys = Object.create(null);
     this._pendingEvents = [];
+    this._pendingSignals = [];
+    this._pendingUnconnectedEvents = 0;
+    this._recentP2PBlocks = new Map();
+    this._lastHttpMobSnapAt = 0;
+
+    // WebRTC hybrid fast-path telemetry
+    this._webrtcStats = { transport: 'solo', connectedPeers: 0, totalPeers: 0, avgRttMs: null, peerStats: {} };
+    this._currentSyncIntervalMs = SYNC_IDLE_MS;
+    this._syncTimerTargetAt = 0;
 
     // Remote peers map: playerId -> interpolated peer state
     this._peers = new Map();
@@ -373,6 +407,7 @@
     if (this._syncTimer !== null) {
       clearTimeout(this._syncTimer);
       this._syncTimer = null;
+      this._syncTimerTargetAt = 0;
     }
     if (this._flushTimer !== null) {
       clearTimeout(this._flushTimer);
@@ -385,6 +420,313 @@
     if (this._abortController) {
       try { this._abortController.abort(); } catch (_) {}
       this._abortController = null;
+    }
+  };
+
+  MultiplayerSession.prototype._initFastPath = function () {
+    if (this._fastPath) {
+      try { this._fastPath.destroy(); } catch (_) {}
+      this._fastPath = null;
+    }
+    if (!MC.MPWebRTCFastPath || this._mode !== 'online') return;
+    var self = this;
+    this._fastPath = new MC.MPWebRTCFastPath({
+      localPeerId: this._playerId,
+      connectTimeoutMs: 15000,
+      onSignal: function (sig) {
+        if (!self._connected || self._mode !== 'online' || !sig) return;
+        self._pendingSignals.push({
+          type: sig.type,
+          targetId: sig.to,
+          payload: sig.sdp ? { to: sig.to, sdp: sig.sdp } : { to: sig.to, candidates: sig.candidates }
+        });
+        self._requestFlush();
+      },
+      onTransform: function (peerId, tx) {
+        self._applyFastPathTransform(peerId, tx);
+      },
+      onMobSnapshot: function (peerId, snap) {
+        self._emit('mobSnapshot', {
+          peerId: peerId,
+          seq: snap.seq,
+          ts: snap.ts,
+          snap: snap.snap
+        });
+      },
+      onReliableEvent: function (peerId, ev) {
+        self._handleFastPathReliableEvent(peerId, ev);
+      },
+      onStatsChange: function (stats) {
+        self._webrtcStats = stats;
+        self._emit('transportStatsChange', stats);
+        self._emit('statusChange', self.getStatus());
+      }
+    });
+    if (this._peers.size > 0) {
+      this._fastPath.syncPeers(Array.from(this._peers.keys()));
+    }
+  };
+
+  MultiplayerSession.prototype._applyFastPathTransform = function (peerId, tx) {
+    if (!peerId || !tx) return;
+    var peer = this._peers.get(peerId);
+    if (!peer) return;
+    var now = nowMs();
+    var pos = Array.isArray(tx.pos) ? tx.pos : null;
+    var nx = pos ? (Number(pos[0]) || 0) : peer.targetX;
+    var ny = pos ? (Number(pos[1]) || 72) : peer.targetY;
+    var nz = pos ? (Number(pos[2]) || 0) : peer.targetZ;
+    var nyaw = typeof tx.yaw === 'number' && isFinite(tx.yaw) ? tx.yaw : peer.targetYaw;
+    var npitch = typeof tx.pitch === 'number' && isFinite(tx.pitch) ? tx.pitch : peer.targetPitch;
+    var nextDim = tx.dim ? normalizeDim(tx.dim) : peer.dimension;
+    var dtSec = Math.max(0.02, Math.min(0.5, (now - (peer.lastFastTransformAt || peer.lastUpdateAt || now)) / 1000));
+    var dx = nx - peer.targetX;
+    var dy = ny - peer.targetY;
+    var dz = nz - peer.targetZ;
+    var distSq = dx * dx + dy * dy + dz * dz;
+
+    if (nextDim !== peer.dimension || distSq > 256) {
+      peer.x = nx;
+      peer.y = ny;
+      peer.z = nz;
+      peer.yaw = nyaw;
+      peer.pitch = npitch;
+    }
+    peer.dimension = nextDim;
+    peer.targetX = nx;
+    peer.targetY = ny;
+    peer.targetZ = nz;
+    peer.targetYaw = nyaw;
+    peer.targetPitch = npitch;
+
+    if (Array.isArray(tx.vel) && tx.vel.length >= 3) {
+      peer.vx = Number(tx.vel[0]) || 0;
+      peer.vy = Number(tx.vel[1]) || 0;
+      peer.vz = Number(tx.vel[2]) || 0;
+    } else {
+      peer.vx = dx / dtSec;
+      peer.vy = dy / dtSec;
+      peer.vz = dz / dtSec;
+    }
+
+    var speedSq = peer.vx * peer.vx + peer.vz * peer.vz;
+    peer.sneaking = Boolean(tx.crouch);
+    peer.crouching = peer.sneaking;
+    peer.swinging = Number(tx.swing) > 0;
+    if (peer.swinging && !(peer.swingProgress > 0.05)) {
+      peer.swingProgress = 0.06;
+    }
+    if (tx.held !== undefined) {
+      peer.heldItem = String(tx.held || '');
+      peer.heldBlockId = Number(tx.held) || 0;
+    }
+    if (tx.offhand !== undefined) {
+      peer.offhand = String(tx.offhand || '');
+      peer.offhandItem = peer.offhand ? { id: Number(peer.offhand) || 0, name: peer.offhand } : null;
+    }
+    if (typeof tx.hp === 'number' && isFinite(tx.hp)) peer.hp = tx.hp;
+    if (typeof tx.hurt === 'number' && isFinite(tx.hurt)) {
+      peer.hurt = tx.hurt;
+      if (tx.hurt > 0) peer.hurtFlash = Math.max(peer.hurtFlash || 0, Math.min(1, tx.hurt));
+    }
+    peer.burning = Boolean(tx.burning);
+    if (tx.gamemode) peer.gamemode = String(tx.gamemode);
+    peer.anim = peer.sneaking ? 'sneak' : (speedSq > 20 ? 'sprint' : (speedSq > 0.08 ? 'walk' : 'idle'));
+    peer.sprinting = peer.anim === 'sprint';
+    peer.lastUpdateAt = now;
+    peer.lastFastTransformAt = now;
+  };
+
+  MultiplayerSession.prototype._recordP2PBlockApplied = function (dim, x, y, z, id, meta, from) {
+    if (!this._recentP2PBlocks) this._recentP2PBlocks = new Map();
+    if (this._recentP2PBlocks.size > 512) {
+      var cutoff = nowMs() - 15000;
+      this._recentP2PBlocks.forEach(function (val, k, m) {
+        if (val.at < cutoff) m.delete(k);
+      });
+      if (this._recentP2PBlocks.size > 512) {
+        var firstKey = this._recentP2PBlocks.keys().next().value;
+        if (firstKey !== undefined) this._recentP2PBlocks.delete(firstKey);
+      }
+    }
+    var key = dim + ':' + x + ':' + y + ':' + z;
+    this._recentP2PBlocks.set(key, { id: id, meta: meta, from: from || '', at: nowMs() });
+  };
+
+  MultiplayerSession.prototype._wasRecentlyAppliedViaP2P = function (dim, x, y, z, id, meta, from) {
+    if (!this._recentP2PBlocks || this._recentP2PBlocks.size === 0) return false;
+    var key = dim + ':' + x + ':' + y + ':' + z;
+    var rec = this._recentP2PBlocks.get(key);
+    if (!rec) return false;
+    if (nowMs() - rec.at > 15000) {
+      this._recentP2PBlocks.delete(key);
+      return false;
+    }
+    if (rec.id === id && rec.meta === meta && (!rec.from || !from || rec.from === from)) {
+      this._recentP2PBlocks.delete(key);
+      return true;
+    }
+    return false;
+  };
+
+  MultiplayerSession.prototype._handleFastPathReliableEvent = function (peerId, ev) {
+    if (!ev || typeof ev !== 'object') return;
+    var kind = String(ev.kind || ev.type || '').trim().toLowerCase();
+    var data = (ev.data && typeof ev.data === 'object') ? ev.data : {};
+    var peer = this._peers.get(peerId);
+    var senderName = cleanStr(data.senderName || data.name || data.fromName || (peer && peer.name), 'Player', 32);
+
+    if (kind === 'block') {
+      if (!isValidBlockEdit(data.x, data.y, data.z, data.id)) return;
+      var dim = normalizeDim(data.dim || data.dimension);
+      var ix = data.x | 0;
+      var iy = data.y | 0;
+      var iz = data.z | 0;
+      var bid = data.id | 0;
+      var meta = Number.isFinite(Number(data.meta)) ? ((Number(data.meta) | 0) & 255) : 0;
+      this._recordP2PBlockApplied(dim, ix, iy, iz, bid, meta, peerId);
+      this._emit('blockEdit', {
+        dim: dim,
+        dimension: dim,
+        x: ix,
+        y: iy,
+        z: iz,
+        id: bid,
+        meta: meta,
+        from: peerId,
+        eid: ev.eid || '',
+        transport: 'p2p'
+      });
+      return;
+    }
+
+    if (kind === 'chat') {
+      if (isSenderBlocked(senderName, data.userId)) return;
+      var filtered = filterChatText(data.text || '');
+      if (!filtered.ok || !filtered.text) return;
+      this._emit('chat', {
+        peerId: peerId,
+        playerId: peerId,
+        name: senderName,
+        text: filtered.text,
+        ts: data.ts || ev.ts || nowMs(),
+        eid: ev.eid || '',
+        transport: 'p2p'
+      });
+      return;
+    }
+
+    if (kind === 'dm') {
+      if (isSenderBlocked(senderName, data.userId)) return;
+      var dmFiltered = filterChatText(data.text || '');
+      if (!dmFiltered.ok || !dmFiltered.text) return;
+      this._emit('dm', {
+        id: data.id || ev.eid || ('dm_' + nowMs()),
+        from: senderName,
+        name: senderName,
+        fromPeerId: peerId,
+        fromName: senderName,
+        toPeerId: ev.to || this._playerId,
+        text: dmFiltered.text,
+        body: dmFiltered.text,
+        ts: data.ts || ev.ts || nowMs(),
+        transport: 'p2p'
+      });
+      return;
+    }
+
+    if (kind === 'emote') {
+      var emId = cleanStr(data.emoteId || data.emote, '', 32);
+      if (peer && emId) {
+        peer.emote = emId;
+        peer.emoteUntil = nowMs() + 3000;
+      }
+      if (emId) {
+        this._emit('emote', { peerId: peerId, playerId: peerId, emoteId: emId, name: senderName });
+      }
+      return;
+    }
+
+    if (kind === 'combat') {
+      this._emit('combat', {
+        fromPeerId: peerId,
+        attackerId: data.attackerId || peerId,
+        attackerName: cleanStr(data.attackerName || senderName, 'Player', 32),
+        targetId: data.targetId || '',
+        damage: Number(data.damage) || 0,
+        knockback: data.knockback || null,
+        weapon: data.weapon || '',
+        source: data.source || 'player',
+        isArrow: Boolean(data.isArrow),
+        isAxe: Boolean(data.isAxe),
+        fireAspect: Number(data.fireAspect) || 0,
+        attackerPos: data.attackerPos || null,
+        eid: ev.eid || '',
+        transport: 'p2p'
+      });
+      return;
+    }
+
+    if (kind === 'mob_hit' || kind === 'mob_interact') {
+      var intentObj = Object.assign({ type: kind }, data);
+      this._emit('entityIntent', {
+        peerId: peerId,
+        type: kind,
+        intent: intentObj,
+        transport: 'p2p'
+      });
+      return;
+    }
+
+    if (kind === 'pvp_toggle' || kind === 'settings_updated') {
+      if (typeof data.pvpEnabled === 'boolean' && data.pvpEnabled !== this._pvpEnabled) {
+        this._pvpEnabled = data.pvpEnabled;
+        if (this._worldOptions && typeof this._worldOptions === 'object') this._worldOptions.pvp = this._pvpEnabled;
+        this._emit('settingsChange', {
+          pvpEnabled: this._pvpEnabled,
+          roomCode: this._roomCode,
+          from: peerId
+        });
+        this._emit('statusChange', this.getStatus());
+      }
+      return;
+    }
+
+    if (
+      kind === 'clock_sync' || kind === 'world_clock' ||
+      kind === 'sleep_state' || kind === 'sleep_skip' ||
+      kind === 'block_entity_update' || kind === 'block_entity' || kind === 'be_sync' ||
+      kind === 'drop_spawn' || kind === 'drop_pickup' || kind === 'drop_claim' || kind === 'drop_despawn'
+    ) {
+      var normCoopType = kind === 'be_sync' ? 'block_entity_update'
+        : (kind === 'world_clock' ? 'clock_sync'
+          : (kind === 'drop_claim' ? 'drop_pickup' : kind));
+      var coopEv = {
+        type: normCoopType,
+        senderId: peerId,
+        peerId: peerId,
+        senderName: senderName,
+        payload: data,
+        eid: ev.eid || '',
+        createdAt: ev.ts || nowMs(),
+        transport: 'p2p'
+      };
+      this._emit('coopEvent', coopEv);
+      if (normCoopType === 'block_entity_update' || normCoopType === 'block_entity') {
+        this._emit('blockEntity', coopEv);
+      }
+      return;
+    }
+
+    if (kind === 'minigame') {
+      var sub = data.subType || data.action || '';
+      var subPayload = data.data || data;
+      if (sub === 'mob_snapshot' || sub === 'mob_snap') {
+        this._emit('mobSnapshot', { peerId: peerId, snap: subPayload, transport: 'p2p' });
+      } else if (sub === 'mob_hit' || sub === 'mob_interact') {
+        this._emit('entityIntent', { peerId: peerId, type: sub, intent: Object.assign({ type: sub }, subPayload), transport: 'p2p' });
+      }
+      this._emit('minigame', { peerId: peerId, subType: sub, payload: subPayload, transport: 'p2p' });
     }
   };
 
@@ -429,6 +771,70 @@
     window.addEventListener('beforeunload', function () {
       sendLeaveBeacon();
     });
+
+    window.addEventListener('offline', function () {
+      if (self._connected && self._mode === 'online') {
+        self._setConnectionState('reconnecting', { reason: 'offline' });
+      }
+    });
+
+    window.addEventListener('online', function () {
+      if (self._connected && self._mode === 'online') {
+        self.triggerReconnect('online');
+      }
+    });
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && self._connected && self._mode === 'online') {
+          self.triggerReconnect('visibility');
+        }
+      });
+    }
+  };
+
+  MultiplayerSession.prototype._setConnectionState = function (nextState, info) {
+    var normalized = (nextState === 'connected' || nextState === 'reconnecting') ? nextState : 'disconnected';
+    var prev = this._connectionState;
+    this._connectionState = normalized;
+    if (normalized === 'reconnecting') {
+      this._statusText = 'reconnecting';
+    } else if (normalized === 'connected' && this._connected) {
+      this._statusText = this._mode === 'local'
+        ? (this._isHost ? 'hosting_local' : 'connected_local')
+        : (this._isHost ? 'hosting' : 'connected');
+    }
+    if (prev !== normalized || (info && info.forceEmit)) {
+      this._emit('connectionStateChange', {
+        state: normalized,
+        previousState: prev,
+        attempts: this._reconnectAttempts,
+        maxAttempts: this._maxReconnectAttempts,
+        roomCode: this._roomCode,
+        reason: (info && info.reason) || '',
+        error: this._lastError || ''
+      });
+      this._emit('statusChange', this.getStatus());
+    }
+  };
+
+  MultiplayerSession.prototype.triggerReconnect = function (reason) {
+    if (!this._connected || this._mode !== 'online' || !this._roomCode) return false;
+    this._backoffMs = 0;
+    if (this._syncTimer !== null) {
+      clearTimeout(this._syncTimer);
+      this._syncTimer = null;
+    }
+    if (this._flushTimer !== null) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+    }
+    if (this._syncInFlight || this._rejoinInFlight) {
+      this._flushQueued = true;
+      return true;
+    }
+    this._syncTick();
+    return true;
   };
 
   // ===========================================================================
@@ -543,6 +949,14 @@
     else if (typeof room.dayTime === 'number' && isFinite(room.dayTime)) this._worldTime = room.dayTime;
     if (typeof room.dayCount === 'number' && isFinite(room.dayCount)) this._dayCount = room.dayCount;
     if (room.weather) this._weather = String(room.weather);
+    var nextPvp = null;
+    if (typeof room.pvpEnabled === 'boolean') nextPvp = room.pvpEnabled;
+    else if (room.worldOptions && typeof room.worldOptions.pvp === 'boolean') nextPvp = room.worldOptions.pvp;
+    if (nextPvp !== null && nextPvp !== this._pvpEnabled) {
+      this._pvpEnabled = nextPvp;
+      if (this._worldOptions && typeof this._worldOptions === 'object') this._worldOptions.pvp = nextPvp;
+      this._emit('settingsChange', { pvpEnabled: this._pvpEnabled, roomCode: this._roomCode });
+    }
     if (typeof room.maxPlayers === 'number' && isFinite(room.maxPlayers)) this._maxPlayers = room.maxPlayers;
     if (typeof room.seq === 'number' && room.seq > this._seq) this._seq = room.seq;
   };
@@ -594,6 +1008,14 @@
           anim: p.anim || 'idle',
           heldItem: p.heldItem || '',
           heldBlockId: Number(p.heldItem) || 0,
+          offhand: p.offhand || '',
+          offhandItem: p.offhand ? { id: Number(p.offhand) || 0, name: String(p.offhand) } : null,
+          hp: typeof p.hp === 'number' ? p.hp : 20,
+          hurt: 0,
+          hurtFlash: 0,
+          burning: false,
+          gamemode: p.gamemode || 'survival',
+          isBlocking: false,
           swinging: Boolean(p.swinging),
           swingProgress: p.swinging ? 0.5 : 0,
           sneaking: Boolean(p.sneaking),
@@ -602,51 +1024,62 @@
           emote: '',
           emoteUntil: 0,
           joinedAt: Number(p.joinedAt) || now,
-          lastUpdateAt: now
+          lastUpdateAt: now,
+          lastFastTransformAt: 0
         };
         this._peers.set(pid, existing);
         changed = true;
         this._emit('peerChange', { type: 'join', peerId: pid, playerId: pid, name: existing.name, peer: existing, status: this.getStatus() });
       } else {
-        // Compute velocity estimate if server velocity is zero and position moved
-        var dtSec = Math.max(0.05, Math.min(1.0, (now - existing.lastUpdateAt) / 1000));
-        var dx = tx - existing.targetX;
-        var dy = ty - existing.targetY;
-        var dz = tz - existing.targetZ;
-        var distSq = dx * dx + dy * dy + dz * dz;
+        var p2pFresh = Boolean(
+          this._fastPath &&
+          this._fastPath.isPeerOpen(pid) &&
+          existing.lastFastTransformAt &&
+          (now - existing.lastFastTransformAt) < 2000
+        );
 
         existing.name = cleanStr(p.name, existing.name, 32);
         existing.role = p.role || existing.role;
         existing.userId = p.userId || existing.userId;
-        var prevDim = existing.dimension;
-        existing.dimension = normalizeDim(p.dimension);
         var skinChanged = existing.skin !== cleanSkin || JSON.stringify(existing.cosmetics) !== JSON.stringify(cleanCos);
         existing.skin = cleanSkin;
         existing.cosmetics = cleanCos;
 
-        // Teleport snap on dimension switch or >16 block jump
-        if (prevDim !== existing.dimension || distSq > 256) {
-          existing.x = tx;
-          existing.y = ty;
-          existing.z = tz;
-          existing.yaw = tyaw;
-          existing.pitch = tpitch;
+        // Avoid overwriting fresh 25Hz P2P UDP transforms with slower HTTP snapshots
+        if (!p2pFresh) {
+          var dtSec = Math.max(0.05, Math.min(1.0, (now - existing.lastUpdateAt) / 1000));
+          var dx = tx - existing.targetX;
+          var dy = ty - existing.targetY;
+          var dz = tz - existing.targetZ;
+          var distSq = dx * dx + dy * dy + dz * dz;
+
+          var prevDim = existing.dimension;
+          existing.dimension = normalizeDim(p.dimension);
+
+          // Teleport snap on dimension switch or >16 block jump
+          if (prevDim !== existing.dimension || distSq > 256) {
+            existing.x = tx;
+            existing.y = ty;
+            existing.z = tz;
+            existing.yaw = tyaw;
+            existing.pitch = tpitch;
+          }
+          existing.targetX = tx;
+          existing.targetY = ty;
+          existing.targetZ = tz;
+          existing.targetYaw = tyaw;
+          existing.targetPitch = tpitch;
+          existing.vx = (tvx !== 0 || tvy !== 0 || tvz !== 0) ? tvx : (dx / dtSec);
+          existing.vy = (tvx !== 0 || tvy !== 0 || tvz !== 0) ? tvy : (dy / dtSec);
+          existing.vz = (tvx !== 0 || tvy !== 0 || tvz !== 0) ? tvz : (dz / dtSec);
+          existing.anim = p.anim || 'idle';
+          existing.heldItem = p.heldItem || '';
+          existing.heldBlockId = Number(p.heldItem) || 0;
+          existing.swinging = Boolean(p.swinging);
+          existing.sneaking = Boolean(p.sneaking);
+          existing.sprinting = p.anim === 'sprint';
+          existing.lastUpdateAt = now;
         }
-        existing.targetX = tx;
-        existing.targetY = ty;
-        existing.targetZ = tz;
-        existing.targetYaw = tyaw;
-        existing.targetPitch = tpitch;
-        existing.vx = (tvx !== 0 || tvy !== 0 || tvz !== 0) ? tvx : (dx / dtSec);
-        existing.vy = (tvx !== 0 || tvy !== 0 || tvz !== 0) ? tvy : (dy / dtSec);
-        existing.vz = (tvx !== 0 || tvy !== 0 || tvz !== 0) ? tvz : (dz / dtSec);
-        existing.anim = p.anim || 'idle';
-        existing.heldItem = p.heldItem || '';
-        existing.heldBlockId = Number(p.heldItem) || 0;
-        existing.swinging = Boolean(p.swinging);
-        existing.sneaking = Boolean(p.sneaking);
-        existing.sprinting = p.anim === 'sprint';
-        existing.lastUpdateAt = now;
 
         if (skinChanged) {
           this._emit('cosmetics', { peerId: pid, playerId: pid, skin: cleanSkin, cosmetics: cleanCos });
@@ -671,6 +1104,13 @@
       });
     }
 
+    if (this._fastPath && this._mode === 'online') {
+      this._fastPath.syncPeers(Array.from(this._peers.keys()));
+      if (this._peers.size > 0 && this._fastPath.getStats().transport !== 'p2p') {
+        this._rescheduleAdaptiveIfLonger(SYNC_ACTIVE_MS);
+      }
+    }
+
     if (changed) {
       this._emit('statusChange', this.getStatus());
     }
@@ -686,14 +1126,20 @@
       if (b.updatedBy && b.updatedBy === this._playerId) continue;
       if (!isValidBlockEdit(b.x, b.y, b.z, b.id)) continue;
       var dim = normalizeDim(b.dim || b.dimension);
+      var ix = b.x | 0;
+      var iy = b.y | 0;
+      var iz = b.z | 0;
+      var bid = b.id | 0;
       var meta = Number.isFinite(Number(b.meta)) ? ((Number(b.meta) | 0) & 255) : 0;
+      // Skip duplicate apply when this exact edit already arrived over P2P ov-rel
+      if (this._wasRecentlyAppliedViaP2P(dim, ix, iy, iz, bid, meta, b.updatedBy || '')) continue;
       this._emit('blockEdit', {
         dim: dim,
         dimension: dim,
-        x: b.x | 0,
-        y: b.y | 0,
-        z: b.z | 0,
-        id: b.id | 0,
+        x: ix,
+        y: iy,
+        z: iz,
+        id: bid,
         meta: meta,
         seq: b.seq || 0,
         from: b.updatedBy || ''
@@ -718,6 +1164,13 @@
         return;
       }
 
+      if (ev.type === 'rtc_offer' || ev.type === 'rtc_answer' || ev.type === 'rtc_ice') {
+        if (!isInitialSnapshot && this._fastPath) {
+          this._fastPath.handleSignal(ev);
+        }
+        continue;
+      }
+
       if (ev.type === 'host_migrated') {
         if (payload.newHostId) {
           this._hostId = String(payload.newHostId);
@@ -735,9 +1188,28 @@
         continue;
       }
 
-      // Skip replaying our own emitted events (and skip historical emote/combat from initial snapshot)
+      if (ev.type === 'settings_updated') {
+        if (typeof payload.pvpEnabled === 'boolean' && payload.pvpEnabled !== this._pvpEnabled) {
+          this._pvpEnabled = payload.pvpEnabled;
+          if (this._worldOptions && typeof this._worldOptions === 'object') this._worldOptions.pvp = this._pvpEnabled;
+          this._emit('settingsChange', {
+            pvpEnabled: this._pvpEnabled,
+            roomCode: this._roomCode,
+            from: ev.senderId || ''
+          });
+          this._emit('statusChange', this.getStatus());
+        }
+        continue;
+      }
+
+      // Skip replaying our own emitted events (and skip historical non-chat events from initial snapshot)
       if (ev.senderId && ev.senderId === this._playerId) continue;
       if (isInitialSnapshot && ev.type !== 'chat') continue;
+
+      // Deduplicate reliable events already delivered via P2P ov-rel
+      if (payload.eid && this._fastPath && this._fastPath.checkAndMark(payload.eid)) {
+        continue;
+      }
 
       if (ev.type === 'chat') {
         if (isSenderBlocked(ev.senderName, payload.userId)) continue;
@@ -778,38 +1250,105 @@
           this._emit('emote', { peerId: ev.senderId, playerId: ev.senderId, emoteId: emId, name: ev.senderName });
         }
       } else if (ev.type === 'minigame') {
+        var subType = payload.subType || payload.action || '';
+        var subData = payload.data || payload;
+        if (subType === 'mob_snapshot' || subType === 'mob_snap') {
+          this._emit('mobSnapshot', { peerId: ev.senderId, snap: subData });
+        } else if (subType === 'mob_hit' || subType === 'mob_interact') {
+          this._emit('entityIntent', { peerId: ev.senderId, type: subType, intent: Object.assign({ type: subType }, subData) });
+        }
         this._emit('minigame', {
           peerId: ev.senderId,
-          subType: payload.subType || payload.action || '',
-          payload: payload.data || payload
+          subType: subType,
+          payload: subData
         });
       } else if (ev.type === 'combat') {
         this._emit('combat', {
           fromPeerId: ev.senderId,
+          attackerId: payload.attackerId || ev.senderId || '',
+          attackerName: cleanStr(payload.attackerName || ev.senderName, 'Player', 32),
           targetId: payload.targetId || '',
           damage: Number(payload.damage) || 0,
-          knockback: payload.knockback || null
+          knockback: payload.knockback || null,
+          weapon: payload.weapon || '',
+          source: payload.source || 'player',
+          isArrow: Boolean(payload.isArrow),
+          isAxe: Boolean(payload.isAxe),
+          fireAspect: Number(payload.fireAspect) || 0,
+          attackerPos: payload.attackerPos || null
         });
+      } else if (ev.type === 'mob_snap') {
+        this._emit('mobSnapshot', { peerId: ev.senderId, snap: payload, seq: evSeq });
+      } else if (ev.type === 'mob_hit' || ev.type === 'mob_interact') {
+        this._emit('entityIntent', {
+          peerId: ev.senderId,
+          type: ev.type,
+          intent: Object.assign({ type: ev.type }, payload)
+        });
+      } else if (
+        ev.type === 'clock_sync' || ev.type === 'world_clock' ||
+        ev.type === 'sleep_state' || ev.type === 'sleep_skip' ||
+        ev.type === 'block_entity_update' || ev.type === 'block_entity' ||
+        ev.type === 'drop_spawn' || ev.type === 'drop_pickup' || ev.type === 'drop_claim' || ev.type === 'drop_despawn'
+      ) {
+        var normType = ev.type === 'world_clock' ? 'clock_sync'
+          : (ev.type === 'drop_claim' ? 'drop_pickup' : ev.type);
+        var coopEv = {
+          type: normType,
+          senderId: ev.senderId || '',
+          peerId: ev.senderId || '',
+          senderName: ev.senderName || '',
+          payload: payload,
+          seq: evSeq,
+          createdAt: ev.createdAt || nowMs()
+        };
+        this._emit('coopEvent', coopEv);
+        if (normType === 'block_entity_update' || normType === 'block_entity') {
+          this._emit('blockEntity', coopEv);
+        }
       }
     }
   };
 
-  MultiplayerSession.prototype._handleRemoteRoomClosed = function (reason) {
+  MultiplayerSession.prototype._handleRemoteRoomClosed = function (reason, customMessage) {
     if (!this._connected) return;
     var closedCode = this._roomCode;
     var closedName = this._worldName;
+    var finalReason = reason || 'host_closed';
+    var msg = customMessage || (
+      finalReason === 'unreachable'
+        ? 'Connection lost — room could not be reached.'
+        : (finalReason === 'room_expired' ? 'This room has expired.' : 'The host closed the room.')
+    );
     this._cancelTimers();
+    if (this._fastPath) {
+      try { this._fastPath.destroy(); } catch (_) {}
+      this._fastPath = null;
+    }
     this._connected = false;
     this._mode = 'offline';
-    this._statusText = 'closed';
+    this._statusText = finalReason === 'unreachable' ? 'disconnected' : 'closed';
     this._peers.clear();
+    this._setConnectionState('disconnected', { reason: finalReason });
     this._emit('roomClosed', {
       code: closedCode,
       worldName: closedName,
-      reason: reason || 'host_closed',
-      message: 'The host closed the room.'
+      reason: finalReason,
+      message: msg
     });
     this._emit('statusChange', this.getStatus());
+  };
+
+  MultiplayerSession.prototype._getAdaptiveSyncDelayMs = function () {
+    if (this._fastPath && typeof this._fastPath.getRecommendedHttpIntervalMs === 'function') {
+      return this._fastPath.getRecommendedHttpIntervalMs({
+        remotePeerCount: this._peers.size,
+        hasPendingSignals: this._pendingSignals.length > 0,
+        hasPendingDurableWrites: this._pendingBlocks.length > 0 || this._pendingEvents.length > 0,
+        hasPendingUnconnectedEvents: this._pendingUnconnectedEvents > 0
+      });
+    }
+    return this._peers.size > 0 ? SYNC_ACTIVE_MS : SYNC_IDLE_MS;
   };
 
   MultiplayerSession.prototype._scheduleSync = function (delayMs) {
@@ -817,18 +1356,34 @@
     if (this._syncTimer !== null) {
       clearTimeout(this._syncTimer);
       this._syncTimer = null;
+      this._syncTimerTargetAt = 0;
     }
     var baseDelay = (typeof delayMs === 'number' && delayMs >= 0)
       ? delayMs
-      : (this._peers.size > 0 ? SYNC_ACTIVE_MS : SYNC_IDLE_MS);
+      : this._getAdaptiveSyncDelayMs();
     var wait = Math.max(baseDelay, this._backoffMs || 0);
+    if (wait >= SYNC_ACTIVE_MS) {
+      this._currentSyncIntervalMs = wait;
+    }
     var self = this;
     var epoch = this._sessionEpoch;
+    this._syncTimerTargetAt = nowMs() + wait;
     this._syncTimer = setTimeout(function () {
       self._syncTimer = null;
+      self._syncTimerTargetAt = 0;
       if (epoch !== self._sessionEpoch || !self._connected || self._mode !== 'online') return;
       self._syncTick();
     }, wait);
+  };
+
+  MultiplayerSession.prototype._rescheduleAdaptiveIfLonger = function (maxDelayMs) {
+    if (!this._connected || this._mode !== 'online') return;
+    if (this._syncInFlight) return;
+    var cap = Math.max(FLUSH_COALESCE_MS, Number(maxDelayMs) || 750);
+    var remaining = this._syncTimerTargetAt ? (this._syncTimerTargetAt - nowMs()) : Infinity;
+    if (this._syncTimer === null || remaining > cap) {
+      this._scheduleSync(cap);
+    }
   };
 
   MultiplayerSession.prototype._requestFlush = function () {
@@ -846,6 +1401,7 @@
       if (self._syncTimer !== null) {
         clearTimeout(self._syncTimer);
         self._syncTimer = null;
+        self._syncTimerTargetAt = 0;
       }
       self._syncTick();
     }, FLUSH_COALESCE_MS);
@@ -862,7 +1418,12 @@
     this._flushQueued = false;
     var epoch = this._sessionEpoch;
 
-    // Drain up to 64 queued block edits and 20 events for this tick
+    // Flush any buffered ICE candidates before draining outbound signaling queue
+    if (this._fastPath && typeof this._fastPath.flushSignals === 'function') {
+      try { this._fastPath.flushSignals(); } catch (_) {}
+    }
+
+    // Drain up to 64 queued block edits and 20 events (prioritizing WebRTC signaling)
     var blockBatch = this._pendingBlocks.splice(0, 64);
     if (blockBatch.length > 0) {
       for (var i = 0; i < blockBatch.length; i++) {
@@ -870,7 +1431,10 @@
         delete this._pendingBlockKeys[bk];
       }
     }
-    var eventBatch = this._pendingEvents.splice(0, 20);
+    var signalBatch = this._pendingSignals.splice(0, 16);
+    var regularBatch = this._pendingEvents.splice(0, Math.max(0, 20 - signalBatch.length));
+    var eventBatch = signalBatch.length > 0 ? signalBatch.concat(regularBatch) : regularBatch;
+    this._pendingUnconnectedEvents = 0;
 
     var payload = {
       action: 'sync',
@@ -923,16 +1487,19 @@
 
       if (res.status === 429) {
         // Honor Retry-After or exponential backoff — NEVER false-disconnect!
-        if (blockBatch.length > 0) self._requeueFront(blockBatch, eventBatch);
-        else if (eventBatch.length > 0) self._requeueFront([], eventBatch);
-        self._backoffMs = res.retryAfterMs || (self._backoffMs ? Math.min(BACKOFF_MAX_MS, self._backoffMs * 2) : BACKOFF_INITIAL_MS);
+        if (blockBatch.length > 0 || regularBatch.length > 0 || signalBatch.length > 0) {
+          self._requeueFront(blockBatch, regularBatch, signalBatch);
+        }
+        self._backoffMs = res.retryAfterMs || (self._backoffMs ? Math.min(self._backoffMaxMs, self._backoffMs * 2) : self._backoffInitialMs);
+        self._lastError = (res.data && res.data.error) || 'Rate limited — retrying';
+        self._setConnectionState('reconnecting', { reason: 'rate_limited' });
         self._scheduleSync(self._backoffMs);
         return null;
       }
 
       if (!res.ok) {
-        if (blockBatch.length > 0 || eventBatch.length > 0) {
-          self._requeueFront(blockBatch, eventBatch);
+        if (blockBatch.length > 0 || regularBatch.length > 0 || signalBatch.length > 0) {
+          self._requeueFront(blockBatch, regularBatch, signalBatch);
         }
         if (res.status === 410 || (res.data && res.data.code === 'ROOM_CLOSED')) {
           self._handleRemoteRoomClosed('host_closed');
@@ -942,16 +1509,31 @@
           self._handleRemoteRoomClosed('room_expired');
           return null;
         }
-        // Transient 5xx / network error: back off smoothly without kicking
-        self._backoffMs = self._backoffMs ? Math.min(BACKOFF_MAX_MS, self._backoffMs * 2) : BACKOFF_INITIAL_MS;
+        if (res.status === 401 || (res.data && res.data.code === 'REJOIN_REQUIRED')) {
+          // Tab was backgrounded or player lease expired: silently rejoin same room code!
+          self._lastError = (res.data && res.data.error) || 'Session expired — rejoining';
+          return self._silentRejoin(epoch);
+        }
+        // Transient 5xx / network error: back off smoothly up to maxReconnectAttempts without kicking
+        self._reconnectAttempts += 1;
         self._lastError = (res.data && res.data.error) || ('HTTP ' + res.status);
+        if (self._reconnectAttempts > self._maxReconnectAttempts) {
+          self._handleRemoteRoomClosed('unreachable');
+          return null;
+        }
+        self._backoffMs = self._backoffMs ? Math.min(self._backoffMaxMs, self._backoffMs * 2) : self._backoffInitialMs;
+        self._setConnectionState('reconnecting', { reason: 'http_' + res.status });
         self._scheduleSync(self._backoffMs);
         return null;
       }
 
-      // Healthy response — reset backoff
+      // Healthy response — reset backoff & reconnect attempts
       self._backoffMs = 0;
+      self._reconnectAttempts = 0;
       self._lastError = '';
+      if (self._connectionState !== 'connected') {
+        self._setConnectionState('connected', { reason: 'recovered' });
+      }
       var d = res.data || {};
 
       if (d.closed || d.status === 'closed' || (d.room && d.room.status === 'closed')) {
@@ -971,12 +1553,19 @@
         self._processIncomingEvents(d.events, false);
       }
 
-      // If more edits arrived while sync was in-flight, flush promptly
+      // Adaptive next sync interval: immediate flush only for signals / HTTP-only peers;
+      // P2P-connected rooms throttle HTTP up to 2500ms (~750ms when durable writes are queued).
       if (self._connected && self._mode === 'online') {
-        if (self._flushQueued || self._pendingBlocks.length > 0 || self._pendingEvents.length > 0) {
+        var nextDelay = self._getAdaptiveSyncDelayMs();
+        self._currentSyncIntervalMs = nextDelay;
+        if (
+          self._pendingSignals.length > 0 ||
+          self._pendingUnconnectedEvents > 0 ||
+          (self._flushQueued && nextDelay <= 200)
+        ) {
           self._scheduleSync(FLUSH_COALESCE_MS);
         } else {
-          self._scheduleSync();
+          self._scheduleSync(nextDelay);
         }
       }
       return d;
@@ -985,11 +1574,17 @@
       self._syncInFlight = false;
       self._abortController = null;
       if (err && err.name === 'AbortError') return null;
-      if (blockBatch.length > 0 || eventBatch.length > 0) {
-        self._requeueFront(blockBatch, eventBatch);
+      if (blockBatch.length > 0 || regularBatch.length > 0 || signalBatch.length > 0) {
+        self._requeueFront(blockBatch, regularBatch, signalBatch);
       }
-      self._backoffMs = self._backoffMs ? Math.min(BACKOFF_MAX_MS, self._backoffMs * 2) : BACKOFF_INITIAL_MS;
+      self._reconnectAttempts += 1;
       self._lastError = err && err.message ? err.message : 'Network error';
+      if (self._reconnectAttempts > self._maxReconnectAttempts) {
+        self._handleRemoteRoomClosed('unreachable');
+        return null;
+      }
+      self._backoffMs = self._backoffMs ? Math.min(self._backoffMaxMs, self._backoffMs * 2) : self._backoffInitialMs;
+      self._setConnectionState('reconnecting', { reason: 'network_error' });
       if (self._connected && self._mode === 'online') {
         self._scheduleSync(self._backoffMs);
       }
@@ -997,7 +1592,91 @@
     });
   };
 
-  MultiplayerSession.prototype._requeueFront = function (blocks, events) {
+  MultiplayerSession.prototype._silentRejoin = function (epoch) {
+    if (!this._connected || this._mode !== 'online' || !this._roomCode) return Promise.resolve(null);
+    if (this._rejoinInFlight) return Promise.resolve(null);
+    this._rejoinInFlight = true;
+    this._setConnectionState('reconnecting', { reason: 'rejoin' });
+
+    var self = this;
+    var url = this._apiBase + '/' + encodeURIComponent(this._roomCode);
+    var prevSeq = this._seq;
+    var reqBody = {
+      action: 'join',
+      playerId: this._playerId,
+      name: this._playerName,
+      playerName: this._playerName,
+      skin: this._skin,
+      cosmetics: this._cosmetics
+    };
+
+    return this._httpJson(url, 'POST', reqBody).then(function (res) {
+      self._rejoinInFlight = false;
+      if (epoch !== self._sessionEpoch || !self._connected || self._mode !== 'online') return null;
+
+      if (res.status === 410 || (res.data && res.data.code === 'ROOM_CLOSED')) {
+        self._handleRemoteRoomClosed('host_closed');
+        return null;
+      }
+      if (res.status === 404) {
+        self._handleRemoteRoomClosed('room_expired');
+        return null;
+      }
+      if (!res.ok) {
+        self._reconnectAttempts += 1;
+        self._lastError = (res.data && res.data.error) || ('Rejoin HTTP ' + res.status);
+        if (self._reconnectAttempts > self._maxReconnectAttempts) {
+          self._handleRemoteRoomClosed('unreachable');
+          return null;
+        }
+        self._backoffMs = res.retryAfterMs || (self._backoffMs ? Math.min(self._backoffMaxMs, self._backoffMs * 2) : self._backoffInitialMs);
+        self._setConnectionState('reconnecting', { reason: 'rejoin_retry' });
+        self._scheduleSync(self._backoffMs);
+        return null;
+      }
+
+      var d = res.data || {};
+      if (d.roomToken || d.peerToken) self._roomToken = String(d.roomToken || d.peerToken);
+      if (typeof d.isHost === 'boolean') self._isHost = d.isHost;
+      if (typeof d.isOwner === 'boolean') self._isOwner = d.isOwner;
+      if (d.room) self._applyRoomMetadata(d.room);
+      if (Array.isArray(d.players)) self._reconcilePeers(d.players);
+      if (Array.isArray(d.blocks) && d.blocks.length > 0) {
+        var missed = [];
+        for (var i = 0; i < d.blocks.length; i++) {
+          var b = d.blocks[i];
+          if (b && (!b.seq || b.seq > prevSeq)) missed.push(b);
+        }
+        if (missed.length > 0) self._processIncomingBlockEdits(missed);
+      }
+      if (Array.isArray(d.events) && d.events.length > 0) {
+        self._processIncomingEvents(d.events, false);
+      }
+      if (typeof d.seq === 'number' && d.seq > self._seq) self._seq = d.seq;
+
+      self._backoffMs = 0;
+      self._reconnectAttempts = 0;
+      self._lastError = '';
+      self._setConnectionState('connected', { reason: 'rejoined' });
+      self._scheduleSync(FLUSH_COALESCE_MS);
+      return d;
+    }).catch(function (err) {
+      self._rejoinInFlight = false;
+      if (epoch !== self._sessionEpoch || !self._connected || self._mode !== 'online') return null;
+      self._reconnectAttempts += 1;
+      self._lastError = err && err.message ? err.message : 'Rejoin network error';
+      if (self._reconnectAttempts > self._maxReconnectAttempts) {
+        self._handleRemoteRoomClosed('unreachable');
+        return null;
+      }
+      self._backoffMs = self._backoffMs ? Math.min(self._backoffMaxMs, self._backoffMs * 2) : self._backoffInitialMs;
+      self._setConnectionState('reconnecting', { reason: 'rejoin_error' });
+      self._scheduleSync(self._backoffMs);
+      return null;
+    });
+  };
+
+  MultiplayerSession.prototype._requeueFront = function (blocks, events, signals) {
     if (Array.isArray(blocks) && blocks.length > 0) {
       for (var i = blocks.length - 1; i >= 0; i--) {
         var b = blocks[i];
@@ -1010,6 +1689,9 @@
     }
     if (Array.isArray(events) && events.length > 0) {
       this._pendingEvents = events.concat(this._pendingEvents).slice(0, 64);
+    }
+    if (Array.isArray(signals) && signals.length > 0) {
+      this._pendingSignals = signals.concat(this._pendingSignals).slice(0, 32);
     }
   };
 
@@ -1053,6 +1735,16 @@
       : (ws && Array.isArray(ws.initialBlocks)
         ? ws.initialBlocks
         : (ws && Array.isArray(ws.blockDiffs) ? ws.blockDiffs : []));
+    var initialBlockEntities = Array.isArray(opts.initialBlockEntities)
+      ? opts.initialBlockEntities
+      : (ws && Array.isArray(ws.blockEntities) ? ws.blockEntities : []);
+
+    var pvpEnabled = opts.pvpEnabled !== undefined
+      ? Boolean(opts.pvpEnabled)
+      : (opts.pvp !== undefined
+        ? Boolean(opts.pvp)
+        : (worldOptions.pvp !== undefined ? Boolean(worldOptions.pvp) : true));
+    worldOptions.pvp = pvpEnabled;
 
     var reqBody = {
       hostName: playerName,
@@ -1069,13 +1761,15 @@
       worldFingerprint: worldFingerprint,
       visibility: visibility,
       isPublic: visibility === 'public',
+      pvpEnabled: pvpEnabled,
       maxPlayers: Number(opts.maxPlayers) || 8,
       skin: skin,
       cosmetics: cosmetics,
       worldTime: (ws && typeof ws.dayTime === 'number') ? ws.dayTime : (typeof opts.worldTime === 'number' ? opts.worldTime : 0.14),
       dayCount: (ws && typeof ws.dayCount === 'number') ? ws.dayCount : (typeof opts.dayCount === 'number' ? opts.dayCount : 1),
       weather: (ws && ws.weather) || opts.weather || 'clear',
-      initialBlocks: initialBlocks
+      initialBlocks: initialBlocks,
+      initialBlockEntities: initialBlockEntities
     };
 
     var epoch = this._sessionEpoch;
@@ -1100,6 +1794,7 @@
       self._cosmetics = cosmetics;
       self._isHost = true;
       self._isOwner = true;
+      self._pvpEnabled = typeof d.pvpEnabled === 'boolean' ? d.pvpEnabled : pvpEnabled;
       self._seq = Number(d.seq) || 0;
       if (d.room) self._applyRoomMetadata(d.room);
       else {
@@ -1115,6 +1810,8 @@
         self._spawn = spawn;
       }
 
+      self._initFastPath();
+      self._setConnectionState('connected', { reason: 'hosted' });
       self._scheduleSync();
       self._emit('statusChange', self.getStatus());
 
@@ -1128,10 +1825,12 @@
         hostToken: self._roomToken,
         isHost: true,
         isOwner: true,
+        pvpEnabled: self._pvpEnabled,
         seq: self._seq,
         room: d.room || self.getStatus(),
         players: d.players || [],
         blocks: d.blocks || [],
+        blockEntities: Array.isArray(d.blockEntities) ? d.blockEntities : [],
         url: d.url || ('/?room=' + encodeURIComponent(self._roomCode))
       };
     }).catch(function (err) {
@@ -1205,11 +1904,14 @@
         self._cosmetics = cosmetics;
         self._isHost = Boolean(d.isHost);
         self._isOwner = Boolean(d.isOwner);
+        if (typeof d.pvpEnabled === 'boolean') self._pvpEnabled = d.pvpEnabled;
         self._statusText = self._isHost ? 'hosting' : 'connected';
         self._seq = Number(d.seq) || 0;
         if (d.room) self._applyRoomMetadata(d.room);
         if (Array.isArray(d.players)) self._reconcilePeers(d.players);
         if (Array.isArray(d.events)) self._processIncomingEvents(d.events, true);
+
+        var blockEntities = Array.isArray(d.blockEntities) ? d.blockEntities : [];
 
         // Build canonical welcome object (also emitted to onWelcome subscribers)
         var welcome = {
@@ -1231,12 +1933,16 @@
           worldTime: self._worldTime,
           dayCount: self._dayCount,
           weather: self._weather,
+          pvpEnabled: self._pvpEnabled,
           blocks: blocks,
+          blockEntities: blockEntities,
           seq: self._seq,
           room: d.room || self.getStatus(),
           players: d.players || []
         };
 
+        self._initFastPath();
+        self._setConnectionState('connected', { reason: 'joined' });
         self._scheduleSync();
         self._emit('statusChange', self.getStatus());
         self._emit('welcome', welcome);
@@ -1250,10 +1956,12 @@
           roomToken: self._roomToken,
           isHost: self._isHost,
           isOwner: self._isOwner,
+          pvpEnabled: self._pvpEnabled,
           seq: self._seq,
           room: welcome.room,
           players: welcome.players,
           blocks: blocks,
+          blockEntities: blockEntities,
           events: d.events || [],
           welcome: welcome
         };
@@ -1301,8 +2009,20 @@
       this._bc = null;
     }
 
+    var wasConnected = this._connected || this._connectionState !== 'disconnected';
     this._cancelTimers();
     this._resetState();
+    if (wasConnected) {
+      this._emit('connectionStateChange', {
+        state: 'disconnected',
+        previousState: 'connected',
+        attempts: 0,
+        maxAttempts: this._maxReconnectAttempts,
+        roomCode: code,
+        reason: 'left',
+        error: ''
+      });
+    }
     this._emit('statusChange', this.getStatus());
 
     if (wasOnline) {
@@ -1333,6 +2053,15 @@
     if (isCurrent) {
       this._cancelTimers();
       this._resetState();
+      this._emit('connectionStateChange', {
+        state: 'disconnected',
+        previousState: 'connected',
+        attempts: 0,
+        maxAttempts: this._maxReconnectAttempts,
+        roomCode: code,
+        reason: 'closed',
+        error: ''
+      });
       this._emit('statusChange', this.getStatus());
     }
 
@@ -1479,6 +2208,45 @@
           body: dmf.text,
           ts: msg.ts || nowMs()
         });
+      } else if (msg.type === 'settings') {
+        if (typeof msg.pvpEnabled === 'boolean' && msg.pvpEnabled !== self._pvpEnabled) {
+          self._pvpEnabled = msg.pvpEnabled;
+          self._emit('settingsChange', { pvpEnabled: self._pvpEnabled, roomCode: self._roomCode, from: msg.from });
+          self._emit('statusChange', self.getStatus());
+        }
+      } else if (msg.type === 'coop' && msg.coopType) {
+        var localCoopEv = {
+          type: msg.coopType,
+          senderId: msg.from || '',
+          peerId: msg.from || '',
+          senderName: cleanStr(msg.name, 'Player', 32),
+          payload: (msg.payload && typeof msg.payload === 'object') ? msg.payload : {},
+          createdAt: msg.ts || nowMs()
+        };
+        self._emit('coopEvent', localCoopEv);
+        if (msg.coopType === 'block_entity_update' || msg.coopType === 'block_entity') {
+          self._emit('blockEntity', localCoopEv);
+        }
+      } else if (msg.type === 'combat' && msg.payload) {
+        var cPay = msg.payload;
+        self._emit('combat', {
+          fromPeerId: msg.from || '',
+          attackerId: cPay.attackerId || msg.from || '',
+          attackerName: cleanStr(cPay.attackerName || msg.name, 'Player', 32),
+          targetId: cPay.targetId || '',
+          damage: Number(cPay.damage) || 0,
+          knockback: cPay.knockback || null,
+          weapon: cPay.weapon || '',
+          source: cPay.source || 'player',
+          isArrow: Boolean(cPay.isArrow),
+          isAxe: Boolean(cPay.isAxe),
+          fireAspect: Number(cPay.fireAspect) || 0,
+          attackerPos: cPay.attackerPos || null
+        });
+      } else if (msg.type === 'mob_snap' && msg.snap) {
+        self._emit('mobSnapshot', { peerId: msg.from || '', snap: msg.snap });
+      } else if (msg.type === 'entity_intent' && msg.intent) {
+        self._emit('entityIntent', { peerId: msg.from || '', type: msg.intent.type || '', intent: msg.intent });
       } else if (msg.type === 'leave') {
         if (self._peers.has(msg.from)) {
           var leftPeer = self._peers.get(msg.from);
@@ -1566,6 +2334,7 @@
     }, 100);
 
     bc.postMessage({ type: 'hello', from: this._playerId, name: pName, role: 'host', skin: this._skin, dimension: this._dimension });
+    this._setConnectionState('connected', { reason: 'hosted_local' });
     this._emit('statusChange', this.getStatus());
     return { ok: true, mode: 'local', role: 'host', roomName: rName, peerId: this._playerId, playerId: this._playerId };
   };
@@ -1619,6 +2388,7 @@
     }, 100);
 
     bc.postMessage({ type: 'hello', from: this._playerId, name: pName, role: 'guest', skin: this._skin, dimension: this._dimension });
+    this._setConnectionState('connected', { reason: 'joined_local' });
     this._emit('statusChange', this.getStatus());
     return { ok: true, mode: 'local', role: 'guest', roomName: rName, peerId: this._playerId, playerId: this._playerId };
   };
@@ -1664,6 +2434,13 @@
     }
 
     var key = targetDim + ':' + ix + ':' + iy + ':' + iz;
+    if (this._recentP2PBlocks) this._recentP2PBlocks.delete(key);
+
+    // Send instantaneously over P2P ov-rel when peers are connected
+    var p2pRes = this._fastPath
+      ? this._fastPath.sendReliable('block', { dim: targetDim, x: ix, y: iy, z: iz, id: bid, meta: bMeta })
+      : { allDelivered: false, pendingPeers: ['http'] };
+
     var existing = this._pendingBlockKeys[key];
     if (existing) {
       existing.id = bid;
@@ -1673,7 +2450,16 @@
       this._pendingBlockKeys[key] = entry;
       this._pendingBlocks.push(entry);
     }
-    this._requestFlush();
+
+    // Always persist to MySQL; flush immediately if any peer lacks P2P, else batch at <=750ms
+    if (this._peers.size > 0 && p2pRes.pendingPeers.length === 0) {
+      this._rescheduleAdaptiveIfLonger(750);
+    } else {
+      if (this._peers.size > 0 && p2pRes.pendingPeers.length > 0) {
+        this._pendingUnconnectedEvents += 1;
+      }
+      this._requestFlush();
+    }
     return true;
   };
 
@@ -1699,11 +2485,25 @@
       return true;
     }
 
+    var eid = this._fastPath ? this._fastPath.makeEventId(this._playerId, 'chat') : '';
+    var chatPayload = { text: cleanText, name: this._playerName, ts: ts };
+    if (eid) chatPayload.eid = eid;
+    var p2pRes = this._fastPath
+      ? this._fastPath.sendReliable('chat', chatPayload, { eid: eid })
+      : { allDelivered: false, pendingPeers: ['http'] };
+
     this._pendingEvents.push({
       type: 'chat',
-      payload: { text: cleanText, name: this._playerName, ts: ts }
+      payload: chatPayload
     });
-    this._requestFlush();
+    if (this._peers.size > 0 && p2pRes.pendingPeers.length === 0) {
+      this._rescheduleAdaptiveIfLonger(750);
+    } else {
+      if (this._peers.size > 0 && p2pRes.pendingPeers.length > 0) {
+        this._pendingUnconnectedEvents += 1;
+      }
+      this._requestFlush();
+    }
     return true;
   };
 
@@ -1730,12 +2530,22 @@
       return { ok: true, id: dmId, to: String(targetPeerId), text: cleanText, ts: ts };
     }
 
-    this._pendingEvents.push({
-      type: 'dm',
-      targetId: String(targetPeerId),
-      payload: { id: dmId, to: String(targetPeerId), fromName: this._playerName, text: cleanText, ts: ts }
-    });
-    this._requestFlush();
+    var eid = this._fastPath ? this._fastPath.makeEventId(this._playerId, 'dm') : '';
+    var dmPayload = { id: dmId, to: String(targetPeerId), fromName: this._playerName, text: cleanText, ts: ts };
+    if (eid) dmPayload.eid = eid;
+    var p2pRes = this._fastPath
+      ? this._fastPath.sendReliable('dm', dmPayload, { eid: eid, to: String(targetPeerId) })
+      : { allDelivered: false, pendingPeers: [String(targetPeerId)] };
+
+    if (!p2pRes.allDelivered) {
+      this._pendingEvents.push({
+        type: 'dm',
+        targetId: String(targetPeerId),
+        payload: dmPayload
+      });
+      this._pendingUnconnectedEvents += 1;
+      this._requestFlush();
+    }
     return { ok: true, id: dmId, to: String(targetPeerId), text: cleanText, ts: ts };
   };
 
@@ -1753,8 +2563,17 @@
     if (!this._connected) return false;
     var clean = cleanStr(emoteId, '', 32);
     if (!clean) return false;
-    this._pendingEvents.push({ type: 'emote', payload: { emoteId: clean } });
-    this._requestFlush();
+    var eid = this._fastPath ? this._fastPath.makeEventId(this._playerId, 'emote') : '';
+    var payload = { emoteId: clean };
+    if (eid) payload.eid = eid;
+    var p2pRes = this._fastPath
+      ? this._fastPath.sendReliable('emote', payload, { eid: eid })
+      : { allDelivered: false, pendingPeers: ['http'] };
+    if (!p2pRes.allDelivered) {
+      this._pendingEvents.push({ type: 'emote', payload: payload });
+      if (this._peers.size > 0) this._pendingUnconnectedEvents += 1;
+      this._requestFlush();
+    }
     return true;
   };
 
@@ -1762,25 +2581,197 @@
     if (!this._connected) return false;
     var clean = cleanStr(subType, '', 32);
     if (!clean) return false;
-    this._pendingEvents.push({
-      type: 'minigame',
-      payload: { subType: clean, data: (data && typeof data === 'object') ? data : {} }
-    });
-    this._requestFlush();
+    var eid = this._fastPath ? this._fastPath.makeEventId(this._playerId, 'minigame') : '';
+    var payload = { subType: clean, data: (data && typeof data === 'object') ? data : {} };
+    if (eid) payload.eid = eid;
+    var p2pRes = this._fastPath
+      ? this._fastPath.sendReliable('minigame', payload, { eid: eid })
+      : { allDelivered: false, pendingPeers: ['http'] };
+    if (!p2pRes.allDelivered) {
+      this._pendingEvents.push({
+        type: 'minigame',
+        payload: payload
+      });
+      if (this._peers.size > 0) this._pendingUnconnectedEvents += 1;
+      this._requestFlush();
+    }
     return true;
   };
 
-  MultiplayerSession.prototype.sendCombat = function (targetId, damage, knockback) {
+  MultiplayerSession.prototype.sendCombat = function (targetId, damage, knockback, meta) {
     if (!this._connected || !targetId) return false;
-    this._pendingEvents.push({
-      type: 'combat',
-      payload: {
-        targetId: String(targetId).slice(0, 64),
-        damage: Math.max(0, Math.min(100, Number(damage) || 0)),
-        knockback: knockback || null
+    var m = (meta && typeof meta === 'object') ? meta : {};
+    var eid = this._fastPath ? this._fastPath.makeEventId(this._playerId, 'combat') : '';
+    var payload = {
+      targetId: String(targetId).slice(0, 64),
+      damage: Math.max(0, Math.min(200, Number(damage) || 0)),
+      knockback: knockback || null,
+      attackerId: m.attackerId || this._playerId,
+      attackerName: cleanStr(m.attackerName || this._playerName, 'Player', 32),
+      weapon: cleanStr(m.weapon || '', '', 48),
+      source: cleanStr(m.source || 'player', 'player', 32),
+      isArrow: Boolean(m.isArrow),
+      isAxe: Boolean(m.isAxe),
+      fireAspect: Number(m.fireAspect) || 0,
+      attackerPos: m.attackerPos || null
+    };
+    if (eid) payload.eid = eid;
+
+    if (this._mode === 'local' && this._bc) {
+      try {
+        this._bc.postMessage({
+          type: 'combat',
+          from: this._playerId,
+          name: this._playerName,
+          payload: payload
+        });
+      } catch (_) {}
+      return true;
+    }
+
+    var p2pRes = this._fastPath
+      ? this._fastPath.sendReliable('combat', payload, { eid: eid, to: payload.targetId })
+      : { allDelivered: false, pendingPeers: [payload.targetId] };
+    if (!p2pRes.allDelivered) {
+      this._pendingEvents.push({
+        type: 'combat',
+        payload: payload
+      });
+      this._pendingUnconnectedEvents += 1;
+      this._requestFlush();
+    }
+    return true;
+  };
+
+  MultiplayerSession.prototype.sendCoopEvent = function (type, payload) {
+    if (!this._connected || !type) return false;
+    var cleanType = cleanStr(type, '', 32).toLowerCase();
+    if (!cleanType) return false;
+    var basePayload = (payload && typeof payload === 'object') ? Object.assign({}, payload) : {};
+
+    if (this._mode === 'local' && this._bc) {
+      try {
+        this._bc.postMessage({
+          type: 'coop',
+          coopType: cleanType,
+          from: this._playerId,
+          name: this._playerName,
+          payload: basePayload,
+          ts: nowMs()
+        });
+      } catch (_) {}
+      return true;
+    }
+
+    var eid = this._fastPath ? this._fastPath.makeEventId(this._playerId, cleanType) : '';
+    if (eid) basePayload.eid = eid;
+
+    var p2pRes = this._fastPath
+      ? this._fastPath.sendReliable(cleanType, basePayload, { eid: eid })
+      : { allDelivered: false, pendingPeers: ['http'] };
+
+    var isDurable = (cleanType === 'block_entity_update' || cleanType === 'block_entity');
+    if (isDurable) {
+      this._pendingEvents.push({
+        type: cleanType,
+        payload: basePayload
+      });
+      if (this._peers.size > 0 && p2pRes.pendingPeers.length === 0) {
+        this._rescheduleAdaptiveIfLonger(750);
+      } else {
+        if (this._peers.size > 0 && p2pRes.pendingPeers.length > 0) {
+          this._pendingUnconnectedEvents += 1;
+        }
+        this._requestFlush();
       }
-    });
-    this._requestFlush();
+      return true;
+    }
+
+    // Ephemeral co-op events (clock, sleep, drops): skip HTTP completely when all peers are P2P-open!
+    if (!p2pRes.allDelivered) {
+      this._pendingEvents.push({
+        type: cleanType,
+        payload: basePayload
+      });
+      if (this._peers.size > 0) this._pendingUnconnectedEvents += 1;
+      this._requestFlush();
+    }
+    return true;
+  };
+
+  MultiplayerSession.prototype.sendFast = function (type, payload, opts) {
+    if (!this._connected || !type || !payload) return false;
+    if (this._mode === 'local' && this._bc) {
+      if (type === 'mob_snap') {
+        try { this._bc.postMessage({ type: 'mob_snap', from: this._playerId, snap: payload }); } catch (_) {}
+        return true;
+      }
+      return false;
+    }
+    if (!this._fastPath) return false;
+    if (type === 'mob_snap' || type === 'mob_snapshot') {
+      return this._fastPath.sendMobSnapshot(payload, opts);
+    }
+    if (type === 'tx' || type === 'transform') {
+      return this._fastPath.sendTransform(payload, opts);
+    }
+    return false;
+  };
+
+  MultiplayerSession.prototype.sendEntitySnapshot = function (snapshot) {
+    if (!this._connected || !this._isHost || !snapshot) return false;
+    if (this._mode === 'local' && this._bc) {
+      try {
+        this._bc.postMessage({ type: 'mob_snap', from: this._playerId, snap: snapshot });
+      } catch (_) {}
+      return true;
+    }
+    var sentP2P = 0;
+    if (this._fastPath && typeof this._fastPath.sendMobSnapshot === 'function') {
+      var res = this._fastPath.sendMobSnapshot(snapshot);
+      sentP2P = res && typeof res.sent === 'number' ? res.sent : 0;
+    }
+    // If any remote peer is on HTTP fallback (not P2P open), send a throttled HTTP snapshot (~3Hz)
+    if (this._peers.size > 0 && sentP2P < this._peers.size) {
+      var now = nowMs();
+      if (now - this._lastHttpMobSnapAt >= 320) {
+        this._lastHttpMobSnapAt = now;
+        this._pendingEvents.push({ type: 'mob_snap', payload: snapshot });
+        this._pendingUnconnectedEvents += 1;
+        this._requestFlush();
+      }
+    }
+    return true;
+  };
+
+  MultiplayerSession.prototype.sendEntityIntent = function (intent) {
+    if (!this._connected || this._isHost || !intent || typeof intent !== 'object') return false;
+    var kind = cleanStr(intent.type || 'mob_hit', 'mob_hit', 32).toLowerCase();
+    var body = Object.assign({}, intent, { type: kind });
+
+    if (this._mode === 'local' && this._bc) {
+      try {
+        this._bc.postMessage({ type: 'entity_intent', from: this._playerId, intent: body });
+      } catch (_) {}
+      return true;
+    }
+
+    var eid = this._fastPath ? this._fastPath.makeEventId(this._playerId, kind) : '';
+    if (eid) body.eid = eid;
+    var targetHost = this._hostId || '';
+    var p2pRes = this._fastPath
+      ? this._fastPath.sendReliable(kind, body, { eid: eid, to: targetHost || undefined })
+      : { allDelivered: false, pendingPeers: [targetHost || 'host'] };
+
+    if (!p2pRes.allDelivered) {
+      this._pendingEvents.push({
+        type: kind,
+        targetId: targetHost,
+        payload: body
+      });
+      this._pendingUnconnectedEvents += 1;
+      this._requestFlush();
+    }
     return true;
   };
 
@@ -1816,10 +2807,36 @@
       this._localState.vz = vz;
       this._localState.anim = anim;
       this._localState.heldItem = resolveHeldItemName(player);
+      var offObj = player.offhandItem || (player.inventory && player.inventory.offhand) || null;
+      this._localState.offhand = offObj ? (offObj.id !== undefined ? String(offObj.id) : String(offObj)) : '';
+      this._localState.hp = typeof player.health === 'number' ? player.health : (typeof player.hp === 'number' ? player.hp : 20);
+      this._localState.hurt = typeof player.hurtFlash === 'number' ? player.hurtFlash : (typeof player.hurtTime === 'number' ? player.hurtTime : 0);
+      this._localState.burning = Boolean((player.fireTimer && player.fireTimer > 0) || (player.fireTicks && player.fireTicks > 0) || player.onFire);
+      this._localState.gamemode = player.gameMode || this._gameMode || 'survival';
+      this._localState.isBlocking = Boolean(player.isBlocking);
       this._localState.swinging = Boolean(player.swinging || (player.swingProgress && player.swingProgress > 0));
       this._localState.sneaking = sneaking;
       if (world && world.dimension) {
         this._localState.dimension = normalizeDim(world.dimension);
+      }
+
+      // Stream 25Hz local transforms over P2P ov-fast UDP when connected online
+      if (this._connected && this._mode === 'online' && this._fastPath) {
+        this._fastPath.sendTransform({
+          pos: [this._localState.x, this._localState.y, this._localState.z],
+          yaw: this._localState.yaw,
+          pitch: this._localState.pitch,
+          crouch: this._localState.sneaking,
+          swing: this._localState.swinging ? 1 : 0,
+          held: this._localState.heldItem,
+          offhand: this._localState.offhand,
+          hp: this._localState.hp,
+          hurt: this._localState.hurt,
+          burning: this._localState.burning,
+          gamemode: this._localState.gamemode,
+          dim: this._localState.dimension,
+          vel: [this._localState.vx, this._localState.vy, this._localState.vz]
+        });
       }
     }
 
@@ -1836,14 +2853,21 @@
       }
     }
 
-    // Smooth 60fps interpolation for every remote player
-    // Uses velocity-guided exponential smoothing; leaves limbSwing/limbSwingAmount unset so renderer.js animates stride natively!
-    var posAlpha = 1 - Math.exp(-14 * clampedDt);
-    var rotAlpha = 1 - Math.exp(-16 * clampedDt);
+    // Smooth 60fps interpolation for every remote player:
+    // Tighter (~45-55ms) for P2P 25Hz UDP peers vs (~180-210ms) for HTTP-only peers.
+    var p2pPosAlpha = 1 - Math.exp(-24 * clampedDt);
+    var p2pRotAlpha = 1 - Math.exp(-26 * clampedDt);
+    var httpPosAlpha = 1 - Math.exp(-12 * clampedDt);
+    var httpRotAlpha = 1 - Math.exp(-15 * clampedDt);
     var now = nowMs();
+    var fastPath = this._fastPath;
 
     this._peers.forEach(function (peer) {
-      var ageSec = Math.min(0.22, Math.max(0, (now - peer.lastUpdateAt) / 1000));
+      var isP2P = Boolean(fastPath && fastPath.isPeerOpen(peer.playerId));
+      var posAlpha = isP2P ? p2pPosAlpha : httpPosAlpha;
+      var rotAlpha = isP2P ? p2pRotAlpha : httpRotAlpha;
+      var maxLead = isP2P ? 0.055 : 0.20;
+      var ageSec = Math.min(maxLead, Math.max(0, (now - peer.lastUpdateAt) / 1000));
       var leadX = peer.targetX + peer.vx * ageSec * 0.55;
       var leadY = peer.targetY + peer.vy * ageSec * 0.35;
       var leadZ = peer.targetZ + peer.vz * ageSec * 0.55;
@@ -1861,6 +2885,10 @@
         peer.swingProgress = (peer.swingProgress + clampedDt * 4.5) % 1;
       } else {
         peer.swingProgress = Math.max(0, peer.swingProgress - clampedDt * 6);
+      }
+
+      if (peer.hurtFlash > 0) {
+        peer.hurtFlash = Math.max(0, peer.hurtFlash - clampedDt * 3.5);
       }
 
       if (peer.emote && peer.emoteUntil && now > peer.emoteUntil) {
@@ -1884,6 +2912,79 @@
 
   MultiplayerSession.prototype.isOwner = function () {
     return Boolean(this._connected && this._isOwner);
+  };
+
+  MultiplayerSession.prototype.isPvpEnabled = function () {
+    return Boolean(this._pvpEnabled);
+  };
+
+  MultiplayerSession.prototype.getConnectionState = function () {
+    return this._connectionState || 'disconnected';
+  };
+
+  MultiplayerSession.prototype.setPvpEnabled = function (enabled) {
+    var next = Boolean(enabled);
+    var prev = Boolean(this._pvpEnabled);
+    if (!this._connected) {
+      this._pvpEnabled = next;
+      if (this._worldOptions && typeof this._worldOptions === 'object') this._worldOptions.pvp = next;
+      if (prev !== next) {
+        this._emit('settingsChange', { pvpEnabled: next, roomCode: this._roomCode });
+      }
+      return Promise.resolve({ ok: true, pvpEnabled: next });
+    }
+    if (!this._isHost && !this._isOwner) {
+      return Promise.resolve({ ok: false, error: 'Only the host or room owner can change PvP settings.', pvpEnabled: prev });
+    }
+    if (this._mode === 'local' && this._bc) {
+      this._pvpEnabled = next;
+      if (this._worldOptions && typeof this._worldOptions === 'object') this._worldOptions.pvp = next;
+      try {
+        this._bc.postMessage({ type: 'settings', from: this._playerId, pvpEnabled: next });
+      } catch (_) {}
+      this._emit('settingsChange', { pvpEnabled: next, roomCode: this._roomCode });
+      this._emit('statusChange', this.getStatus());
+      return Promise.resolve({ ok: true, pvpEnabled: next });
+    }
+    var self = this;
+    var epoch = this._sessionEpoch;
+    this._pvpEnabled = next;
+    if (this._worldOptions && typeof this._worldOptions === 'object') this._worldOptions.pvp = next;
+    if (this._fastPath) {
+      this._fastPath.sendReliable('pvp_toggle', { pvpEnabled: next });
+    }
+    this._emit('settingsChange', { pvpEnabled: next, roomCode: this._roomCode });
+    this._emit('statusChange', this.getStatus());
+
+    var url = this._apiBase + '/' + encodeURIComponent(this._roomCode);
+    var headers = {};
+    if (this._roomToken) headers['X-Room-Token'] = this._roomToken;
+    return this._httpJson(url, 'POST', {
+      action: 'update_settings',
+      playerId: this._playerId,
+      pvpEnabled: next
+    }, headers).then(function (res) {
+      if (epoch !== self._sessionEpoch) return { ok: false, error: 'Session ended' };
+      if (!res.ok) {
+        self._pvpEnabled = prev;
+        if (self._worldOptions && typeof self._worldOptions === 'object') self._worldOptions.pvp = prev;
+        self._emit('settingsChange', { pvpEnabled: prev, roomCode: self._roomCode });
+        self._emit('statusChange', self.getStatus());
+        return { ok: false, status: res.status, error: (res.data && res.data.error) || 'Failed to update PvP setting', pvpEnabled: prev };
+      }
+      var d = res.data || {};
+      if (typeof d.seq === 'number' && d.seq > self._seq) self._seq = d.seq;
+      if (d.room) self._applyRoomMetadata(d.room);
+      return { ok: true, pvpEnabled: self._pvpEnabled, seq: self._seq };
+    }).catch(function (err) {
+      if (epoch === self._sessionEpoch) {
+        self._pvpEnabled = prev;
+        if (self._worldOptions && typeof self._worldOptions === 'object') self._worldOptions.pvp = prev;
+        self._emit('settingsChange', { pvpEnabled: prev, roomCode: self._roomCode });
+        self._emit('statusChange', self.getStatus());
+      }
+      return { ok: false, error: err && err.message ? err.message : 'Network error updating PvP setting', pvpEnabled: prev };
+    });
   };
 
   MultiplayerSession.prototype.getPeerId = function () {
@@ -1944,8 +3045,38 @@
     return found;
   };
 
+  MultiplayerSession.prototype.getTransportStats = function () {
+    if (this._fastPath && typeof this._fastPath.getStats === 'function') {
+      return this._fastPath.getStats();
+    }
+    if (this._mode === 'local') {
+      return {
+        transport: 'local',
+        connectedPeers: this._peers.size,
+        totalPeers: this._peers.size,
+        avgRttMs: 0,
+        peerStats: {}
+      };
+    }
+    return this._webrtcStats || {
+      transport: this._peers.size > 0 ? 'http' : 'solo',
+      connectedPeers: 0,
+      totalPeers: this._peers.size,
+      avgRttMs: null,
+      peerStats: {}
+    };
+  };
+
+  MultiplayerSession.prototype.getSyncIntervalMs = function () {
+    return this._currentSyncIntervalMs || this._getAdaptiveSyncDelayMs();
+  };
+
   MultiplayerSession.prototype.getStatus = function () {
     var peers = this.getPeerList();
+    var ws = this.getTransportStats();
+    var transportLabel = (MC.MPWebRTCFastPath && typeof MC.MPWebRTCFastPath.formatBadgeText === 'function')
+      ? MC.MPWebRTCFastPath.formatBadgeText(ws)
+      : (this._mode === 'local' ? 'LOCAL' : 'HTTP');
     return {
       connected: Boolean(this._connected),
       mode: this._mode,
@@ -1971,8 +3102,14 @@
       gameMode: this._gameMode,
       dimension: this._dimension,
       visibility: this._visibility,
+      pvpEnabled: Boolean(this._pvpEnabled),
       worldFingerprint: this._worldFingerprint,
       transport: this._mode === 'online' ? 'server_v2' : (this._mode === 'local' ? 'broadcast' : 'none'),
+      webrtcStats: ws,
+      transportLabel: transportLabel,
+      httpSyncIntervalMs: this._currentSyncIntervalMs,
+      connectionState: this._connectionState,
+      reconnectAttempts: this._reconnectAttempts,
       status: this._statusText,
       seq: this._seq,
       lastError: this._lastError,
@@ -1992,7 +3129,14 @@
   MultiplayerSession.prototype.onEmote = function (fn) { return this._subscribe('emote', fn); };
   MultiplayerSession.prototype.onMinigame = function (fn) { return this._subscribe('minigame', fn); };
   MultiplayerSession.prototype.onCombat = function (fn) { return this._subscribe('combat', fn); };
+  MultiplayerSession.prototype.onCoopEvent = function (fn) { return this._subscribe('coopEvent', fn); };
+  MultiplayerSession.prototype.onBlockEntity = function (fn) { return this._subscribe('blockEntity', fn); };
+  MultiplayerSession.prototype.onEntitySnapshot = function (fn) { return this._subscribe('mobSnapshot', fn); };
+  MultiplayerSession.prototype.onEntityIntent = function (fn) { return this._subscribe('entityIntent', fn); };
   MultiplayerSession.prototype.onStatusChange = function (fn) { return this._subscribe('statusChange', fn); };
+  MultiplayerSession.prototype.onConnectionStateChange = function (fn) { return this._subscribe('connectionStateChange', fn); };
+  MultiplayerSession.prototype.onTransportStatsChange = function (fn) { return this._subscribe('transportStatsChange', fn); };
+  MultiplayerSession.prototype.onSettingsChange = function (fn) { return this._subscribe('settingsChange', fn); };
 
   // Voice chat integration hooks (clean no-ops in server-v2 mode)
   MultiplayerSession.prototype.onRemoteAudioStream = function (fn) { return this._subscribe('remoteAudio', fn); };
@@ -2028,11 +3172,21 @@
     broadcastCosmetics: function (s, c) { return defaultSession.broadcastCosmetics(s, c); },
     broadcastEmote: function (e) { return defaultSession.broadcastEmote(e); },
     broadcastMinigame: function (s, d) { return defaultSession.broadcastMinigame(s, d); },
-    sendCombat: function (t, dmg, kb) { return defaultSession.sendCombat(t, dmg, kb); },
+    sendCombat: function (t, dmg, kb, meta) { return defaultSession.sendCombat(t, dmg, kb, meta); },
+    sendCoopEvent: function (t, p) { return defaultSession.sendCoopEvent(t, p); },
+    sendFast: function (t, p, o) { return defaultSession.sendFast(t, p, o); },
+    sendEntitySnapshot: function (snap) { return defaultSession.sendEntitySnapshot(snap); },
+    sendEntityIntent: function (intent) { return defaultSession.sendEntityIntent(intent); },
     tick: function (dt, p, w) { return defaultSession.tick(dt, p, w); },
     isConnected: function () { return defaultSession.isConnected(); },
     isHost: function () { return defaultSession.isHost(); },
     isOwner: function () { return defaultSession.isOwner(); },
+    isPvpEnabled: function () { return defaultSession.isPvpEnabled(); },
+    setPvpEnabled: function (enabled) { return defaultSession.setPvpEnabled(enabled); },
+    getConnectionState: function () { return defaultSession.getConnectionState(); },
+    getTransportStats: function () { return defaultSession.getTransportStats(); },
+    getSyncIntervalMs: function () { return defaultSession.getSyncIntervalMs(); },
+    triggerReconnect: function (reason) { return defaultSession.triggerReconnect(reason); },
     getPeerId: function () { return defaultSession.getPeerId(); },
     getPlayerId: function () { return defaultSession.getPlayerId(); },
     getRoomCode: function () { return defaultSession.getRoomCode(); },
@@ -2051,7 +3205,14 @@
     onEmote: function (fn) { return defaultSession.onEmote(fn); },
     onMinigame: function (fn) { return defaultSession.onMinigame(fn); },
     onCombat: function (fn) { return defaultSession.onCombat(fn); },
+    onCoopEvent: function (fn) { return defaultSession.onCoopEvent(fn); },
+    onBlockEntity: function (fn) { return defaultSession.onBlockEntity(fn); },
+    onEntitySnapshot: function (fn) { return defaultSession.onEntitySnapshot(fn); },
+    onEntityIntent: function (fn) { return defaultSession.onEntityIntent(fn); },
     onStatusChange: function (fn) { return defaultSession.onStatusChange(fn); },
+    onConnectionStateChange: function (fn) { return defaultSession.onConnectionStateChange(fn); },
+    onTransportStatsChange: function (fn) { return defaultSession.onTransportStatsChange(fn); },
+    onSettingsChange: function (fn) { return defaultSession.onSettingsChange(fn); },
     onRemoteAudioStream: function (fn) { return defaultSession.onRemoteAudioStream(fn); },
     setLocalAudioStream: function (s) { return defaultSession.setLocalAudioStream(s); },
     _defaultSession: defaultSession

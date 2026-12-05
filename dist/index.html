@@ -190,16 +190,20 @@
 <h2 class="pause-title">Game Menu</h2>
 <div id="pause-mp-strip" class="hidden" style="width:min(440px,92vw);margin:0 auto 10px;padding:8px 10px;background:rgba(16,18,24,0.88);border:2px solid #55ff55;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.12),inset -2px -2px 0 rgba(0,0,0,0.6);font-family:'Minecraft',monospace;text-shadow:2px 2px 0 #000;">
 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-<div style="display:flex;align-items:center;gap:8px;">
-<span style="display:inline-block;width:8px;height:8px;background:#55ff55;box-shadow:0 0 6px #55ff55;"></span>
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+<span id="pause-mp-dot" style="display:inline-block;width:8px;height:8px;background:#55ff55;box-shadow:0 0 6px #55ff55;"></span>
 <span style="color:#ffffff;font-size:13px;">Room <strong id="pause-mp-code" style="color:#55ffff;letter-spacing:1.5px;">----</strong></span>
+<span id="pause-mp-vis" style="font-size:10px;padding:1px 5px;border:1px solid #55ff55;color:#55ff55;text-transform:uppercase;">PUBLIC</span>
+<span id="pause-mp-transport" style="font-size:10px;padding:1px 5px;border:1px solid #ffaa00;color:#ffaa00;">HTTP</span>
 <span id="pause-mp-players" style="color:#aaaaaa;font-size:12px;">1/8</span>
 </div>
-<div style="display:flex;gap:6px;">
+<div style="display:flex;gap:6px;flex-wrap:wrap;">
 <button id="pause-mp-copy-code" class="mc-btn" type="button" style="height:26px;padding:0 8px;font-size:11px;min-width:auto;width:auto;">Copy Code</button>
 <button id="pause-mp-copy-link" class="mc-btn" type="button" style="height:26px;padding:0 8px;font-size:11px;min-width:auto;width:auto;">Copy Link</button>
+<button id="pause-mp-pvp" class="mc-btn" type="button" style="height:26px;padding:0 8px;font-size:11px;min-width:auto;width:auto;">PvP: ON</button>
 </div>
 </div>
+<div id="pause-mp-conn-note" class="hidden" style="font-size:11px;color:#ffaa00;margin-bottom:6px;">Reconnecting to room — your edits will sync automatically...</div>
 <div id="pause-mp-owner-note" class="hidden" style="font-size:11px;color:#ffffa0;margin-bottom:6px;">Leave World keeps your room open for friends — rejoin anytime from Multiplayer.</div>
 <div style="display:flex;gap:6px;">
 <button id="pause-mp-leave" class="mc-btn" type="button" style="height:30px;font-size:12px;flex:1;">Leave World</button>
@@ -325,7 +329,7 @@
 <div class="ctrl-pair"><span>Drop Item / Stack</span><span class="kbd">Q / Ctrl+Q</span></div>
 <div class="ctrl-pair"><span>Debug Overlay</span><span class="kbd">F3</span></div>
 <div class="ctrl-pair"><span>Chat / Command</span><span class="kbd">T or /</span></div>
-<div class="ctrl-pair"><span>Push-to-Talk Voice</span><span class="kbd">V</span></div>
+<div id="ctrl-row-voice" class="ctrl-pair"><span>Push-to-Talk Voice</span><span class="kbd">V</span></div>
 <div class="ctrl-pair"><span>Emote Wheel</span><span class="kbd">G</span></div>
 <div class="ctrl-pair"><span>Blueprints</span><span class="kbd">B</span></div>
 <div class="ctrl-pair"><span>World Map</span><span class="kbd">M</span></div>

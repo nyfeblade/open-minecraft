@@ -3111,13 +3111,29 @@
           self.showToast('Multiplayer module unavailable');
           return;
         }
-        var res = MC.Multiplayer.hostLocal(getMpRoom(), getMpName(), self._getMultiplayerWorldProvider());
-        if (res && res.ok === false) {
-          self.showToast(res.error || 'Failed to host local room');
-        } else {
-          self.showToast('Hosting local room: ' + getMpRoom());
-        }
-        self._renderMultiplayerView();
+        var roomName = getMpRoom();
+        var playerName = getMpName();
+        var ctx = self._getGameCtx();
+        var g = ctx && ctx.game;
+        var needWorld = Boolean(g && (g.isPreview || !g.world || !g.player) && typeof g.startQuickWorld === 'function');
+        var ensureWorld = needWorld ? Promise.resolve(g.startQuickWorld('survival', undefined, undefined, roomName)) : Promise.resolve();
+        ensureWorld.then(function () {
+          var res = MC.Multiplayer.hostLocal(roomName, playerName, self._getMultiplayerWorldProvider());
+          if (res && res.ok === false) {
+            self.showToast(res.error || 'Failed to host local room');
+          } else {
+            self.showToast('Hosting local room: ' + roomName);
+            if (typeof self.updateRoomHud === 'function' && typeof MC.Multiplayer.getStatus === 'function') {
+              self.updateRoomHud(MC.Multiplayer.getStatus());
+            }
+            if (needWorld) {
+              self.activeModal = null;
+              self.activeBlockPos = null;
+              self.setScreen('playing');
+            }
+          }
+          self._renderMultiplayerView();
+        });
       });
     }
 
@@ -5715,24 +5731,28 @@
     var statusEl = this.el.mpStatusBox;
     var discBtn = this.el.mpDisconnectBtn;
     var mp = MC.Multiplayer;
-    var st = (mp && typeof mp.getStatus === 'function') ? mp.getStatus() : { connected: false, mode: 'none', room: '', peers: [] };
-    var peers = (mp && typeof mp.getPeers === 'function') ? mp.getPeers() : (st.peers || []);
+    var st = (mp && typeof mp.getStatus === 'function') ? mp.getStatus() : { connected: false, mode: 'offline', room: '', peers: [] };
+    var peers = (mp && typeof mp.getPeerList === 'function')
+      ? mp.getPeerList()
+      : ((mp && typeof mp.getPeers === 'function') ? mp.getPeers() : (st.players || st.peers || []));
+    var isOffline = !st.connected && (!st.mode || st.mode === 'none' || st.mode === 'offline');
 
     if (discBtn) {
-      discBtn.disabled = !st.connected && st.mode === 'none';
+      discBtn.disabled = isOffline;
     }
 
     if (!statusEl) return;
     statusEl.classList.toggle('connected', !!st.connected);
 
-    if (!st.connected && st.mode === 'none') {
+    if (isOffline) {
       statusEl.innerHTML = 'Status: <strong>Offline (Singleplayer)</strong>';
       return;
     }
 
-    var modeLabel = st.mode === 'webrtc' ? 'P2P WebRTC' : (st.mode === 'broadcast' ? 'Local BroadcastChannel' : String(st.mode || 'Online'));
+    var modeLabel = st.mode === 'webrtc' ? 'P2P WebRTC' : ((st.mode === 'broadcast' || st.mode === 'local') ? 'Local BroadcastChannel' : String(st.mode || 'Online'));
     var roleLabel = st.isHost ? 'Host' : 'Guest';
-    var roomText = st.room ? (' &middot; Room: <strong>' + escapeHtml(st.room) + '</strong>') : '';
+    var roomLabel = st.roomCode || st.roomName || st.room || '';
+    var roomText = roomLabel ? (' &middot; Room: <strong>' + escapeHtml(roomLabel) + '</strong>') : '';
     var peerHtml = '';
     if (peers && peers.length > 0) {
       var names = [];
@@ -6225,11 +6245,13 @@
       this.showCameraToast(camMode);
     }
 
-    // Boss Health Bar (Ender Dragon & Wither)
+    // Boss Health Bar (Ender Dragon, Wither & Warden — synced for multiplayer guests)
     if (this.el.bossBar) {
-      var boss = data.boss !== undefined
-        ? data.boss
-        : (ctx.entities && typeof ctx.entities.getActiveBoss === 'function' ? ctx.entities.getActiveBoss() : null);
+      var boss = (MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.isGuestManaged === 'function' && MC.MPEntitiesPvP.isGuestManaged())
+        ? MC.MPEntitiesPvP.getSyncedBossInfo(ctx.entities, ctx.player)
+        : (data.boss !== undefined
+          ? data.boss
+          : (ctx.entities && typeof ctx.entities.getActiveBoss === 'function' ? ctx.entities.getActiveBoss() : null));
       this.updateBossBar(boss);
     }
 
@@ -6791,6 +6813,7 @@
         '#ov-room-hud-pill{position:fixed;top:8px;right:8px;z-index:420;display:flex;align-items:center;gap:6px;padding:4px 8px;background:rgba(0,0,0,0.62);border:2px solid #000000;box-shadow:inset 2px 2px 0 #555555,inset -2px -2px 0 #222222;color:#ffffff;font-family:\'Minecraft\',monospace;font-size:12px;text-shadow:2px 2px 0 #000000;pointer-events:auto;}',
         '#ov-room-hud-pill.hidden{display:none!important;}',
         '.ov-room-code{color:#ffff55;letter-spacing:1px;}',
+        '.ov-room-transport{font-size:10px;padding:1px 5px;border:1px solid rgba(255,255,255,0.22);background:rgba(0,0,0,0.35);color:#ffaa00;letter-spacing:0.4px;}',
         '.ov-room-btn{padding:2px 6px;background-color:#6f6f6f;background-image:var(--mc-tex-btn);background-size:100% 100%;border:2px solid #000000;color:#ffffff;font-family:\'Minecraft\',monospace;font-size:11px;text-shadow:1px 1px 0 #3f3f3f;cursor:pointer;}',
         '.ov-room-btn:hover{background-image:var(--mc-tex-btn-hover);color:#ffffa0;}',
         '.ov-room-btn.live{color:#55ff55;}',
@@ -7378,8 +7401,13 @@
       this.el.btnCycleGraphics = btnCycleGfx;
     }
 
+    var voiceDisabledV2 = Boolean(MC.Multiplayer && MC.Multiplayer.version >= 2);
     var btnCycleVoice = document.getElementById('btn-cycle-voice-mode');
-    if (btnCycleVoice && !btnCycleVoice._mcBound) {
+    var ctrlRowVoice = document.getElementById('ctrl-row-voice');
+    if (voiceDisabledV2) {
+      if (btnCycleVoice) btnCycleVoice.classList.add('hidden');
+      if (ctrlRowVoice) ctrlRowVoice.classList.add('hidden');
+    } else if (btnCycleVoice && !btnCycleVoice._mcBound) {
       btnCycleVoice._mcBound = true;
       var voiceModes = ['ptt', 'open', 'muted'];
       var voiceLabels = { ptt: 'Voice: Push-to-Talk (V)', open: 'Voice: Open Mic', muted: 'Voice: Muted' };
@@ -7479,6 +7507,7 @@
       pill.innerHTML =
         '<span class="ov-room-code" id="ov-room-hud-code">----</span>' +
         '<span id="ov-room-hud-players">1p</span>' +
+        '<span class="ov-room-transport" id="ov-room-hud-transport">SOLO</span>' +
         '<button type="button" class="ov-room-btn" id="ov-room-copy-invite" title="Copy Room Invite Link">Invite</button>' +
         '<button type="button" class="ov-room-btn" id="ov-room-voice-toggle" title="Toggle Voice / PTT (V) / Mute (M)">Mic: Off</button>' +
         '<button type="button" class="ov-room-btn leave" id="ov-room-leave-btn" title="Leave Online Room">Leave</button>';
@@ -7486,23 +7515,27 @@
       this.el.roomHudPill = pill;
       this.el.roomHudCode = document.getElementById('ov-room-hud-code');
       this.el.roomHudPlayers = document.getElementById('ov-room-hud-players');
+      this.el.roomHudTransport = document.getElementById('ov-room-hud-transport');
       this.el.roomCopyInvite = document.getElementById('ov-room-copy-invite');
       this.el.roomVoiceToggle = document.getElementById('ov-room-voice-toggle');
       this.el.roomLeaveBtn = document.getElementById('ov-room-leave-btn');
+
+      if (this.el.roomVoiceToggle && voiceDisabledV2) {
+        this.el.roomVoiceToggle.classList.add('hidden');
+      }
 
       if (this.el.roomCopyInvite) {
         this.el.roomCopyInvite.addEventListener('click', function () {
           self._playClick();
           var st = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
-          var code = (st && (st.roomCode || st.room)) || '';
-          var ctx = self._getGameCtx();
-          var seedVal = ctx.world && ctx.world.seed != null ? ctx.world.seed : undefined;
-          var modeVal = (ctx.world && ctx.world.worldMode) || 'default';
-          var shareUrl = (MC.WorldModes && typeof MC.WorldModes.buildShareUrl === 'function')
-            ? MC.WorldModes.buildShareUrl({ room: code, seed: seedVal, mode: modeVal })
+          var code = (st && (st.roomCode || st.code || st.room)) || '';
+          if (!code) return;
+          var shareUrl = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+            ? (location.origin + '/?room=' + encodeURIComponent(code))
             : ('?room=' + encodeURIComponent(code));
           copyTextToClipboard(shareUrl).then(function (ok) {
-            self.showToast(ok ? ('Copied room invite link (' + code + ')!') : ('Invite link: ' + shareUrl));
+            if (typeof self._flashCopiedButton === 'function') self._flashCopiedButton(self.el.roomCopyInvite, 'Copied!');
+            self.showToast(ok ? ('Copied invite link for ' + code + '!') : ('Invite link: ' + shareUrl));
           });
         });
       }
@@ -7672,11 +7705,14 @@
   UI.prototype.closeV4Modal = function (opts) {
     if (!this._v4ModalActive) return;
     var suppressResume = !!(opts && opts.suppressResume);
+    var skipRestoreScreen = !!(opts && opts.skipRestoreScreen);
     this._cleanupV4ModalMounts();
     var ret = this._v4ModalReturnScreen || 'playing';
     this._v4ModalActive = null;
     this._v4ModalReturnScreen = 'playing';
-    this.setScreen(ret);
+    if (!skipRestoreScreen) {
+      this.setScreen(ret);
+    }
     if (!suppressResume && ret === 'playing' && this.cb && typeof this.cb.onCloseOverlay === 'function') {
       this.cb.onCloseOverlay();
     }
@@ -7714,7 +7750,9 @@
         },
         hasActiveWorld: function () {
           var ctx = self._getGameCtx();
-          return Boolean(ctx && ctx.world && !ctx.isPreview);
+          var g = ctx && ctx.game;
+          var inPreview = g ? Boolean(g.isPreview) : Boolean(ctx && ctx.isPreview);
+          return Boolean(ctx && ctx.world && ctx.player && !inPreview);
         },
         onQuickMatch: function (roomInfo) {
           self._v4ModalActive = null;
@@ -8147,6 +8185,24 @@
     body.appendChild(grid);
   };
 
+  UI.prototype._flashCopiedButton = function (btn, label) {
+    if (!btn) return;
+    if (!btn._origLabel) btn._origLabel = btn.textContent;
+    if (btn._copyFlashTimer) {
+      clearTimeout(btn._copyFlashTimer);
+      btn._copyFlashTimer = null;
+    }
+    btn.textContent = label || 'Copied!';
+    btn.style.borderColor = '#55ff55';
+    btn.style.color = '#55ff55';
+    btn._copyFlashTimer = setTimeout(function () {
+      btn._copyFlashTimer = null;
+      btn.textContent = btn._origLabel || btn.textContent;
+      btn.style.borderColor = '';
+      btn.style.color = '';
+    }, 1500);
+  };
+
   UI.prototype._bindPauseMultiplayerStrip = function () {
     if (this._pauseMpBound || typeof document === 'undefined') return;
     var strip = document.getElementById('pause-mp-strip');
@@ -8155,6 +8211,7 @@
     var self = this;
     var copyCodeBtn = document.getElementById('pause-mp-copy-code');
     var copyLinkBtn = document.getElementById('pause-mp-copy-link');
+    var pvpBtn = document.getElementById('pause-mp-pvp');
     var leaveBtn = document.getElementById('pause-mp-leave');
     var closeBtn = document.getElementById('pause-mp-close');
 
@@ -8165,6 +8222,7 @@
         var code = (st && (st.roomCode || st.code)) || '';
         if (!code) return;
         copyTextToClipboard(code).then(function (ok) {
+          self._flashCopiedButton(copyCodeBtn, 'Copied!');
           self.showToast(ok ? ('Copied room code: ' + code) : ('Room code: ' + code));
         });
       });
@@ -8179,7 +8237,29 @@
           ? (location.origin + '/?room=' + encodeURIComponent(code))
           : ('?room=' + encodeURIComponent(code));
         copyTextToClipboard(shareUrl).then(function (ok) {
+          self._flashCopiedButton(copyLinkBtn, 'Copied!');
           self.showToast(ok ? ('Copied invite link for ' + code + '!') : ('Link: ' + shareUrl));
+        });
+      });
+    }
+    if (pvpBtn) {
+      pvpBtn.addEventListener('click', function () {
+        self._playClick();
+        if (!MC.Multiplayer || typeof MC.Multiplayer.setPvpEnabled !== 'function') return;
+        var st = typeof MC.Multiplayer.getStatus === 'function' ? MC.Multiplayer.getStatus() : null;
+        if (!st || !(st.isOwner || st.isHost)) {
+          self.showToast('Only the room host can toggle PvP.');
+          return;
+        }
+        var nextPvp = !MC.Multiplayer.isPvpEnabled();
+        Promise.resolve(MC.Multiplayer.setPvpEnabled(nextPvp)).then(function (res) {
+          var updatedSt = typeof MC.Multiplayer.getStatus === 'function' ? MC.Multiplayer.getStatus() : st;
+          self.updatePauseMultiplayerStrip(updatedSt);
+          if (res && res.ok) {
+            self.showToast('PvP ' + (res.pvpEnabled ? 'Enabled' : 'Disabled') + ' for this room.');
+          } else if (res && res.error) {
+            self.showToast(res.error);
+          }
         });
       });
     }
@@ -8213,16 +8293,54 @@
     var connected = !!(mpStatus && mpStatus.connected && (mpStatus.roomCode || mpStatus.code));
     strip.classList.toggle('hidden', !connected);
     if (!connected) return;
+    var dotEl = document.getElementById('pause-mp-dot');
     var codeEl = document.getElementById('pause-mp-code');
+    var visEl = document.getElementById('pause-mp-vis');
+    var transportEl = document.getElementById('pause-mp-transport');
     var playersEl = document.getElementById('pause-mp-players');
+    var pvpBtn = document.getElementById('pause-mp-pvp');
+    var connNote = document.getElementById('pause-mp-conn-note');
     var ownerNote = document.getElementById('pause-mp-owner-note');
     var closeBtn = document.getElementById('pause-mp-close');
     var code = mpStatus.roomCode || mpStatus.code || 'ROOM';
     var pCount = mpStatus.playerCount || ((mpStatus.peerCount || 0) + 1);
     var maxP = mpStatus.maxPlayers || 8;
     var isOwnerOrHost = Boolean(mpStatus.isOwner || mpStatus.isHost);
+    var isReconnecting = mpStatus.connectionState === 'reconnecting' || mpStatus.status === 'reconnecting';
+    var vis = String(mpStatus.visibility || 'public').toLowerCase();
+    var pvpOn = mpStatus.pvpEnabled !== undefined ? Boolean(mpStatus.pvpEnabled) : true;
+    var ws = mpStatus.webrtcStats || (MC.Multiplayer && typeof MC.Multiplayer.getTransportStats === 'function' ? MC.Multiplayer.getTransportStats() : null);
+    var transportLabel = isReconnecting
+      ? 'RECONNECTING'
+      : (mpStatus.transportLabel || (MC.MPWebRTCFastPath && ws ? MC.MPWebRTCFastPath.formatBadgeText(ws) : 'HTTP'));
+    var transportColor = isReconnecting
+      ? '#ffaa00'
+      : (ws && ws.transport === 'p2p' ? '#55ff55' : (ws && ws.transport === 'hybrid' ? '#55ffff' : (ws && ws.transport === 'solo' ? '#aaaaaa' : '#ffaa00')));
+
+    strip.style.borderColor = isReconnecting ? '#ffaa00' : '#55ff55';
+    if (dotEl) {
+      dotEl.style.background = isReconnecting ? '#ffaa00' : '#55ff55';
+      dotEl.style.boxShadow = isReconnecting ? '0 0 6px #ffaa00' : '0 0 6px #55ff55';
+    }
     if (codeEl) codeEl.textContent = String(code);
-    if (playersEl) playersEl.textContent = pCount + '/' + maxP + ' players';
+    if (visEl) {
+      visEl.textContent = vis === 'friends' ? 'FRIENDS' : (vis === 'private' ? 'PRIVATE' : 'PUBLIC');
+      visEl.style.borderColor = vis === 'friends' ? '#ffff55' : (vis === 'private' ? '#aaaaaa' : '#55ff55');
+      visEl.style.color = vis === 'friends' ? '#ffff55' : (vis === 'private' ? '#dddddd' : '#55ff55');
+    }
+    if (transportEl) {
+      transportEl.textContent = transportLabel;
+      transportEl.style.color = transportColor;
+      transportEl.style.borderColor = transportColor;
+    }
+    if (playersEl) playersEl.textContent = isReconnecting ? 'Reconnecting...' : (pCount + '/' + maxP + ' players');
+    if (pvpBtn) {
+      pvpBtn.textContent = pvpOn ? 'PvP: ON' : 'PvP: OFF';
+      pvpBtn.disabled = !isOwnerOrHost;
+      pvpBtn.style.opacity = isOwnerOrHost ? '1' : '0.72';
+      pvpBtn.title = isOwnerOrHost ? 'Toggle Player-vs-Player Combat' : 'PvP setting (Host controlled)';
+    }
+    if (connNote) connNote.classList.toggle('hidden', !isReconnecting);
     if (ownerNote) ownerNote.classList.toggle('hidden', !isOwnerOrHost);
     if (closeBtn) closeBtn.classList.toggle('hidden', !isOwnerOrHost);
   };
@@ -8241,10 +8359,29 @@
 
     var code = mpStatus.roomCode || mpStatus.room || 'ROOM';
     var pCount = (Array.isArray(mpStatus.peers) ? mpStatus.peers.length : (mpStatus.peerCount || 0)) + 1;
+    var isReconnecting = mpStatus.connectionState === 'reconnecting' || mpStatus.status === 'reconnecting';
     if (this.el.roomHudCode) this.el.roomHudCode.textContent = String(code);
-    if (this.el.roomHudPlayers) this.el.roomHudPlayers.textContent = pCount + 'p';
+    if (this.el.roomHudPlayers) {
+      this.el.roomHudPlayers.textContent = isReconnecting ? 'Reconnecting...' : (pCount + 'p');
+      this.el.roomHudPlayers.style.color = isReconnecting ? '#ffaa00' : '';
+    }
+    if (this.el.roomHudTransport) {
+      var ws = mpStatus.webrtcStats || (MC.Multiplayer && typeof MC.Multiplayer.getTransportStats === 'function' ? MC.Multiplayer.getTransportStats() : null);
+      var tLabel = isReconnecting
+        ? 'Reconnecting'
+        : (mpStatus.transportLabel || (MC.MPWebRTCFastPath && ws ? MC.MPWebRTCFastPath.formatBadgeText(ws) : 'HTTP'));
+      var tColor = isReconnecting
+        ? '#ffaa00'
+        : (ws && ws.transport === 'p2p' ? '#55ff55' : (ws && ws.transport === 'hybrid' ? '#55ffff' : (ws && ws.transport === 'solo' ? '#aaaaaa' : '#ffaa00')));
+      this.el.roomHudTransport.textContent = tLabel;
+      this.el.roomHudTransport.style.color = tColor;
+      this.el.roomHudTransport.style.borderColor = tColor;
+    }
 
+    var voiceDisabledV2 = Boolean(MC.Multiplayer && MC.Multiplayer.version >= 2);
     if (this.el.roomVoiceToggle) {
+      this.el.roomVoiceToggle.classList.toggle('hidden', voiceDisabledV2);
+      if (voiceDisabledV2) return;
       var vst = voiceState || (MC.Voice && typeof MC.Voice.getState === 'function' ? MC.Voice.getState() : null);
       this.el.roomVoiceToggle.classList.remove('live', 'muted');
       if (!vst || !vst.enabled) {

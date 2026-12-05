@@ -332,11 +332,12 @@ class BrowserPage {
   }
 
   async navigate(url) {
+    try { await this.cdp.send('Page.bringToFront', {}, this.sessionId); } catch (_) {}
     await this.cdp.send('Page.navigate', { url }, this.sessionId);
     await waitFor(async () => {
       const state = await this.eval('document.readyState === "complete" && !!(window.MC && window.MC.gameInstance && window.MC.Multiplayer && window.MC.Platform)');
       return state === true;
-    }, { timeoutMs: 25000, label: `${this.label} page load` });
+    }, { timeoutMs: 45000, label: `${this.label} page load` });
   }
 
   async eval(expr) {
@@ -390,6 +391,9 @@ async function launchChrome(chromeBin) {
     '--use-angle=swiftshader-webgl',
     '--enable-webgl',
     '--ignore-gpu-blocklist',
+    '--allow-loopback-in-peer-connection',
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
     '--mute-audio',
     '--window-size=1280,720',
     'about:blank'
@@ -441,7 +445,7 @@ async function run() {
       hostPage.navigate(baseUrl + '/'),
       guestPage.navigate(baseUrl + '/')
     ]);
-    console.log('  [1/9] Loaded OpenVoxel in 2 isolated Chromium contexts (Host & Guest)');
+    console.log('  [1/14] Loaded OpenVoxel in 2 isolated Chromium contexts (Host & Guest)');
 
     // Step 2: Register/sign in both players as real authenticated users via MC.Platform
     const [hostAuth, guestAuth] = await Promise.all([
@@ -450,11 +454,26 @@ async function run() {
     ]);
     assert.equal(hostAuth.ok, true, `Host register failed: ${JSON.stringify(hostAuth)}`);
     assert.equal(guestAuth.ok, true, `Guest register failed: ${JSON.stringify(guestAuth)}`);
-    console.log('  [2/9] Authenticated HostLuke & GuestAlex against real /api/auth + SQLite');
+    console.log('  [2/14] Authenticated HostLuke & GuestAlex against real /api/auth + SQLite');
 
-    // Step 3: Host opens Online Hub UI & creates a room ("V2 E2E Arena", Amplified)
+    // Step 3: Host opens Online Hub UI from Title Screen & creates a room ("V2 E2E Arena", Amplified)
     await hostPage.click('#btn-title-online-hub');
     await waitFor(() => hostPage.eval(`!!document.querySelector('#ov-hub-room-name')`), { label: 'Host Online Hub Play tab' });
+
+    // Regression check: On Title Screen (panorama), "Host Current World" MUST NOT be shown!
+    const titleHubCheck = await hostPage.eval(`(() => {
+      const hostCurrent = document.querySelector('[data-action="host-current-world"]');
+      const hostRoom = document.querySelector('[data-action="host-room"]');
+      return {
+        hasHostCurrentBtn: Boolean(hostCurrent),
+        hostRoomText: hostRoom ? hostRoom.textContent.trim() : '',
+        hostRoomIsGreen: Boolean(hostRoom && hostRoom.classList.contains('green'))
+      };
+    })()`);
+    assert.equal(titleHubCheck.hasHostCurrentBtn, false, 'Title Screen Online Hub must NOT show "Host Current World" button');
+    assert.equal(titleHubCheck.hostRoomIsGreen, true, '"Create & Host Room" must be the primary green button on Title Screen');
+    assert.match(titleHubCheck.hostRoomText, /Create & Host Room/i, `Unexpected primary host button text: ${titleHubCheck.hostRoomText}`);
+
     await hostPage.setInput('#ov-hub-room-name', 'V2 E2E Arena');
     await hostPage.setInput('#ov-hub-room-world-type', 'amplified');
     await hostPage.setInput('#ov-hub-room-visibility', 'public');
@@ -464,12 +483,31 @@ async function run() {
       return await hostPage.eval(`(() => {
         const g = window.MC && window.MC.gameInstance;
         const mp = window.MC && window.MC.Multiplayer;
-        if (!g || !g.world || g.isPreview || !mp || !mp.isConnected()) return null;
+        if (!g || !g.world || !g.player || g.isPreview || !mp || !mp.isConnected()) return null;
         return mp.getRoomCode() || null;
       })()`);
     }, { timeoutMs: 25000, label: 'Host enters world with active roomCode' });
     assert.ok(roomCode && roomCode.length >= 4, `Expected valid roomCode, got ${roomCode}`);
-    console.log(`  [3/9] Host created & entered Amplified room ${roomCode} via live UI`);
+
+    // Verify Host is truly playing (not stuck on panorama), HUD visible, title hidden, chunks loaded
+    const hostPlayingState = await hostPage.eval(`(() => {
+      const g = window.MC.gameInstance;
+      return {
+        isPreview: g.isPreview,
+        screen: g.ui && g.ui.screen,
+        titleHidden: Boolean(document.getElementById('title-screen')?.classList.contains('hidden')),
+        hudVisible: Boolean(document.getElementById('hud') && !document.getElementById('hud').classList.contains('hidden')),
+        hasPlayer: Boolean(g.player),
+        chunksLoaded: g.world && g.world.chunks ? g.world.chunks.size : 0
+      };
+    })()`);
+    assert.equal(hostPlayingState.isPreview, false, 'Host must not remain in panorama preview');
+    assert.equal(hostPlayingState.screen, 'playing', 'Host screen must be playing');
+    assert.equal(hostPlayingState.titleHidden, true, 'Title screen must be hidden');
+    assert.equal(hostPlayingState.hudVisible, true, 'HUD must be visible');
+    assert.equal(hostPlayingState.hasPlayer, true, 'Host player must be spawned');
+    assert.ok(hostPlayingState.chunksLoaded > 0, `Expected chunks loaded, got ${hostPlayingState.chunksLoaded}`);
+    console.log(`  [3/14] Host created & entered Amplified room ${roomCode} via live UI (no panorama, ${hostPlayingState.chunksLoaded} chunks)`);
 
     // Step 4: Guest opens Online Hub UI, enters roomCode & clicks Join Room
     await guestPage.click('#btn-title-online-hub');
@@ -484,7 +522,7 @@ async function run() {
         return Boolean(g && g.world && !g.isPreview && mp && mp.isConnected() && mp.getRoomCode() === ${JSON.stringify(roomCode)});
       })()`);
     }, { timeoutMs: 25000, label: 'Guest joins room and enters world' });
-    console.log(`  [4/9] Guest joined room ${roomCode} via live UI`);
+    console.log(`  [4/14] Guest joined room ${roomCode} via live UI`);
 
     // Step 5: Verify EXACT SAME world.seed, worldMode, worldFingerprint, AND 128+ sampled blocks across 4 chunks!
     const sampleScript = `(() => {
@@ -535,7 +573,7 @@ async function run() {
       }
     }
     assert.equal(mismatches, 0, `Expected 0 block mismatches across ${hostWorld.sampleCount} sampled blocks, got ${mismatches}`);
-    console.log(`  [5/9] Verified 100% IDENTICAL worlds in both browsers: seed=${hostWorld.seed}, mode=${hostWorld.worldMode}, fp=${hostWorld.fingerprint}, ${hostWorld.sampleCount}/${hostWorld.sampleCount} blocks matched!`);
+    console.log(`  [5/14] Verified 100% IDENTICAL worlds in both browsers: seed=${hostWorld.seed}, mode=${hostWorld.worldMode}, fp=${hostWorld.fingerprint}, ${hostWorld.sampleCount}/${hostWorld.sampleCount} blocks matched!`);
 
     // Step 6: Bidirectional live block sync (Host places Gold Block 227, Guest places Diamond Block 229)
     const testCoord1 = { x: 4, y: 105, z: 4, id: 227 }; // MC.BLOCKS.GOLD_BLOCK
@@ -562,7 +600,275 @@ async function run() {
       const id = await hostPage.eval(`window.MC.gameInstance.world.getBlock(${testCoord2.x}, ${testCoord2.y}, ${testCoord2.z})`);
       return id === testCoord2.id;
     }, { timeoutMs: 8000, intervalMs: 120, label: 'Host receives Guest Diamond Block (229)' });
-    console.log('  [6/9] Bidirectional live block sync verified (Host Gold 227 <-> Guest Diamond 229)');
+    console.log('  [6/14] Bidirectional live block sync verified (Host Gold 227 <-> Guest Diamond 229)');
+
+    // Step 7 (NEW): Real WebRTC P2P Fast-Path, RTT, Adaptive HTTP Throttling & Zero-Duplicate Block Sync
+    const [hostP2P, guestP2P] = await Promise.all([
+      waitFor(async () => {
+        return await hostPage.eval(`(() => {
+          const mp = window.MC.Multiplayer;
+          const st = mp.getTransportStats ? mp.getTransportStats() : null;
+          if (!st || st.transport !== 'p2p' || st.openDataChannels < 1) return null;
+          return { stats: st, intervalMs: mp.getSyncIntervalMs ? mp.getSyncIntervalMs() : 0 };
+        })()`);
+      }, { timeoutMs: 20000, intervalMs: 200, label: 'Host establishes real WebRTC P2P DataChannel' }),
+      waitFor(async () => {
+        return await guestPage.eval(`(() => {
+          const mp = window.MC.Multiplayer;
+          const st = mp.getTransportStats ? mp.getTransportStats() : null;
+          if (!st || st.transport !== 'p2p' || st.openDataChannels < 1) return null;
+          return { stats: st, intervalMs: mp.getSyncIntervalMs ? mp.getSyncIntervalMs() : 0 };
+        })()`);
+      }, { timeoutMs: 20000, intervalMs: 200, label: 'Guest establishes real WebRTC P2P DataChannel' })
+    ]);
+
+    // Wait for ping/pong RTT measurement & steady-state HTTP throttling (~2500ms)
+    const p2pSteady = await waitFor(async () => {
+      return await hostPage.eval(`(() => {
+        const mp = window.MC.Multiplayer;
+        const st = mp.getTransportStats();
+        const intervalMs = mp.getSyncIntervalMs();
+        const hudTransport = document.getElementById('ov-room-hud-transport');
+        const legacyPill = document.getElementById('ov-mp-conn-pill');
+        if (st.avgRttMs === null || st.avgRttMs === undefined) return null;
+        if (intervalMs < 2000) return null;
+        return {
+          transport: st.transport,
+          avgRttMs: st.avgRttMs,
+          intervalMs,
+          hudBadge: hudTransport ? hudTransport.textContent.trim() : '',
+          legacyPillHidden: !legacyPill || legacyPill.style.display === 'none'
+        };
+      })()`);
+    }, { timeoutMs: 12000, intervalMs: 200, label: 'WebRTC RTT measured & HTTP interval throttled to >=2000ms' });
+    assert.equal(p2pSteady.transport, 'p2p', `Expected p2p transport, got ${p2pSteady.transport}`);
+    assert.ok(p2pSteady.avgRttMs >= 0, `Expected measured avgRttMs >= 0, got ${p2pSteady.avgRttMs}`);
+    assert.ok(p2pSteady.intervalMs >= 2000, `Expected throttled HTTP sync interval >= 2000ms, got ${p2pSteady.intervalMs}`);
+    assert.match(p2pSteady.hudBadge, /^P2P\s+\d+ms/i, `Expected unified top-right HUD badge to show P2P XXms, got "${p2pSteady.hudBadge}"`);
+    assert.equal(p2pSteady.legacyPillHidden, true, 'Legacy #ov-mp-conn-pill must stay hidden to prevent top-right HUD overlap');
+
+    // Live P2P 25Hz movement + P2P block edit with zero duplicate apply
+    await guestPage.eval(`(() => {
+      window.__e2eBlockHits = 0;
+      window.MC.Multiplayer.onBlockEdit((ev) => {
+        if (ev && ev.x === 5 && ev.y === 105 && ev.z === 5 && ev.id === 133) {
+          window.__e2eBlockHits++;
+        }
+      });
+    })()`);
+    await hostPage.eval(`(() => {
+      const g = window.MC.gameInstance;
+      g.player.x = 14.5;
+      g.player.y = 106.0;
+      g.player.z = 11.25;
+      g.world.setBlock(5, 105, 5, 133); // Emerald Block
+      window.MC.Multiplayer.sendBlockEdit(g.world.dimension || 'overworld', 5, 105, 5, 133, 0);
+    })()`);
+    await waitFor(async () => {
+      return await guestPage.eval(`(() => {
+        const g = window.MC.gameInstance;
+        const peers = window.MC.Multiplayer.getRemotePlayers();
+        const hostPeer = peers.find((p) => /HostLuke/i.test(p.name || ''));
+        const moved = hostPeer && Math.abs((hostPeer.targetX ?? hostPeer.x) - 14.5) < 1.0 && Math.abs((hostPeer.targetZ ?? hostPeer.z) - 11.25) < 1.0;
+        const blockOk = g.world.getBlock(5, 105, 5) === 133;
+        return moved && blockOk;
+      })()`);
+    }, { timeoutMs: 8000, intervalMs: 80, label: 'Guest receives live P2P movement & Emerald block' });
+    // Wait >1000ms for HTTP sync to flush and ensure zero duplicate apply of P2P block edit
+    await sleep(1100);
+    const dupHits = await guestPage.eval(`window.__e2eBlockHits`);
+    assert.equal(dupHits, 1, `Expected Emerald block edit to apply exactly once (zero P2P/HTTP duplicate), got ${dupHits}`);
+    console.log(`  [7/14] Real WebRTC P2P verified: transport=${p2pSteady.transport}, avgRtt=${p2pSteady.avgRttMs}ms, httpInterval=${p2pSteady.intervalMs}ms, badge="${p2pSteady.hudBadge}", 0 duplicate block applies!`);
+
+    // Step 8 (NEW): Co-op World Sync (Clock/Weather, Shared Chest + Sign, Q-Drop Replication & Claim)
+    const chestBlockId = await hostPage.eval(`window.MC.BLOCKS.CHEST`);
+    const signBlockId = await hostPage.eval(`window.MC.BLOCKS.OAK_SIGN || window.MC.BLOCKS.SIGN || 63`);
+    await hostPage.eval(`(() => {
+      const g = window.MC.gameInstance;
+      // 1) Sync dayTime & weather
+      g.dayTime = 0.72;
+      g.weather = 'rain';
+      window.MC.MPCoopSync.broadcastClockState(true);
+
+      // 2) Shared chest with 5 Diamonds (264)
+      const dim = g.world.dimension || 'overworld';
+      g.world.setBlock(10, 105, 4, ${chestBlockId});
+      window.MC.Multiplayer.sendBlockEdit(dim, 10, 105, 4, ${chestBlockId}, 0);
+      const chest = g.world.ensureBlockEntity(10, 105, 4, { type: 'chest', slots: new Array(27).fill(null) });
+      chest.slots[0] = { id: 264, count: 5 };
+      window.MC.MPCoopSync.syncBlockEntity(dim, 10, 105, 4, chest);
+
+      // 3) Shared sign with custom text
+      g.world.setBlock(12, 105, 4, ${signBlockId});
+      window.MC.Multiplayer.sendBlockEdit(dim, 12, 105, 4, ${signBlockId}, 0);
+      g.world.setSignLines(12, 105, 4, ['Hello', 'OpenVoxel', 'Co-op', 'Sync']);
+    })()`);
+
+    const coopVerified = await waitFor(async () => {
+      return await guestPage.eval(`(() => {
+        const g = window.MC.gameInstance;
+        const chest = g.world.getBlockEntity ? g.world.getBlockEntity(10, 105, 4) : null;
+        const slot0 = chest && Array.isArray(chest.slots) ? chest.slots[0] : null;
+        const sign = g.world.getBlockEntity ? g.world.getBlockEntity(12, 105, 4) : null;
+        const lines = sign && Array.isArray(sign.lines) ? sign.lines : null;
+        const timeOk = Math.abs(g.dayTime - 0.72) < 0.08;
+        const weatherOk = g.weather === 'rain';
+        const chestOk = Boolean(slot0 && slot0.id === 264 && slot0.count === 5);
+        const signOk = Boolean(lines && lines[0] === 'Hello' && lines[1] === 'OpenVoxel');
+        if (!timeOk || !weatherOk || !chestOk || !signOk) return null;
+        return { dayTime: g.dayTime, weather: g.weather, slot0, lines };
+      })()`);
+    }, { timeoutMs: 10000, intervalMs: 120, label: 'Guest receives synced clock/weather, chest items & sign text' });
+
+    // Q-drop replication & anti-dup pickup claim
+    const dropNetId = await hostPage.eval(`(() => {
+      const g = window.MC.gameInstance;
+      const d = g.entities.spawnDrop(20.5, 106.5, 20.5, 264, 3, { vx: 0, vy: 0, vz: 0 });
+      return d && (d.netId || d.dropId) || null;
+    })()`);
+    assert.ok(dropNetId, 'Host spawned Q-drop must have a netId');
+
+    await waitFor(async () => {
+      return await guestPage.eval(`(() => {
+        const g = window.MC.gameInstance;
+        return Boolean(g.entities.drops && g.entities.drops.some((d) => (d.netId || d.dropId) === ${JSON.stringify(dropNetId)}));
+      })()`);
+    }, { timeoutMs: 8000, intervalMs: 100, label: 'Guest receives replicated Q-drop' });
+
+    await guestPage.eval(`window.MC.MPCoopSync.claimDropPickup(${JSON.stringify(dropNetId)}, 3)`);
+    await waitFor(async () => {
+      const [hHas, gHas] = await Promise.all([
+        hostPage.eval(`Boolean(window.MC.gameInstance.entities.drops.some((d) => (d.netId || d.dropId) === ${JSON.stringify(dropNetId)}))`),
+        guestPage.eval(`Boolean(window.MC.gameInstance.entities.drops.some((d) => (d.netId || d.dropId) === ${JSON.stringify(dropNetId)}))`)
+      ]);
+      return !hHas && !gHas;
+    }, { timeoutMs: 8000, intervalMs: 100, label: 'Claimed Q-drop removed cleanly on both Host & Guest' });
+    console.log(`  [8/14] Co-op sync verified: dayTime=${coopVerified.dayTime.toFixed(2)}, weather=${coopVerified.weather}, chest(5 Diamonds), sign("${coopVerified.lines.join(' ')}"), & Q-drop claim (${dropNetId})`);
+
+    // Step 9 (NEW): Synced Entities, Guest Mob Hit Relay, PvP Combat & Tab Player List Overlay
+    const hostMobInfo = await hostPage.eval(`(() => {
+      const g = window.MC.gameInstance;
+      const m = g.entities.spawnMob('pig', 18.5, 106.0, 14.5);
+      if (m) {
+        m.hp = 10;
+        m.maxHp = 10;
+        if (window.MC.MPEntitiesPvP && typeof window.MC.MPEntitiesPvP.assignNetIds === 'function') {
+          window.MC.MPEntitiesPvP.assignNetIds(g.entities);
+        }
+      }
+      return m ? { netId: m.netId, hp: m.hp } : null;
+    })()`);
+    assert.ok(hostMobInfo && hostMobInfo.netId, 'Host spawned mob must have a stable netId');
+
+    await waitFor(async () => {
+      return await guestPage.eval(`(() => {
+        const mobs = window.MC.gameInstance.entities.mobs || [];
+        return Boolean(mobs.some((m) => m.netId === ${JSON.stringify(hostMobInfo.netId)}));
+      })()`);
+    }, { timeoutMs: 10000, intervalMs: 120, label: 'Guest mirrors Host mob with matching netId' });
+
+    await guestPage.eval(`window.MC.MPEntitiesPvP.sendMobHit(${JSON.stringify(hostMobInfo.netId)}, 4, 0.15, 'sword', 0)`);
+    await waitFor(async () => {
+      return await hostPage.eval(`(() => {
+        const m = (window.MC.gameInstance.entities.mobs || []).find((x) => x.netId === ${JSON.stringify(hostMobInfo.netId)});
+        return Boolean(m && m.hp <= ${hostMobInfo.hp - 4});
+      })()`);
+    }, { timeoutMs: 8000, intervalMs: 100, label: 'Host mob damaged by relayed Guest mob_hit intent' });
+
+    // PvP melee hit honors pvpEnabled: true (damages) vs pvpEnabled: false (blocked)
+    await Promise.all([
+      hostPage.eval(`(() => {
+        const g = window.MC.gameInstance;
+        g.player.gameMode = 'survival';
+        window.MC.Multiplayer.setPvpEnabled(true);
+      })()`),
+      guestPage.eval(`(() => {
+        const g = window.MC.gameInstance;
+        g.player.gameMode = 'survival';
+        g.player.hp = 20; g.player.health = 20; g.player.invulnTimer = 0; g.player.isBlocking = false;
+      })()`)
+    ]);
+    await waitFor(async () => {
+      return await hostPage.eval(`(() => {
+        const peers = window.MC.Multiplayer.getRemotePlayers();
+        const gp = peers.find((p) => /GuestAlex/i.test(p.name || ''));
+        return Boolean(gp && typeof gp.x === 'number' && typeof gp.y === 'number');
+      })()`);
+    }, { timeoutMs: 6000, intervalMs: 100, label: 'Host has GuestAlex remote peer transform' });
+
+    const pvpHitOn = await hostPage.eval(`(() => {
+      const g = window.MC.gameInstance;
+      const peers = window.MC.Multiplayer.getRemotePlayers();
+      const gp = peers.find((p) => /GuestAlex/i.test(p.name || ''));
+      g.player.x = gp.x; g.player.y = gp.y; g.player.z = gp.z + 2.0;
+      g.player.vx = 0; g.player.vy = 0; g.player.vz = 0;
+      return window.MC.MPEntitiesPvP.checkPvpHit(g.player, peers, {
+        multiplayer: window.MC.Multiplayer,
+        world: g.world,
+        ui: g.ui,
+        damage: 4,
+        knockback: 0.25,
+        weapon: 'iron_sword',
+        pvpEnabled: true,
+        origin: [gp.x, gp.y + 1.1, gp.z + 2.0],
+        dir: [0, 0, -1],
+        reach: 4.5
+      });
+    })()`);
+    assert.equal(pvpHitOn && pvpHitOn.hit, true, `Expected PvP melee hit to land when pvpEnabled=true, got ${JSON.stringify(pvpHitOn)}`);
+
+    const guestHpAfterHit = await waitFor(async () => {
+      return await guestPage.eval(`(() => {
+        const p = window.MC.gameInstance.player;
+        const hp = typeof p.health === 'number' ? p.health : p.hp;
+        return hp < 20 ? hp : null;
+      })()`);
+    }, { timeoutMs: 8000, intervalMs: 100, label: 'Guest takes PvP damage when pvpEnabled=true' });
+
+    // Disable PvP -> melee hit must be blocked and Guest HP stays 20!
+    await hostPage.eval(`window.MC.Multiplayer.setPvpEnabled(false)`);
+    await waitFor(() => guestPage.eval(`window.MC.Multiplayer.isPvpEnabled() === false && window.MC.gameInstance.world.pvpEnabled === false`), { timeoutMs: 8000, intervalMs: 100, label: 'Guest receives pvpEnabled=false' });
+    await guestPage.eval(`(() => { const p = window.MC.gameInstance.player; p.hp = 20; p.health = 20; p.invulnTimer = 0; })()`);
+    const pvpHitOff = await hostPage.eval(`(() => {
+      const g = window.MC.gameInstance;
+      const peers = window.MC.Multiplayer.getRemotePlayers();
+      const gp = peers.find((p) => /GuestAlex/i.test(p.name || ''));
+      g.player.x = gp.x; g.player.y = gp.y; g.player.z = gp.z + 2.0;
+      return window.MC.MPEntitiesPvP.checkPvpHit(g.player, peers, {
+        multiplayer: window.MC.Multiplayer,
+        world: g.world,
+        ui: g.ui,
+        damage: 4,
+        weapon: 'iron_sword',
+        pvpEnabled: g.world.pvpEnabled,
+        origin: [gp.x, gp.y + 1.1, gp.z + 2.0],
+        dir: [0, 0, -1],
+        reach: 4.5
+      });
+    })()`);
+    assert.equal(Boolean(pvpHitOff && pvpHitOff.blocked), true, `Expected PvP hit to be blocked when pvpEnabled=false, got ${JSON.stringify(pvpHitOff)}`);
+    assert.equal(pvpHitOff && pvpHitOff.reason, 'pvp_disabled', `Expected reason=pvp_disabled, got ${JSON.stringify(pvpHitOff)}`);
+    await sleep(300);
+    const guestHpBlocked = await guestPage.eval(`window.MC.gameInstance.player.health ?? window.MC.gameInstance.player.hp`);
+    assert.equal(guestHpBlocked, 20, `Guest HP must stay 20 when PvP is disabled, got ${guestHpBlocked}`);
+    await hostPage.eval(`window.MC.Multiplayer.setPvpEnabled(true)`);
+
+    // Holding Tab shows player list overlay with players + P2P transport badge
+    const tabOverlayState = await guestPage.eval(`(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true }));
+      const el = document.getElementById('ov-mp-tab-overlay');
+      const visible = Boolean(el && el.style.display !== 'none');
+      const text = el ? el.textContent : '';
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true }));
+      const hiddenAfter = !el || el.style.display === 'none';
+      return { visible, hiddenAfter, text };
+    })()`);
+    assert.equal(tabOverlayState.visible, true, 'Holding Tab must show #ov-mp-tab-overlay');
+    assert.equal(tabOverlayState.hiddenAfter, true, 'Releasing Tab must hide #ov-mp-tab-overlay');
+    assert.match(tabOverlayState.text, /HostLuke/i, `Tab overlay must list HostLuke: ${tabOverlayState.text}`);
+    assert.match(tabOverlayState.text, /GuestAlex/i, `Tab overlay must list GuestAlex: ${tabOverlayState.text}`);
+    assert.match(tabOverlayState.text, /P2P/i, `Tab overlay must show P2P transport badge: ${tabOverlayState.text}`);
+    console.log(`  [9/14] Entities, PvP & Tab HUD verified: mob(${hostMobInfo.netId}) mirrored & damaged, PvP on(HP->${guestHpAfterHit})/off(blocked), Tab overlay shows players + P2P!`);
 
     // Step 7: Host opens Pause Menu, verifies #pause-mp-strip, clicks Leave World -> Guest stays & places 3rd block!
     await hostPage.eval(`window.MC.gameInstance.pauseGame()`);
@@ -604,7 +910,7 @@ async function run() {
     })()`);
     // Wait briefly for coalesced instant flush to commit Guest's Glowstone block to server DB
     await sleep(450);
-    console.log('  [7/9] Host left to Title Screen; Guest stayed connected, became active host & placed Glowstone (45)');
+    console.log('  [10/14] Host left to Title Screen; Guest stayed connected, became active host & placed Glowstone (45)');
 
     // Step 8: Host opens Online Hub -> sees pinned "Your Active Room" banner -> clicks Rejoin!
     await hostPage.click('#btn-title-online-hub');
@@ -632,6 +938,10 @@ async function run() {
         const b1 = w.getBlock(${testCoord1.x}, ${testCoord1.y}, ${testCoord1.z});
         const b2 = w.getBlock(${testCoord2.x}, ${testCoord2.y}, ${testCoord2.z});
         const b3 = w.getBlock(${testCoord3.x}, ${testCoord3.y}, ${testCoord3.z});
+        const chest = w.getBlockEntity ? w.getBlockEntity(10, 105, 4) : null;
+        const chestSlot0 = chest && Array.isArray(chest.slots) ? chest.slots[0] : null;
+        const sign = w.getBlockEntity ? w.getBlockEntity(12, 105, 4) : null;
+        const signLines = sign && Array.isArray(sign.lines) ? sign.lines : null;
         if (peers.length < 1 || b3 !== ${testCoord3.id}) return null;
         return {
           seed: w.seed,
@@ -639,18 +949,22 @@ async function run() {
           fingerprint: w.getWorldFingerprint(),
           peerCount: peers.length,
           peerNames: peers.map((p) => p.name),
-          b1, b2, b3
+          b1, b2, b3,
+          chestSlot0,
+          signLines
         };
       })()`);
-    }, { timeoutMs: 10000, intervalMs: 150, label: 'Rejoined Host sees Guest & all 3 blocks' });
+    }, { timeoutMs: 10000, intervalMs: 150, label: 'Rejoined Host sees Guest, all 3 blocks & persisted chest/sign' });
 
     assert.equal(rejoinVerify.seed, hostWorld.seed, 'Rejoined world seed must match original');
     assert.equal(rejoinVerify.fingerprint, hostWorld.fingerprint, 'Rejoined worldFingerprint must match original');
     assert.equal(rejoinVerify.b1, testCoord1.id, 'Rejoined Host must still have Gold Block (227)');
     assert.equal(rejoinVerify.b2, testCoord2.id, 'Rejoined Host must still have Diamond Block (229)');
     assert.equal(rejoinVerify.b3, testCoord3.id, 'Rejoined Host must see Glowstone (45) Guest placed while Host was away');
+    assert.ok(rejoinVerify.chestSlot0 && rejoinVerify.chestSlot0.id === 264 && rejoinVerify.chestSlot0.count === 5, `Rejoined Host must have persisted chest 5 Diamonds, got ${JSON.stringify(rejoinVerify.chestSlot0)}`);
+    assert.ok(rejoinVerify.signLines && rejoinVerify.signLines[0] === 'Hello' && rejoinVerify.signLines[1] === 'OpenVoxel', `Rejoined Host must have persisted sign text, got ${JSON.stringify(rejoinVerify.signLines)}`);
     assert.ok(rejoinVerify.peerNames.some((n) => /GuestAlex/i.test(n)), `Rejoined Host must see GuestAlex (peers=${JSON.stringify(rejoinVerify.peerNames)})`);
-    console.log(`  [8/9] Host rejoined via pinned banner: identical fp=${rejoinVerify.fingerprint}, sees GuestAlex, AND sees Glowstone (45)!`);
+    console.log(`  [11/14] Host rejoined via pinned banner: identical fp=${rejoinVerify.fingerprint}, sees GuestAlex, Glowstone (45), AND persisted Chest & Sign!`);
 
     // Step 9: Host opens Pause Menu and clicks Close Room -> Guest receives room_closed and exits cleanly!
     await hostPage.eval(`window.MC.gameInstance.pauseGame()`);
@@ -664,19 +978,151 @@ async function run() {
     await waitFor(async () => {
       return await guestPage.eval(`window.MC.gameInstance.isPreview === true && !window.MC.Multiplayer.isConnected()`);
     }, { timeoutMs: 10000, intervalMs: 150, label: 'Guest cleanly exited after host closed room' });
-    console.log('  [9/9] Host closed room -> Guest cleanly exited to Title Screen!');
+    console.log('  [12/14] Host closed room -> Guest cleanly exited to Title Screen!');
 
-    // Step 10: Assert ZERO errors across BOTH browsers!
+    // Step 10: Regression tests for panorama-host guard & in-game "Host Current World"
+    // 10a. Calling hostOnlineRoom({ useCurrentWorld: true }) while on Title Screen MUST spawn a real world (never panorama!)
+    const guardedCode = await hostPage.eval(`(async () => {
+      const g = window.MC.gameInstance;
+      const res = await g.hostOnlineRoom({ useCurrentWorld: true, worldName: 'Title Guard Room', visibility: 'public' });
+      return {
+        ok: Boolean(res && res.ok),
+        code: res && (res.code || res.roomCode) || '',
+        isPreview: g.isPreview,
+        screen: g.ui && g.ui.screen,
+        hasPlayer: Boolean(g.player),
+        titleHidden: Boolean(document.getElementById('title-screen')?.classList.contains('hidden')),
+        hudVisible: Boolean(document.getElementById('hud') && !document.getElementById('hud').classList.contains('hidden')),
+        chunksLoaded: g.world && g.world.chunks ? g.world.chunks.size : 0
+      };
+    })()`);
+    assert.equal(guardedCode.ok, true, 'Guarded hostOnlineRoom from Title Screen must succeed');
+    assert.equal(guardedCode.isPreview, false, 'Guarded hostOnlineRoom must exit panorama preview');
+    assert.equal(guardedCode.screen, 'playing', 'Guarded hostOnlineRoom must enter playing screen');
+    assert.equal(guardedCode.hasPlayer, true, 'Guarded hostOnlineRoom must spawn a real player');
+    assert.equal(guardedCode.titleHidden, true, 'Title screen must be hidden after guarded host');
+    assert.equal(guardedCode.hudVisible, true, 'HUD must be visible after guarded host');
+    assert.ok(guardedCode.chunksLoaded > 0, 'Chunks must be loaded after guarded host');
+    await hostPage.eval(`window.MC.gameInstance.closeOnlineRoom(${JSON.stringify(guardedCode.code)})`);
+    await waitFor(() => hostPage.eval(`window.MC.gameInstance.isPreview === true && !window.MC.Multiplayer.isConnected()`), { timeoutMs: 10000, label: 'Host back on Title Screen after guarded test' });
+
+    // 10b. In-game Pause -> Online Hub -> "Host Current World" IS shown and hosts the active world & its placed block!
+    const currentWorldPrep = await hostPage.eval(`(async () => {
+      const g = window.MC.gameInstance;
+      await g.startQuickWorld('creative', 777123, 'default', 'My Castle');
+      g.world.setBlock(5, 106, 5, 227); // Gold Block
+      g.pauseGame();
+      return { seed: g.world.seed, isPreview: g.isPreview, screen: g.ui.screen };
+    })()`);
+    assert.equal(currentWorldPrep.isPreview, false, 'Host should be in real world before Pause -> Online Hub');
+    await hostPage.click('#btn-pause-online-hub');
+    await waitFor(() => hostPage.eval(`!!document.querySelector('[data-action="host-current-world"]')`), { timeoutMs: 8000, label: 'In-game Online Hub shows Host Current World button' });
+    await hostPage.click('[data-action="host-current-world"]');
+
+    const currentRoomCode = await waitFor(async () => {
+      return await hostPage.eval(`(() => {
+        const g = window.MC.gameInstance;
+        const mp = window.MC.Multiplayer;
+        if (!g || g.isPreview || !g.player || g.ui.screen !== 'playing' || !mp.isConnected()) return null;
+        return mp.getRoomCode() || null;
+      })()`);
+    }, { timeoutMs: 15000, label: 'Host Current World succeeds from Pause Menu' });
+
+    const currentHostSeed = await hostPage.eval(`window.MC.gameInstance.world.seed`);
+    assert.equal(currentHostSeed, currentWorldPrep.seed, 'Host Current World must keep the exact existing world seed');
+
+    // Guest joins that current-world room and sees the pre-existing Gold Block (227)!
+    await guestPage.click('#btn-title-online-hub');
+    await waitFor(() => guestPage.eval(`!!document.querySelector('#ov-hub-join-code')`), { label: 'Guest Online Hub for current-world room' });
+    await guestPage.setInput('#ov-hub-join-code', currentRoomCode);
+    await guestPage.click('[data-action="join-code"]');
+    await waitFor(async () => {
+      return await guestPage.eval(`(() => {
+        const g = window.MC.gameInstance;
+        return Boolean(g && g.world && !g.isPreview && g.player && g.world.seed === ${currentWorldPrep.seed} && g.world.getBlock(5, 106, 5) === 227);
+      })()`);
+    }, { timeoutMs: 20000, label: 'Guest joins Host Current World room and sees pre-placed Gold Block' });
+    console.log(`  [13/14] Panorama-host guard & Pause -> Host Current World (${currentRoomCode}) verified with Guest sync!`);
+
+    // Step 11: Fresh UNAUTHENTICATED browser opens /?room=CODE invite link -> auto-drops into hosted world!
+    // Also verifies URL cleanup (history.replaceState), PvP toggle sync, and hidden dead V voice controls!
+    const { browserContextId: inviteCtxId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
+    const { targetId: inviteTargetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId: inviteCtxId });
+    const { sessionId: inviteSessId } = await cdp.send('Target.attachToTarget', { targetId: inviteTargetId, flatten: true });
+    const inviteGuestPage = new BrowserPage(cdp, inviteSessId, 'InviteGuest');
+    await inviteGuestPage.init();
+    await inviteGuestPage.navigate(`${baseUrl}/?room=${encodeURIComponent(currentRoomCode)}`);
+
+    const inviteJoined = await waitFor(async () => {
+      return await inviteGuestPage.eval(`(() => {
+        const g = window.MC && window.MC.gameInstance;
+        const mp = window.MC && window.MC.Multiplayer;
+        if (!g || !g.world || g.isPreview || !g.player || !mp || !mp.isConnected()) return null;
+        if (mp.getRoomCode() !== ${JSON.stringify(currentRoomCode)}) return null;
+        if (location.search.includes('room=')) return null;
+        const st = mp.getStatus();
+        return {
+          seed: g.world.seed,
+          block: g.world.getBlock(5, 106, 5),
+          playerName: st.playerName,
+          pvpEnabled: st.pvpEnabled,
+          worldPvp: g.world.pvpEnabled,
+          titleHidden: Boolean(document.getElementById('title-screen')?.classList.contains('hidden')),
+          hudVisible: Boolean(document.getElementById('hud') && !document.getElementById('hud').classList.contains('hidden')),
+          cleanHref: location.href,
+          voiceBtnHidden: Boolean(document.getElementById('btn-cycle-voice-mode')?.classList.contains('hidden')),
+          voiceCtrlHidden: Boolean(document.getElementById('ctrl-row-voice')?.classList.contains('hidden')),
+          voiceHudHidden: Boolean(document.getElementById('ov-room-voice-toggle')?.classList.contains('hidden'))
+        };
+      })()`);
+    }, { timeoutMs: 25000, intervalMs: 150, label: 'Unauthenticated guest auto-joins via ?room=CODE invite link' });
+
+    assert.equal(inviteJoined.seed, currentWorldPrep.seed, 'Invite-link guest world seed must match Host');
+    assert.equal(inviteJoined.block, 227, 'Invite-link guest must see Host pre-placed Gold Block');
+    assert.match(inviteJoined.playerName, /^Guest_[A-Z0-9]{4}$/, `Expected clean auto-assigned guest name, got ${inviteJoined.playerName}`);
+    assert.equal(inviteJoined.titleHidden, true, 'Title screen must be hidden after ?room= auto-join');
+    assert.equal(inviteJoined.hudVisible, true, 'HUD must be visible after ?room= auto-join');
+    assert.equal(inviteJoined.pvpEnabled, true, 'PvP must default to enabled');
+    assert.equal(inviteJoined.worldPvp, true, 'world.pvpEnabled must match room PvP state');
+    assert.equal(inviteJoined.voiceBtnHidden, true, 'Dead voice mode button must be hidden in Server-V2');
+    assert.equal(inviteJoined.voiceCtrlHidden, true, 'Dead Push-to-Talk V controls row must be hidden in Server-V2');
+    assert.equal(inviteJoined.voiceHudHidden, true, 'Dead HUD voice toggle must be hidden in Server-V2');
+
+    // Host toggles PvP OFF via #pause-mp-pvp -> InviteGuest receives PvP OFF live!
+    await hostPage.eval(`window.MC.gameInstance.pauseGame()`);
+    await waitFor(() => hostPage.eval(`!!document.querySelector('#pause-mp-pvp') && !document.querySelector('#pause-mp-strip').classList.contains('hidden')`), { timeoutMs: 5000, label: 'Host #pause-mp-pvp visible' });
+    await hostPage.click('#pause-mp-pvp');
+    await waitFor(async () => {
+      return await hostPage.eval(`document.querySelector('#pause-mp-pvp')?.textContent?.trim() === 'PvP: OFF' && window.MC.Multiplayer.isPvpEnabled() === false`);
+    }, { timeoutMs: 5000, label: 'Host #pause-mp-pvp toggled to PvP: OFF' });
+
+    await waitFor(async () => {
+      return await inviteGuestPage.eval(`window.MC.Multiplayer.isPvpEnabled() === false && window.MC.gameInstance.world.pvpEnabled === false`);
+    }, { timeoutMs: 8000, intervalMs: 150, label: 'InviteGuest receives PvP OFF live from Host' });
+
+    await hostPage.eval(`window.MC.gameInstance.closeOnlineRoom(${JSON.stringify(currentRoomCode)})`);
+    await waitFor(async () => {
+      const g1 = await guestPage.eval(`window.MC.gameInstance.isPreview === true && !window.MC.Multiplayer.isConnected()`);
+      const g2 = await inviteGuestPage.eval(`window.MC.gameInstance.isPreview === true && !window.MC.Multiplayer.isConnected()`);
+      return g1 && g2;
+    }, { timeoutMs: 10000, intervalMs: 150, label: 'Both guests cleanly exited after Host closed room' });
+    console.log(`  [14/14] Unauthenticated ?room=${currentRoomCode} guest auto-join (${inviteJoined.playerName}), URL cleanup, PvP toggle & hidden V voice UI verified!`);
+
+    // Assert ZERO errors across ALL 3 browsers!
     assert.deepEqual(hostPage.pageErrors, [], `Host uncaught page errors: ${JSON.stringify(hostPage.pageErrors)}`);
     assert.deepEqual(guestPage.pageErrors, [], `Guest uncaught page errors: ${JSON.stringify(guestPage.pageErrors)}`);
+    assert.deepEqual(inviteGuestPage.pageErrors, [], `InviteGuest uncaught page errors: ${JSON.stringify(inviteGuestPage.pageErrors)}`);
     assert.deepEqual(hostPage.webglErrors, [], `Host WebGL errors: ${JSON.stringify(hostPage.webglErrors)}`);
     assert.deepEqual(guestPage.webglErrors, [], `Guest WebGL errors: ${JSON.stringify(guestPage.webglErrors)}`);
+    assert.deepEqual(inviteGuestPage.webglErrors, [], `InviteGuest WebGL errors: ${JSON.stringify(inviteGuestPage.webglErrors)}`);
     assert.deepEqual(hostPage.consoleErrors, [], `Host console errors: ${JSON.stringify(hostPage.consoleErrors)}`);
     assert.deepEqual(guestPage.consoleErrors, [], `Guest console errors: ${JSON.stringify(guestPage.consoleErrors)}`);
+    assert.deepEqual(inviteGuestPage.consoleErrors, [], `InviteGuest console errors: ${JSON.stringify(inviteGuestPage.consoleErrors)}`);
     assert.deepEqual(hostPage.failedRequests, [], `Host failed HTTP requests: ${JSON.stringify(hostPage.failedRequests)}`);
     assert.deepEqual(guestPage.failedRequests, [], `Guest failed HTTP requests: ${JSON.stringify(guestPage.failedRequests)}`);
+    assert.deepEqual(inviteGuestPage.failedRequests, [], `InviteGuest failed HTTP requests: ${JSON.stringify(inviteGuestPage.failedRequests)}`);
 
-    console.log('\nPASS: 2-Browser Chromium Multiplayer V2 E2E passed with 0 console/page/WebGL/network errors!\n');
+    console.log('\nPASS: 3-Context Chromium Multiplayer V2 E2E passed with 0 console/page/WebGL/network errors!\n');
   } catch (err) {
     if (hostPage || guestPage) {
       console.error('--- E2E Diagnostics ---');
@@ -685,6 +1131,26 @@ async function run() {
           const st = await p.eval(`(() => ({
             isPreview: window.MC && window.MC.gameInstance ? window.MC.gameInstance.isPreview : null,
             mp: window.MC && window.MC.Multiplayer ? window.MC.Multiplayer.getStatus() : null,
+            pcDebug: (() => {
+              const fp = window.MC && window.MC.Multiplayer && window.MC.Multiplayer._session && window.MC.Multiplayer._session._fastPath;
+              if (!fp || !fp._peers) return null;
+              const out = {};
+              fp._peers.forEach((peer, id) => {
+                out[id] = {
+                  state: peer.state,
+                  retries: peer.retryCount,
+                  sig: peer.pc ? peer.pc.signalingState : null,
+                  ice: peer.pc ? peer.pc.iceConnectionState : null,
+                  conn: peer.pc ? peer.pc.connectionState : null,
+                  gath: peer.pc ? peer.pc.iceGatheringState : null,
+                  hasLocal: Boolean(peer.pc && peer.pc.localDescription),
+                  hasRemote: Boolean(peer.pc && peer.pc.remoteDescription),
+                  fast: peer.fastCh ? peer.fastCh.readyState : null,
+                  rel: peer.relCh ? peer.relCh.readyState : null
+                };
+              });
+              return out;
+            })(),
             toast: document.querySelector('#toast, .ov-toast, .toast') ? document.querySelector('#toast, .ov-toast, .toast').textContent : null
           }))()`);
           console.error(`[${p.label}] state=`, JSON.stringify(st));

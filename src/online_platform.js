@@ -2352,10 +2352,73 @@
       render();
     }
 
+    function buildRoomInviteUrl(code) {
+      var clean = String(code || '').trim().toUpperCase();
+      if (!clean) return '';
+      if (typeof location !== 'undefined' && location.origin && location.origin !== 'null') {
+        return location.origin + '/?room=' + encodeURIComponent(clean);
+      }
+      return '?room=' + encodeURIComponent(clean);
+    }
+
+    function copyTextWithFallback(text) {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        return navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () { return false; });
+      }
+      if (typeof document !== 'undefined' && document.body) {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          var ok = document.execCommand && document.execCommand('copy');
+          document.body.removeChild(ta);
+          return Promise.resolve(Boolean(ok));
+        } catch (_) {}
+      }
+      return Promise.resolve(false);
+    }
+
+    function flashCopiedBtn(btnEl) {
+      if (!btnEl) return;
+      var orig = btnEl.dataset.origLabel || btnEl.textContent;
+      btnEl.dataset.origLabel = orig;
+      btnEl.textContent = 'Copied!';
+      btnEl.style.borderColor = '#55ff55';
+      btnEl.style.color = '#55ff55';
+      if (btnEl._copyTimer) clearTimeout(btnEl._copyTimer);
+      btnEl._copyTimer = setTimeout(function () {
+        btnEl._copyTimer = null;
+        btnEl.textContent = orig;
+        btnEl.style.borderColor = '';
+        btnEl.style.color = '';
+      }, 1500);
+    }
+
     function renderPlayTab() {
       var curMp = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
       var curCode = (curMp && curMp.connected && curMp.roomCode) ? String(curMp.roomCode).toUpperCase() : '';
       var hasActiveWorld = typeof cb.hasActiveWorld === 'function' ? Boolean(cb.hasActiveWorld()) : false;
+
+      var currentRoomBannerHtml = curCode
+        ? '<div class="ov-hub-card" data-testid="ov-current-room-banner" style="border-color:#55ffff;margin-bottom:10px;background:rgba(12,28,36,0.88)">' +
+            '<div class="ov-hub-row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+              '<div>' +
+                '<div style="font-size:11px;color:#55ffff;letter-spacing:1px;text-transform:uppercase;margin-bottom:2px">Currently In Room</div>' +
+                '<strong style="font-size:15px;color:#ffffff">' + escapeHtml((curMp && curMp.worldName) || 'Online Room') + '</strong> ' +
+                '<span class="ov-hub-badge" style="color:#55ffff">' + escapeHtml(curCode) + '</span> ' +
+                '<span class="ov-hub-badge">' + ((curMp && curMp.playerCount) || 1) + '/' + ((curMp && curMp.maxPlayers) || 8) + ' players</span>' +
+              '</div>' +
+              '<div class="ov-hub-row">' +
+                '<button type="button" class="ov-hub-btn green" data-copy-room-link="' + escapeHtml(curCode) + '">Copy Invite Link</button>' +
+                '<button type="button" class="ov-hub-btn ghost" data-copy-room-code="' + escapeHtml(curCode) + '">Copy Code</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        : '';
 
       // Pinned "Your Active Room" banner when the user owns an open room they're not currently inside
       var ownedRooms = cache.rooms.filter(function (r) {
@@ -2374,6 +2437,7 @@
                 '<span class="ov-hub-badge">' + pCount + '/' + maxP + ' players</span>' +
               '</div>' +
               '<div class="ov-hub-row">' +
+                '<button type="button" class="ov-hub-btn" data-copy-room-link="' + escapeHtml(r.code) + '">Copy Invite Link</button>' +
                 '<button type="button" class="ov-hub-btn green" data-rejoin-room="' + escapeHtml(r.code) + '">Rejoin</button>' +
                 '<button type="button" class="ov-hub-btn danger" data-close-owned-room="' + escapeHtml(r.code) + '">Close Room</button>' +
               '</div>' +
@@ -2433,6 +2497,7 @@
             '</div>' +
             '<div class="ov-hub-row">' +
             '<span class="ov-hub-ping">' + pCount + '/' + maxP + ' ' + pingSvg + '</span>' +
+            '<button type="button" class="ov-hub-btn ghost" data-copy-room-link="' + escapeHtml(r.code) + '">Copy Link</button>' +
             msgHostBtn +
             '<button type="button" class="ov-hub-btn green" data-join-room="' + escapeHtml(r.code) + '">' + joinBtnLabel + '</button>' +
             '</div>' +
@@ -2464,7 +2529,7 @@
         ? '<button type="button" class="ov-hub-btn green" data-action="host-current-world">Host Current World</button>'
         : '';
 
-      return ownedBannerHtml +
+      return currentRoomBannerHtml + ownedBannerHtml +
       '<div class="ov-hub-grid">' +
         '<div class="ov-hub-card">' +
           '<div class="ov-hub-row" style="justify-content:space-between">' +
@@ -2974,6 +3039,29 @@
         return;
       }
 
+      if (target.dataset.copyRoomLink) {
+        var linkCode = String(target.dataset.copyRoomLink || '').trim().toUpperCase();
+        var inviteUrl = buildRoomInviteUrl(linkCode);
+        flashCopiedBtn(target);
+        copyTextWithFallback(inviteUrl).then(function () {
+          if (typeof cb.onNotify === 'function') {
+            try { cb.onNotify('Copied invite link for ' + linkCode + '!', 'ok'); } catch (_) {}
+          }
+        });
+        return;
+      }
+
+      if (target.dataset.copyRoomCode) {
+        var copyCode = String(target.dataset.copyRoomCode || '').trim().toUpperCase();
+        flashCopiedBtn(target);
+        copyTextWithFallback(copyCode).then(function () {
+          if (typeof cb.onNotify === 'function') {
+            try { cb.onNotify('Copied room code: ' + copyCode, 'ok'); } catch (_) {}
+          }
+        });
+        return;
+      }
+
       if (target.dataset.rejoinRoom) {
         var rCode = target.dataset.rejoinRoom;
         var rMatch = cache.rooms.find(function (r) { return r.code === rCode; });
@@ -3079,7 +3167,8 @@
         var rawVis = visEl ? String(visEl.value || '').trim().toLowerCase() : (pubEl ? (pubEl.checked ? 'public' : 'private') : 'public');
         var visibility = (rawVis === 'public' || rawVis === 'friends' || rawVis === 'private') ? rawVis : 'public';
         var worldType = wtEl ? String(wtEl.value || 'default').trim().toLowerCase() : 'default';
-        var isCurrent = action === 'host-current-world';
+        var canHostCurrent = typeof cb.hasActiveWorld === 'function' ? Boolean(cb.hasActiveWorld()) : false;
+        var isCurrent = action === 'host-current-world' && canHostCurrent;
         var opts = {
           worldName: (nameEl && nameEl.value.trim()) || (isCurrent ? '' : (MiniGames.getMode(selectedMode).name + ' Room')),
           worldMode: worldType,

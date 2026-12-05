@@ -867,10 +867,12 @@
     });
   };
 
-  Game.prototype.startQuickWorld = function (mode, seed, worldMode) {
+  Game.prototype.startQuickWorld = function (mode, seed, worldMode, customName) {
     var self = this;
     var gm = mode === 'creative' ? 'creative' : 'survival';
-    var name = gm === 'creative' ? 'Creative World' : 'Survival World';
+    var name = (typeof customName === 'string' && customName.trim())
+      ? customName.trim()
+      : (gm === 'creative' ? 'Creative World' : 'Survival World');
     var seedVal = seed != null ? seed : (Math.floor(Math.random() * 2147483646) + 1);
     var wm = (MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function')
       ? MC.WorldModes.normalizeMode(worldMode || (this.ui && this.ui.worldMode) || 'default')
@@ -1046,6 +1048,9 @@
 
   Game.prototype.saveCurrentWorld = function (notify, captureThumbnail) {
     var self = this;
+    if (!notify && this.currentWorldMeta && String(this.currentWorldMeta.id || '').indexOf('mp_') === 0) {
+      return Promise.resolve(null);
+    }
     var doThumb = (captureThumbnail !== undefined) ? !!captureThumbnail : !!notify;
     var payload = this._buildSavePayload(doThumb);
     if (!payload) return Promise.resolve(null);
@@ -1292,7 +1297,7 @@
   };
 
   Game.prototype.getMultiplayerWorldState = function () {
-    if (!this.world) return null;
+    if (!this.world || this.isPreview) return null;
     var canonicalSeed = (MC.Noise && typeof MC.Noise.normalizeSeed === 'function')
       ? MC.Noise.normalizeSeed(this.world.seed)
       : (this.world.seed | 0);
@@ -1311,6 +1316,9 @@
       worldFingerprint: typeof this.world.getWorldFingerprint === 'function' ? this.world.getWorldFingerprint() : '',
       spawn: spawn,
       initialBlocks: typeof this.world.exportModifiedBlockList === 'function' ? this.world.exportModifiedBlockList(5000) : [],
+      blockEntities: (MC.MPCoopSync && typeof MC.MPCoopSync.exportBlockEntitiesSnapshot === 'function')
+        ? MC.MPCoopSync.exportBlockEntitiesSnapshot(this.world)
+        : [],
       worldMods: typeof this.world.exportModifications === 'function' ? this.world.exportModifications() : null,
       dayTime: this.dayTime,
       dayCount: this.dayCount,
@@ -1318,10 +1326,72 @@
     };
   };
 
+  Game.prototype._attachMultiplayerSessionSystems = function (isHost, welcomeSnapshot) {
+    if (MC.MPCoopSync && typeof MC.MPCoopSync.attach === 'function') {
+      MC.MPCoopSync.attach(this);
+      if (welcomeSnapshot && typeof MC.MPCoopSync.handleWelcomeSnapshot === 'function') {
+        MC.MPCoopSync.handleWelcomeSnapshot(welcomeSnapshot);
+      }
+    }
+    if (MC.MPEntitiesPvP) {
+      if (typeof MC.MPEntitiesPvP.attach === 'function') {
+        MC.MPEntitiesPvP.attach({
+          multiplayer: MC.Multiplayer,
+          world: this.world,
+          player: this.player,
+          entities: this.entities,
+          ui: this.ui,
+          audio: this.audio,
+          isHost: Boolean(isHost)
+        });
+      }
+      if (this.entities) {
+        this.entities._mpGuestManaged = !Boolean(isHost);
+      }
+      if (typeof MC.MPEntitiesPvP.initHud === 'function') {
+        var self = this;
+        MC.MPEntitiesPvP.initHud({
+          multiplayer: MC.Multiplayer,
+          showPill: false,
+          isInGame: function () {
+            return Boolean(!self.isPreview && self.ui && (self.ui.screen === 'playing' || self.ui.screen === 'pause'));
+          }
+        });
+      }
+      if (typeof MC.MPEntitiesPvP.setConnectionState === 'function') {
+        var ws = (MC.Multiplayer && typeof MC.Multiplayer.getTransportStats === 'function')
+          ? MC.Multiplayer.getTransportStats()
+          : null;
+        MC.MPEntitiesPvP.setConnectionState('connected', ws);
+      }
+    }
+  };
+
+  Game.prototype._resetMultiplayerSessionSystems = function () {
+    if (this._mpSleeping && MC.MPCoopSync && typeof MC.MPCoopSync.leaveBed === 'function') {
+      try { MC.MPCoopSync.leaveBed(); } catch (_) {}
+    }
+    this._mpSleeping = false;
+    if (this.entities) {
+      this.entities._mpGuestManaged = false;
+    }
+    if (MC.MPEntitiesPvP) {
+      if (typeof MC.MPEntitiesPvP.setConnectionState === 'function') {
+        try { MC.MPEntitiesPvP.setConnectionState('offline'); } catch (_) {}
+      }
+      if (typeof MC.MPEntitiesPvP.reset === 'function') {
+        try { MC.MPEntitiesPvP.reset(); } catch (_) {}
+      }
+    }
+  };
+
   Game.prototype._initMultiplayer = function () {
     if (this._mpListenersBound || !MC.Multiplayer) return;
     this._mpListenersBound = true;
     var self = this;
+    if (MC.MPCoopSync && typeof MC.MPCoopSync.attach === 'function') {
+      MC.MPCoopSync.attach(this);
+    }
 
     if (typeof MC.Multiplayer.onBlockEdit === 'function') {
       MC.Multiplayer.onBlockEdit(function (evt) {
@@ -1350,6 +1420,11 @@
     if (typeof MC.Multiplayer.onPeerChange === 'function') {
       MC.Multiplayer.onPeerChange(function (evt) {
         if (!evt) return;
+        if (evt.type === 'host_migrated' && MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.onHostChanged === 'function') {
+          var isNowHost = Boolean(evt.isNowHost || (MC.Multiplayer.isHost && MC.Multiplayer.isHost()));
+          MC.MPEntitiesPvP.onHostChanged(isNowHost, self.entities);
+          if (self.entities) self.entities._mpGuestManaged = !isNowHost;
+        }
         var st = evt.status || (MC.Multiplayer.getStatus ? MC.Multiplayer.getStatus() : null);
         if (self.ui && typeof self.ui.updateRoomHud === 'function') {
           var vSt = (MC.Voice && typeof MC.Voice.getState === 'function') ? MC.Voice.getState() : null;
@@ -1361,9 +1436,110 @@
       });
     }
 
+    if (typeof MC.Multiplayer.onTransportStatsChange === 'function') {
+      MC.Multiplayer.onTransportStatsChange(function (stats) {
+        var st = MC.Multiplayer.getStatus ? MC.Multiplayer.getStatus() : null;
+        if (self.ui && typeof self.ui.updateRoomHud === 'function') {
+          var vSt = (MC.Voice && typeof MC.Voice.getState === 'function') ? MC.Voice.getState() : null;
+          self.ui.updateRoomHud(st, vSt);
+        }
+        if (MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.setConnectionState === 'function' && st) {
+          MC.MPEntitiesPvP.setConnectionState(st.connected ? (st.connectionState || 'connected') : 'offline', stats);
+        }
+      });
+    }
+
+    if (typeof MC.Multiplayer.onEntitySnapshot === 'function') {
+      MC.Multiplayer.onEntitySnapshot(function (evt) {
+        if (!evt || !self.entities || self.isPreview) return;
+        if (!MC.MPEntitiesPvP || typeof MC.MPEntitiesPvP.applyEntitySnapshot !== 'function') return;
+        if (MC.Multiplayer.isHost && MC.Multiplayer.isHost()) return;
+        var snap = evt.snap || evt;
+        if (snap && (Array.isArray(snap.mobs) || Array.isArray(snap.projectiles) || Array.isArray(snap.tnt))) {
+          MC.MPEntitiesPvP.applyEntitySnapshot(self.entities, snap, Date.now());
+        }
+      });
+    }
+
+    if (typeof MC.Multiplayer.onEntityIntent === 'function') {
+      MC.Multiplayer.onEntityIntent(function (evt) {
+        if (!evt || !self.entities || self.isPreview) return;
+        if (!MC.MPEntitiesPvP || typeof MC.MPEntitiesPvP.handleHostEntityIntent !== 'function') return;
+        if (!(MC.Multiplayer.isHost && MC.Multiplayer.isHost())) return;
+        var intent = evt.intent || evt;
+        MC.MPEntitiesPvP.handleHostEntityIntent(intent, evt.peerId || evt.senderId || '', self.entities, {
+          world: self.world,
+          audio: self.audio,
+          player: self.player,
+          ui: self.ui,
+          multiplayer: MC.Multiplayer
+        });
+      });
+    }
+
+    if (typeof MC.Multiplayer.onCombat === 'function') {
+      MC.Multiplayer.onCombat(function (evt) {
+        if (!evt || !self.player || self.isPreview) return;
+        if (!MC.MPEntitiesPvP || typeof MC.MPEntitiesPvP.applyIncomingPvpHit !== 'function') return;
+        MC.MPEntitiesPvP.applyIncomingPvpHit(self.player, evt, {
+          world: self.world,
+          audio: self.audio,
+          ui: self.ui,
+          multiplayer: MC.Multiplayer,
+          pvpEnabled: self.world ? self.world.pvpEnabled : undefined
+        });
+      });
+    }
+
+    if (typeof MC.Multiplayer.onConnectionStateChange === 'function') {
+      MC.Multiplayer.onConnectionStateChange(function (evt) {
+        if (!evt) return;
+        var st = MC.Multiplayer.getStatus ? MC.Multiplayer.getStatus() : null;
+        if (MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.setConnectionState === 'function') {
+          var ws = MC.Multiplayer.getTransportStats ? MC.Multiplayer.getTransportStats() : null;
+          MC.MPEntitiesPvP.setConnectionState(evt.state || 'offline', ws);
+        }
+        if (self.ui) {
+          if (typeof self.ui.updateRoomHud === 'function') self.ui.updateRoomHud(st);
+          if (typeof self.ui.updatePauseMultiplayerStrip === 'function') self.ui.updatePauseMultiplayerStrip(st);
+          if (evt.state === 'reconnecting' && evt.previousState === 'connected') {
+            var rLabel = evt.roomCode ? (' ' + evt.roomCode) : '';
+            if (typeof self.ui.showActionbar === 'function') {
+              self.ui.showActionbar('Reconnecting to room' + rLabel + '...');
+            }
+          } else if (evt.state === 'connected' && evt.previousState === 'reconnecting') {
+            var okLabel = evt.roomCode ? (' ' + evt.roomCode) : '';
+            if (typeof self.ui.showActionbar === 'function') {
+              self.ui.showActionbar('Reconnected to room' + okLabel + '!');
+            }
+            self.ui.showToast('Reconnected to room' + okLabel + '!');
+          }
+        }
+      });
+    }
+
+    if (typeof MC.Multiplayer.onSettingsChange === 'function') {
+      MC.Multiplayer.onSettingsChange(function (evt) {
+        if (!evt) return;
+        if (self.world && typeof evt.pvpEnabled === 'boolean') {
+          self.world.pvpEnabled = evt.pvpEnabled;
+        }
+        var st = MC.Multiplayer.getStatus ? MC.Multiplayer.getStatus() : null;
+        if (self.ui) {
+          if (typeof self.ui.updateRoomHud === 'function') self.ui.updateRoomHud(st);
+          if (typeof self.ui.updatePauseMultiplayerStrip === 'function') self.ui.updatePauseMultiplayerStrip(st);
+          if (evt.from && typeof evt.pvpEnabled === 'boolean' && typeof self.ui.showActionbar === 'function') {
+            self.ui.showActionbar('Host ' + (evt.pvpEnabled ? 'enabled' : 'disabled') + ' PvP');
+          }
+        }
+      });
+    }
+
     if (typeof MC.Multiplayer.onRoomClosed === 'function') {
       MC.Multiplayer.onRoomClosed(function (evt) {
-        var msg = (evt && evt.message) || 'The host closed the room.';
+        self._resetMultiplayerSessionSystems();
+        var closedCode = (evt && evt.code) ? (' ' + evt.code) : '';
+        var msg = (evt && evt.message) || ('Room' + closedCode + ' was closed by the host.');
         if (self.ui) {
           if (typeof self.ui.updateRoomHud === 'function') self.ui.updateRoomHud(null);
           if (typeof self.ui.updatePauseMultiplayerStrip === 'function') self.ui.updatePauseMultiplayerStrip(null);
@@ -1410,6 +1586,7 @@
           (self.world.worldMode || 'default') !== welcomeWorldMode;
 
         if (!inActiveRealm && (self.isPreview || !self.world || seedMismatch || modeMismatch)) {
+          self._closeAllMenusForJoin();
           var guestRec = {
             id: 'mp_' + String(welcome.roomCode || welcome.room || 'session').replace(/[^a-z0-9_-]+/gi, '_'),
             name: welcome.worldName || ('Multiplayer (' + (welcome.roomCode || welcome.room || hostName) + ')'),
@@ -1459,6 +1636,7 @@
             self.ui.updateRoomHud(MC.Multiplayer.getStatus());
           }
         }
+        self._attachMultiplayerSessionSystems(Boolean(welcome.isHost), welcome);
         self._syncLocalCosmetics(true);
       });
     }
@@ -2382,7 +2560,8 @@
       entities: this.entities,
       ui: this.ui,
       storage: this.storage,
-      audio: this.audio
+      audio: this.audio,
+      isPreview: Boolean(this.isPreview)
     };
   };
 
@@ -2683,6 +2862,13 @@
         if (!typingInInput && !isAnyOverlayOpen() && self.ui.screen === 'playing' && self.player) {
           self.cycleCameraMode();
         }
+        return;
+      }
+
+      // Collaborative multiplayer sleep leave on Escape / Space
+      if (self._mpSleeping && (code === 'Escape' || code === 'Space') && MC.MPCoopSync && typeof MC.MPCoopSync.leaveBed === 'function') {
+        e.preventDefault();
+        MC.MPCoopSync.leaveBed();
         return;
       }
 
@@ -3741,6 +3927,23 @@
         if (fireGameCtx && MC.Fire && typeof MC.Fire.tickMobs === 'function' && Array.isArray(this.entities.mobs)) {
           MC.Fire.tickMobs(this.world, fireGameCtx, this.entities.mobs, dt);
         }
+        if (MC.MPEntitiesPvP && MC.Multiplayer && typeof MC.Multiplayer.isConnected === 'function' && MC.Multiplayer.isConnected() &&
+            typeof MC.Multiplayer.isHost === 'function' && MC.Multiplayer.isHost() &&
+            typeof MC.MPEntitiesPvP.buildEntitySnapshot === 'function' && typeof MC.Multiplayer.sendEntitySnapshot === 'function') {
+          var entNowMs = Date.now();
+          if (!this._mpLastEntitySnapMs || (entNowMs - this._mpLastEntitySnapMs) >= 120) {
+            this._mpLastEntitySnapMs = entNowMs;
+            var entSnap = MC.MPEntitiesPvP.buildEntitySnapshot(this.entities, {
+              hostPlayer: this.player,
+              remotePlayers: MC.Multiplayer.getRemotePlayers ? MC.Multiplayer.getRemotePlayers() : [],
+              dimension: this.world ? (this.world.dimension || 'overworld') : 'overworld',
+              now: entNowMs
+            });
+            if (entSnap) {
+              MC.Multiplayer.sendEntitySnapshot(entSnap);
+            }
+          }
+        }
       }
 
       // v4 Gameplay rewards, Sculk/Amethyst/Warden Darkness, Voice, Blueprints, MiniGames & Platform stats
@@ -3754,7 +3957,10 @@
       }
     }
 
-    // Tick Multiplayer 20 Hz sync & 60 fps remote avatar interpolation even while pause/menus are open
+    // Tick Co-op world sync (clock, sleep, containers, drops, physics flush) & Multiplayer 25Hz/60fps sync
+    if (this.world && this.player && MC.MPCoopSync && typeof MC.MPCoopSync.tick === 'function') {
+      MC.MPCoopSync.tick(dt, this);
+    }
     if (this.world && this.player && MC.Multiplayer && typeof MC.Multiplayer.tick === 'function') {
       MC.Multiplayer.tick(dt, this.player, this.world);
     }
@@ -3776,9 +3982,11 @@
     }
     var heldItem = this.player ? this.player.getHeldItemState(this.world) : null;
     var activeDim = (this.world && this.world.dimension) ? this.world.dimension : 'overworld';
-    var activeBoss = (this.entities && typeof this.entities.getActiveBoss === 'function')
-      ? this.entities.getActiveBoss(camPos)
-      : null;
+    var activeBoss = (MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.isGuestManaged === 'function' && MC.MPEntitiesPvP.isGuestManaged())
+      ? MC.MPEntitiesPvP.getSyncedBossInfo(this.entities, camPos)
+      : ((this.entities && typeof this.entities.getActiveBoss === 'function')
+        ? this.entities.getActiveBoss(camPos)
+        : null);
     if (activeDim !== 'end' && activeBoss && activeBoss.name === 'Ender Dragon') {
       activeBoss = null;
     }
@@ -4278,6 +4486,30 @@
     }
   };
 
+  Game.prototype._cleanRoomUrlParams = function () {
+    if (typeof window === 'undefined' || !window.history || typeof window.history.replaceState !== 'function' || typeof location === 'undefined') {
+      return;
+    }
+    try {
+      var u = new URL(location.href);
+      var changed = false;
+      if (u.searchParams.has('room')) { u.searchParams.delete('room'); changed = true; }
+      if (u.searchParams.has('join')) { u.searchParams.delete('join'); changed = true; }
+      if (u.hash && /(?:^|[#&])(room|join)=/i.test(u.hash)) {
+        var rawHash = u.hash.replace(/^#/, '');
+        var kept = rawHash.split('&').filter(function (part) {
+          return part && !/^(room|join)=/i.test(part);
+        });
+        u.hash = kept.length ? ('#' + kept.join('&')) : '';
+        changed = true;
+      }
+      if (changed) {
+        var cleanPath = u.pathname + (u.search ? u.search : '') + (u.hash ? u.hash : '');
+        window.history.replaceState(null, '', cleanPath || '/');
+      }
+    } catch (_) {}
+  };
+
   Game.prototype._applyStartupUrlParams = function () {
     // Handle ?visit=<token> spectator links and ?replay=<id> shared replays
     if (MC.Snapshots && typeof MC.Snapshots.initFromUrl === 'function') {
@@ -4307,13 +4539,23 @@
     }
     if (params.room) {
       var self = this;
-      if (this.ui) this.ui.showToast('Joining online room ' + params.room + '...');
+      var targetCode = String(params.room).trim().toUpperCase();
+      if (this.ui) {
+        this.ui.showToast('Joining room ' + targetCode + '...');
+        if (typeof this.ui.showActionbar === 'function') {
+          this.ui.showActionbar('Joining room ' + targetCode + '...');
+        }
+      }
       var authReady = this._platformInitPromise || Promise.resolve(null);
       Promise.race([
-        authReady,
-        new Promise(function (resolve) { setTimeout(resolve, 2000); })
+        authReady.catch(function () { return null; }),
+        new Promise(function (resolve) { setTimeout(resolve, 1500); })
       ]).then(function () {
-        self.joinOnlineRoom(params.room);
+        return self.joinOnlineRoom(targetCode, { fromInviteLink: true });
+      }).then(function () {
+        self._cleanRoomUrlParams();
+      }).catch(function () {
+        self._cleanRoomUrlParams();
       });
     }
   };
@@ -4860,9 +5102,29 @@
     }
     if (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') {
       var st = MC.Multiplayer.getStatus();
-      if (st && st.playerName) return st.playerName;
+      if (st && st.connected && st.playerName && st.playerName !== 'Player') return st.playerName;
     }
-    return 'Player';
+    if (this._guestName) return this._guestName;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        var saved = localStorage.getItem('openvoxel_guest_name');
+        if (saved && /^Guest_[A-Z0-9]{4}$/.test(saved)) {
+          this._guestName = saved;
+          return saved;
+        }
+      }
+    } catch (_) {}
+    var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    var suffix = '';
+    for (var i = 0; i < 4; i++) {
+      suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    var generated = 'Guest_' + suffix;
+    this._guestName = generated;
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('openvoxel_guest_name', generated);
+    } catch (_) {}
+    return generated;
   };
 
   Game.prototype.applyGraphicsPreset = function (presetName) {
@@ -4978,7 +5240,7 @@
   Game.prototype._closeAllMenusForJoin = function () {
     if (this.ui) {
       if (typeof this.ui.closeV4Modal === 'function' && this.ui.isV4ModalOpen && this.ui.isV4ModalOpen()) {
-        this.ui.closeV4Modal({ suppressResume: true });
+        this.ui.closeV4Modal({ suppressResume: true, skipRestoreScreen: true });
       }
       if (typeof this.ui.closeAccountModal === 'function') this.ui.closeAccountModal();
       if (typeof this.ui.closeSingleplayer === 'function') this.ui.closeSingleplayer();
@@ -5006,7 +5268,8 @@
     var targetGameMode = (rawGameMode === 'creative' || requestedMinigame === 'build_battle') ? 'creative' : 'survival';
 
     var rawWorldType = o.worldType || (terrainModes[o.worldMode] ? o.worldMode : null);
-    var useCurrent = Boolean(o.useCurrentWorld || (!this.isPreview && this.world && !o.forceNewWorld));
+    var hasPlayableWorld = Boolean(!this.isPreview && this.world && this.player);
+    var useCurrent = Boolean(hasPlayableWorld && (o.useCurrentWorld || !o.forceNewWorld));
     var targetWorldMode = useCurrent
       ? ((this.world && this.world.worldMode) || 'default')
       : ((MC.WorldModes && typeof MC.WorldModes.normalizeMode === 'function')
@@ -5014,10 +5277,19 @@
         : (rawWorldType || 'default'));
 
     var ensureWorld = !useCurrent
-      ? this.startQuickWorld(targetGameMode, o.seed != null ? o.seed : undefined, targetWorldMode)
+      ? this.startQuickWorld(targetGameMode, o.seed != null ? o.seed : undefined, targetWorldMode, o.worldName)
       : Promise.resolve();
 
     return ensureWorld.then(function () {
+      if (self.isPreview || !self.world || !self.player) {
+        self._startWorldInternal({
+          id: 'world_' + Date.now().toString(36),
+          name: o.worldName || (targetGameMode === 'creative' ? 'Creative World' : 'Survival World'),
+          seed: o.seed != null ? o.seed : (Math.floor(Math.random() * 2147483646) + 1),
+          gameMode: targetGameMode,
+          worldMode: targetWorldMode
+        }, true);
+      }
       if (!MC.Multiplayer || typeof MC.Multiplayer.hostOnlineRoom !== 'function') {
         if (self.ui) self.ui.showToast('Online multiplayer module unavailable.');
         return null;
@@ -5041,6 +5313,9 @@
       var initialBlocks = (self.world && typeof self.world.exportModifiedBlockList === 'function')
         ? self.world.exportModifiedBlockList(5000)
         : [];
+      var initialBlockEntities = (self.world && MC.MPCoopSync && typeof MC.MPCoopSync.exportBlockEntitiesSnapshot === 'function')
+        ? MC.MPCoopSync.exportBlockEntitiesSnapshot(self.world)
+        : [];
       var hostOpts = {
         name: hostPlayerName,
         hostName: hostPlayerName,
@@ -5058,8 +5333,10 @@
         spawn: spawn,
         worldFingerprint: worldFingerprint,
         initialBlocks: initialBlocks,
+        initialBlockEntities: initialBlockEntities,
         visibility: visibility,
         isPublic: visibility === 'public',
+        pvpEnabled: o.pvpEnabled !== undefined ? Boolean(o.pvpEnabled) : true,
         skin: (self.settings && self.settings.playerSkin) || 'steve'
       };
       return Promise.resolve(MC.Multiplayer.hostOnlineRoom(hostOpts, function () {
@@ -5067,6 +5344,8 @@
       })).then(function (res) {
         if (res && (res.ok || res.code || res.roomCode)) {
           var code = res.code || res.roomCode || (MC.Multiplayer.getStatus && MC.Multiplayer.getStatus().roomCode) || 'ROOM';
+          if (self.world) self.world.pvpEnabled = res.pvpEnabled !== undefined ? Boolean(res.pvpEnabled) : true;
+          self._attachMultiplayerSessionSystems(true, null);
           self._closeAllMenusForJoin();
           self._recordShopEvent('online_room', 1);
           self._syncLocalCosmetics(true);
@@ -5078,7 +5357,10 @@
               self.ui.setScreen('playing');
             }
             var visLabel = visibility === 'friends' ? ' (Friends Only)' : (visibility === 'private' ? ' (Private)' : '');
-            self.ui.showToast('Hosting Online Room ' + code + visLabel + '!');
+            self.ui.showToast('Room ' + code + ' live' + visLabel + ' — press Esc to copy invite link!');
+            if (typeof self.ui.showActionbar === 'function') {
+              self.ui.showActionbar('Room Code: ' + code + '  ·  Press Esc to Copy Invite Link');
+            }
             var st = MC.Multiplayer.getStatus ? MC.Multiplayer.getStatus() : null;
             if (typeof self.ui.updateRoomHud === 'function') self.ui.updateRoomHud(st);
             if (typeof self.ui.updatePauseMultiplayerStrip === 'function') self.ui.updatePauseMultiplayerStrip(st);
@@ -5161,6 +5443,10 @@
             spawn: room.spawn || null,
             blocks: snapshotBlocks
           }, false);
+          if (self.world) {
+            self.world.pvpEnabled = room.pvpEnabled !== undefined ? Boolean(room.pvpEnabled) : true;
+          }
+          self._attachMultiplayerSessionSystems(Boolean(res.isHost || res.isOwner), res);
 
           // Diagnostic fingerprint assertion (guarantees 100% deterministic worldgen match)
           if (room.worldFingerprint && self.world && typeof self.world.getWorldFingerprint === 'function') {
@@ -5194,7 +5480,20 @@
             try { MC.Platform.heartbeat(cleanCode); } catch (_) {}
           }
         } else if (self.ui) {
-          self.ui.showToast((res && res.error) || ('Could not join room ' + cleanCode));
+          var failStatus = res && res.status;
+          var failMsg = (res && res.error) || '';
+          if (failStatus === 410 || (res && res.code === 'ROOM_CLOSED')) {
+            failMsg = 'Room ' + cleanCode + ' was closed by the host.';
+          } else if (failStatus === 409) {
+            failMsg = 'Room ' + cleanCode + ' is full.';
+          } else if (failStatus === 404) {
+            failMsg = 'Room ' + cleanCode + ' not found or expired.';
+          } else if (failStatus === 403) {
+            failMsg = failMsg || ('Room ' + cleanCode + ' is Friends Only — sign in or ask for an invite.');
+          } else if (!failMsg) {
+            failMsg = 'Could not join room ' + cleanCode + '.';
+          }
+          self.ui.showToast(failMsg);
         }
         return res;
       }).catch(function (err) {
@@ -5207,6 +5506,7 @@
 
   Game.prototype.leaveOnlineRoom = function (opts) {
     var silent = Boolean(opts && opts.silent);
+    this._resetMultiplayerSessionSystems();
     if (MC.Voice && typeof MC.Voice.disable === 'function') {
       try { MC.Voice.disable(); } catch (_) {}
     }
@@ -5240,6 +5540,9 @@
     var closingCurrent = Boolean(curCode && curCode === targetCode);
     return Promise.resolve(MC.Multiplayer.closeRoom(targetCode)).then(function (res) {
       if (res && res.ok) {
+        if (closingCurrent) {
+          self._resetMultiplayerSessionSystems();
+        }
         if (self.ui) {
           if (closingCurrent) {
             if (typeof self.ui.updateRoomHud === 'function') self.ui.updateRoomHud(null);
@@ -5578,12 +5881,15 @@
       if (this.ui) this.ui.showToast('Mini-Games engine unavailable.');
       return Promise.resolve(null);
     }
-    var ensureWorld = this.isPreview
-      ? this.startQuickWorld(mode === 'build_battle' ? 'creative' : 'survival', undefined, mode === 'build_battle' ? 'superflat' : 'default')
+    var ensureWorld = (this.isPreview || !this.world || !this.player)
+      ? this.startQuickWorld((mode === 'build_battle' || mode === 'creative') ? 'creative' : 'survival', undefined, mode === 'build_battle' ? 'superflat' : 'default')
       : Promise.resolve();
 
     return ensureWorld.then(function () {
       if (!self.world || !self.player) return null;
+      if (self.ui && self.ui.screen !== 'playing' && typeof self.ui.setScreen === 'function') {
+        self.ui.setScreen('playing');
+      }
       var ox = Math.floor(self.player.x / 16) * 16;
       var oy = 86;
       var oz = Math.floor(self.player.z / 16) * 16;

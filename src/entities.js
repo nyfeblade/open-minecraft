@@ -6545,8 +6545,26 @@
           if (hitOtherMob) break;
         }
 
-        // Hit mob or End Crystal (player-fired arrow)
+        // Hit remote player (PvP), End Crystal, or mob (player-fired arrow)
         if (isPlayerArrow) {
+          if (MC.Multiplayer && typeof MC.Multiplayer.isConnected === 'function' && MC.Multiplayer.isConnected() && MC.MPEntitiesPvP) {
+            var arrowPvp = MC.MPEntitiesPvP.checkPvpHit(player, MC.Multiplayer.getRemotePlayers(world && world.dimension), {
+              mode: 'projectile',
+              projectile: { x: nx, y: ny, z: nz, vx: a.vx, vy: a.vy, vz: a.vz, damage: a.damage },
+              damage: a.damage,
+              weapon: 'bow',
+              multiplayer: MC.Multiplayer,
+              world: world
+            });
+            if (arrowPvp && arrowPvp.hit) {
+              this._spawnArrowHitParticles(nx, ny, nz);
+              a.alive = false;
+              this.arrows.splice(i, 1);
+              removed = true;
+              break;
+            }
+          }
+
           var hitCrystal = false;
           for (var cIdx = 0; cIdx < this.endCrystals.length; cIdx++) {
             var cr = this.endCrystals[cIdx];
@@ -6589,12 +6607,16 @@
                 break;
               }
               var mSpd = Math.hypot(a.vx, a.vz) || 1;
-              this.damageMob(m, a.damage, [a.vx / mSpd, 0, a.vz / mSpd], audio, {
-                attacker: player,
-                isArrow: true,
-                weapon: 'bow',
-                crit: !!a.isCrit
-              });
+              if (m.netId && MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.isGuestManaged === 'function' && MC.MPEntitiesPvP.isGuestManaged()) {
+                MC.MPEntitiesPvP.sendMobHit(m.netId, a.damage, [a.vx / mSpd, 0.25, a.vz / mSpd], 'bow', 0, { isArrow: true });
+              } else {
+                this.damageMob(m, a.damage, [a.vx / mSpd, 0, a.vz / mSpd], audio, {
+                  attacker: player,
+                  isArrow: true,
+                  weapon: 'bow',
+                  crit: !!a.isCrit
+                });
+              }
               emitAdvancement('shoot_bow', { target: m.type });
               this._spawnArrowHitParticles(nx, ny, nz);
               a.alive = false;
@@ -7399,6 +7421,16 @@
     this._lastPlayerPos = playerPos;
 
     this._time += clampedDt;
+
+    // Guest-managed multiplayer mode: suppress duplicate local AI/spawning and interpolate host snapshots smoothly
+    if (this._mpGuestManaged || (MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.isGuestManaged === 'function' && MC.MPEntitiesPvP.isGuestManaged())) {
+      if (MC.MPEntitiesPvP && typeof MC.MPEntitiesPvP.interpolateEntities === 'function') {
+        MC.MPEntitiesPvP.interpolateEntities(this, clampedDt);
+      }
+      this._updateDrops(clampedDt, activeWorld, player, playerPos, activeAudio);
+      this._updateParticles(clampedDt, activeWorld);
+      return;
+    }
 
     if (activeWorld && activeWorld.dimension === 'end') {
       this.ensureEndArenaEntities(activeWorld);
