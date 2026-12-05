@@ -5162,7 +5162,12 @@
       }
     }
 
-    if (drawItems.length === 0) {
+    var showFireOverlay = !!(MC.Fire && typeof MC.Fire.renderPlayerFireOverlay === 'function' &&
+      state.player && !state.player.dead &&
+      Math.max(state.player.fireTicks || 0, state.player.burnTimer || 0) > 0 &&
+      !state.isReplayCamera);
+
+    if (drawItems.length === 0 && !showFireOverlay) {
       if (this._overlayHadContent && this._overlayCtx && this._overlayCanvas) {
         this._overlayCtx.clearRect(0, 0, this._overlayCanvas.width, this._overlayCanvas.height);
         this._overlayHadContent = false;
@@ -5273,6 +5278,11 @@
       if (cpState && cpState.show) {
         MC.CombatPolish.renderCrosshairIndicator(ctx, w * 0.5, h * 0.5, cpState, dpr);
       }
+    }
+
+    // 5. First-person burning flame overlay
+    if (showFireOverlay) {
+      MC.Fire.renderPlayerFireOverlay(ctx, w, h, state.player, state.timeSec || 0);
     }
   };
 

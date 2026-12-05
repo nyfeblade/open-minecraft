@@ -1510,14 +1510,21 @@
     }
   }
 
+  function getShopSkinPixels(idOrShopId) {
+    if (typeof idOrShopId !== 'string' || !idOrShopId) return null;
+    var key = idOrShopId.indexOf('skin_') === 0 ? idOrShopId.slice(5) : idOrShopId;
+    return getPresetPixels(key);
+  }
+
   function render3DPreview(canvas, pixels, opts) {
     opts = opts || {};
     var width = (canvas && canvas.width) || opts.width || 240;
     var height = (canvas && canvas.height) || opts.height || 300;
+    var animTime = opts.animTime !== undefined ? opts.animTime : (opts.walkPhase || 0);
     var proj = projectPreview(
       opts.yaw !== undefined ? opts.yaw : 0.45,
       opts.pitch !== undefined ? opts.pitch : 0.18,
-      opts.animTime || 0,
+      animTime,
       {
         width: width,
         height: height,
@@ -1608,7 +1615,7 @@
 
     if (opts.cosmetics && opts.cosmetics.trail) {
       var trailSpec = resolveCosmeticSpec(opts.cosmetics.trail);
-      if (trailSpec) drawPreviewTrailParticles(ctx, width, height, trailSpec, opts.animTime || 0);
+      if (trailSpec) drawPreviewTrailParticles(ctx, width, height, trailSpec, animTime);
     }
     return proj;
   }
@@ -1617,6 +1624,7 @@
     if (!canvas || !canvas.getContext) return;
     var ctx = canvas.getContext('2d');
     if (!ctx) return;
+    if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = false;
     var w = canvas.width || 16;
     var h = canvas.height || 16;
     var buf = pixels || getActivePixels();
@@ -2049,6 +2057,8 @@
     '.ox-ss-owned-row:hover{background:#6b76a8;color:#ffffa0}',
     '.ox-ss-owned-row.active{background:#1f4d1f;border-color:#55ff55;box-shadow:inset 2px 2px 0 #55aa55,inset -2px -2px 0 #102a10}',
     '.ox-ss-head-thumb{width:24px;height:24px;flex-shrink:0;background:#1a1a1a;border:2px solid #000000;image-rendering:pixelated;display:block}',
+    '.ox-ss-head-thumb-sm{width:16px;height:16px;flex-shrink:0;background:#1a1a1a;border:1px solid #000000;image-rendering:pixelated;display:inline-block;vertical-align:middle}',
+    '.ox-ss-chip-with-thumb{display:inline-flex;align-items:center;gap:4px}',
     '.ox-ss-owned-meta{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}',
     '.ox-ss-owned-name{font-size:11px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
     '.ox-ss-owned-sub{display:flex;align-items:center;gap:4px;font-size:10px}',
@@ -2239,10 +2249,22 @@
     root.appendChild(body);
     containerEl.appendChild(root);
 
+    var OVERLAY_BASE_PART = {
+      hat: 'head',
+      jacket: 'body',
+      rightSleeve: 'rightArm',
+      leftSleeve: 'leftArm',
+      rightPants: 'rightLeg',
+      leftPants: 'leftLeg'
+    };
+
     function draw2D() {
       var ctx = canvas2d.getContext && canvas2d.getContext('2d');
       if (!ctx) return;
+      if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = false;
       var rect = UV_REGIONS[ui.part].faces[ui.face];
+      var basePart = OVERLAY_BASE_PART[ui.part];
+      var baseRect = basePart ? UV_REGIONS[basePart].faces[ui.face] : null;
       var cell = Math.floor(Math.min(canvas2d.width / rect.w, canvas2d.height / rect.h));
       var ox = Math.floor((canvas2d.width - rect.w * cell) * 0.5);
       var oy = Math.floor((canvas2d.height - rect.h * cell) * 0.5);
@@ -2252,6 +2274,13 @@
         for (var x = 0; x < rect.w; x++) {
           ctx.fillStyle = ((x + y) & 1) ? '#1b2232' : '#141926';
           ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+          if (baseRect && x < baseRect.w && y < baseRect.h) {
+            var bp = getPixel(buf, baseRect.x + x, baseRect.y + y);
+            if (bp[3] > 0) {
+              ctx.fillStyle = 'rgba(' + bp[0] + ',' + bp[1] + ',' + bp[2] + ',0.34)';
+              ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell);
+            }
+          }
           var p = getPixel(buf, rect.x + x, rect.y + y);
           if (p[3] > 0) {
             ctx.fillStyle = 'rgba(' + p[0] + ',' + p[1] + ',' + p[2] + ',' + (p[3] / 255).toFixed(3) + ')';
@@ -2262,9 +2291,24 @@
         }
       }
       if (ui.hoverCell) {
+        var st = editor.getState();
+        var bs = (st.tool === 'brush' || st.tool === 'eraser' || st.tool === 'shade') ? (st.brushSize || 1) : 1;
+        var bw = Math.min(bs, rect.w - ui.hoverCell.x);
+        var bh = Math.min(bs, rect.h - ui.hoverCell.y);
         ctx.strokeStyle = '#2ee68a';
         ctx.lineWidth = 2;
-        ctx.strokeRect(ox + ui.hoverCell.x * cell + 1, oy + ui.hoverCell.y * cell + 1, cell - 2, cell - 2);
+        ctx.strokeRect(ox + ui.hoverCell.x * cell + 1, oy + ui.hoverCell.y * cell + 1, bw * cell - 2, bh * cell - 2);
+        if (st.mirror) {
+          var mc = getMirrorCoord(rect.x + ui.hoverCell.x, rect.y + ui.hoverCell.y);
+          if (mc && mc.x >= rect.x && mc.x < rect.x + rect.w && mc.y >= rect.y && mc.y < rect.y + rect.h) {
+            var mx = mc.x - rect.x;
+            var my = mc.y - rect.y;
+            if (mx !== ui.hoverCell.x || my !== ui.hoverCell.y) {
+              ctx.strokeStyle = '#55ffff';
+              ctx.strokeRect(ox + mx * cell + 1, oy + my * cell + 1, cell - 2, cell - 2);
+            }
+          }
+        }
         ctx.lineWidth = 1;
       }
     }
@@ -2475,10 +2519,16 @@
         faceGrid.appendChild(b);
       });
 
-      // 3. Starter Skins (12)
+      // 3. Starter Skins (12) — with crisp pixelated 16x16 head thumbnails
       presetGrid.innerHTML = '';
       PRESET_SPECS.forEach(function (ps) {
-        var b = el('button', 'ox-ss-chip' + (storeState.activeId === ps.id ? ' active' : ''), ps.name);
+        var b = el('button', 'ox-ss-chip ox-ss-chip-with-thumb' + (storeState.activeId === ps.id ? ' active' : ''));
+        var thumb = el('canvas', 'ox-ss-head-thumb-sm');
+        thumb.width = 16; thumb.height = 16;
+        var pPx = getPresetPixels(ps.id);
+        if (pPx) renderHeadPreviewCanvas(thumb, pPx);
+        b.appendChild(thumb);
+        b.appendChild(el('span', '', ps.name));
         b.onclick = function () {
           playStudioSfx('equip');
           var next = applyPreset(ps.id);
@@ -2493,15 +2543,18 @@
         presetGrid.appendChild(b);
       });
 
-      // 4. Custom Wardrobe
+      // 4. Custom Wardrobe — with crisp pixelated 16x16 head thumbnails
       wardrobeList.innerHTML = '';
       if (!storeState.customSkins.length) {
         wardrobeList.appendChild(el('div', 'ox-ss-lbl', 'No custom skins saved yet'));
       } else {
         storeState.customSkins.forEach(function (cs) {
           var row = el('div', 'ox-ss-wrow');
+          var thumb = el('canvas', 'ox-ss-head-thumb-sm');
+          thumb.width = 16; thumb.height = 16;
+          if (cs.pixels) renderHeadPreviewCanvas(thumb, cs.pixels);
           var nm = el('span', 'ox-ss-wname', cs.name);
-          nm.onclick = function () {
+          var selectCustom = function () {
             playStudioSfx('equip');
             var next = selectSkin(cs.id);
             if (next) {
@@ -2512,9 +2565,11 @@
               refresh();
             }
           };
+          thumb.onclick = selectCustom;
+          nm.onclick = selectCustom;
           var del = el('button', 'ox-ss-btn danger', 'x');
           del.onclick = function () { playStudioSfx('click'); deleteCustomSkin(cs.id); refresh(); };
-          row.appendChild(nm); row.appendChild(del);
+          row.appendChild(thumb); row.appendChild(nm); row.appendChild(del);
           wardrobeList.appendChild(row);
         });
       }
@@ -2721,6 +2776,7 @@
 
     // Presets & Wardrobe
     getPresetPixels: getPresetPixels,
+    getShopSkinPixels: getShopSkinPixels,
     getPresets: getPresets,
     getShopPresets: getShopPresets,
     getOwnedShopSkins: getOwnedShopSkins,

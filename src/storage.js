@@ -101,18 +101,24 @@
 
   function normalizeSeed(seed) {
     if (typeof seed === 'number' && Number.isFinite(seed)) {
-      return Math.trunc(seed);
+      if (MC.Noise && typeof MC.Noise.normalizeSeed === 'function') {
+        return MC.Noise.normalizeSeed(seed);
+      }
+      return seed | 0;
     }
     if (typeof seed === 'string') {
       const trimmed = seed.trim();
       if (trimmed.length === 0) {
         return Math.floor(Math.random() * 2147483647) + 1;
       }
+      if (MC.Noise && typeof MC.Noise.normalizeSeed === 'function') {
+        return MC.Noise.normalizeSeed(trimmed);
+      }
       if (MC.Noise && typeof MC.Noise.stringToSeed === 'function') {
         return MC.Noise.stringToSeed(trimmed);
       }
       if (/^-?\d+$/.test(trimmed)) {
-        const parsed = parseInt(trimmed, 10);
+        const parsed = Number(trimmed);
         if (Number.isFinite(parsed)) return parsed | 0;
       }
       return hashStringSeed(trimmed);

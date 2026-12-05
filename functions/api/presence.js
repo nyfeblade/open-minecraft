@@ -443,8 +443,18 @@ function getDb(context) {
   return context && context.env && context.env.DB ? context.env.DB : null;
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function utf8ByteLength(str) {
+  return new TextEncoder().encode(String(str)).length;
+}
+
+function parseJsonSafe(raw) {
+  return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
+}
+
 function parseCookies(headerValue) {
-  const map = {};
+  const map = Object.create(null);
   if (!headerValue || typeof headerValue !== 'string') return map;
   const pairs = headerValue.split(';');
   for (let i = 0; i < pairs.length; i++) {
@@ -454,7 +464,7 @@ function parseCookies(headerValue) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) {
+    if (key && !FORBIDDEN_JSON_KEYS.has(key)) {
       try {
         map[key] = decodeURIComponent(val);
       } catch (_) {
@@ -625,6 +635,7 @@ async function ensureSchema(db) {
       PRIMARY KEY (id),
       INDEX idx_ov_dm_sender_created (sender_id, created_at),
       INDEX idx_ov_dm_recipient_created (recipient_id, created_at),
+      INDEX idx_ov_dm_recipient_unread (recipient_id, read_at, created_at),
       INDEX idx_ov_dm_pair (sender_id, recipient_id, created_at)
     )`
   ).run();
@@ -662,7 +673,8 @@ async function ensureSchema(db) {
       created_at BIGINT NOT NULL,
       PRIMARY KEY (id),
       INDEX idx_ov_invites_to_status (to_user_id, status, expires_at),
-      INDEX idx_ov_invites_from_created (from_user_id, created_at)
+      INDEX idx_ov_invites_from_created (from_user_id, created_at),
+      INDEX idx_ov_invites_expires (expires_at)
     )`
   ).run();
 
@@ -695,17 +707,13 @@ async function resolveAuthenticatedUser(request, db, now) {
 
 async function loadMutualBlockedSet(db, userId) {
   const blocked = new Set();
-  const mineRes = await db.prepare(
-    'SELECT blocked_user_id FROM ov_blocked_users WHERE user_id = ?'
-  ).bind(userId).all();
-  for (const r of rowsOf(mineRes)) {
-    if (r && r.blocked_user_id) blocked.add(r.blocked_user_id);
-  }
-  const theirsRes = await db.prepare(
-    'SELECT user_id FROM ov_blocked_users WHERE blocked_user_id = ?'
-  ).bind(userId).all();
-  for (const r of rowsOf(theirsRes)) {
-    if (r && r.user_id) blocked.add(r.user_id);
+  const res = await db.prepare(
+    'SELECT user_id, blocked_user_id FROM ov_blocked_users WHERE user_id = ? OR blocked_user_id = ?'
+  ).bind(userId, userId).all();
+  for (const r of rowsOf(res)) {
+    if (!r) continue;
+    if (r.user_id === userId && r.blocked_user_id) blocked.add(r.blocked_user_id);
+    if (r.blocked_user_id === userId && r.user_id) blocked.add(r.user_id);
   }
   return blocked;
 }
@@ -877,7 +885,7 @@ async function buildPresenceSnapshot(db, me, sinceMs, now) {
     invites.push(formatInviteRow(r));
   }
 
-  // 3. Unread DM count & latest incoming DM metadata since ?since=<ms>
+  // 3. Unread DM count & latest incoming DM metadata since ?since=<ms> (single query)
   const unreadRes = await db.prepare(
     `SELECT id, sender_id, sender_username, body, filtered, read_at, created_at
      FROM ov_direct_messages
@@ -887,23 +895,15 @@ async function buildPresenceSnapshot(db, me, sinceMs, now) {
   ).bind(me.id).all();
 
   let unreadCount = 0;
+  const latestDms = [];
   const unreadRows = rowsOf(unreadRes);
   for (let i = 0; i < unreadRows.length; i++) {
-    if (!blockedSet.has(unreadRows[i].sender_id)) unreadCount++;
-  }
-
-  const latestRes = await db.prepare(
-    `SELECT id, sender_id, sender_username, body, filtered, read_at, created_at
-     FROM ov_direct_messages
-     WHERE recipient_id = ? AND created_at > ? AND read_at = 0
-     ORDER BY created_at DESC
-     LIMIT 20`
-  ).bind(me.id, sinceMs).all();
-
-  const latestDms = [];
-  for (const r of rowsOf(latestRes)) {
+    const r = unreadRows[i];
     if (!r || blockedSet.has(r.sender_id)) continue;
-    latestDms.push(formatDmMetaRow(r));
+    unreadCount++;
+    if (latestDms.length < 20 && Number(r.created_at) > sinceMs) {
+      latestDms.push(formatDmMetaRow(r));
+    }
   }
   latestDms.reverse(); // chronological order for client toast/chat display
 
@@ -1093,6 +1093,13 @@ export async function GET(request, context) {
     }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
     const me = await resolveAuthenticatedUser(request, db, now);
@@ -1100,7 +1107,6 @@ export async function GET(request, context) {
       return jsonResponse(request, { ok: false, error: 'Authentication required' }, 401);
     }
 
-    const url = new URL(request.url);
     const sinceParam = url.searchParams.get('since');
     const lastEventId = request.headers ? request.headers.get('Last-Event-ID') : null;
     const rawSince = sinceParam !== null ? sinceParam : lastEventId;
@@ -1149,10 +1155,10 @@ export async function POST(request, context) {
   let body;
   try {
     const text = await request.text();
-    if (text && text.length > MAX_BODY_BYTES) {
+    if (text && utf8ByteLength(text) > MAX_BODY_BYTES) {
       return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
     }
-    body = text && text.trim() ? JSON.parse(text) : null;
+    body = text && text.trim() ? parseJsonSafe(text) : null;
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
   }
@@ -1393,7 +1399,10 @@ export async function POST(request, context) {
 
       // Moderate world_name and optional invite note
       const rawWorldName = body.world_name !== undefined ? body.world_name : (body.worldName !== undefined ? body.worldName : '');
-      const worldNameFilter = filterNoteText(rawWorldName, MAX_WORLD_NAME_LEN);
+      if (rawWorldName !== null && rawWorldName !== undefined && typeof rawWorldName !== 'string') {
+        return jsonResponse(request, { ok: false, error: 'world_name must be a string' }, 400);
+      }
+      const worldNameFilter = filterNoteText(rawWorldName || '', MAX_WORLD_NAME_LEN);
       if (worldNameFilter.blocked) {
         return jsonResponse(request, {
           ok: false,
@@ -1593,4 +1602,16 @@ export async function POST(request, context) {
       error: 'Internal server error'
     }, 500);
   }
+}
+
+export async function PUT(request) {
+  return jsonResponse(request, { ok: false, error: 'Method not allowed' }, 405, {
+    Allow: 'GET, POST, OPTIONS'
+  });
+}
+
+export async function DELETE(request) {
+  return jsonResponse(request, { ok: false, error: 'Method not allowed' }, 405, {
+    Allow: 'GET, POST, OPTIONS'
+  });
 }

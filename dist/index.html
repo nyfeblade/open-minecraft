@@ -188,6 +188,24 @@
 <div id="pause-screen" class="hidden">
 <div id="pause-main">
 <h2 class="pause-title">Game Menu</h2>
+<div id="pause-mp-strip" class="hidden" style="width:min(440px,92vw);margin:0 auto 10px;padding:8px 10px;background:rgba(16,18,24,0.88);border:2px solid #55ff55;box-shadow:inset 2px 2px 0 rgba(255,255,255,0.12),inset -2px -2px 0 rgba(0,0,0,0.6);font-family:'Minecraft',monospace;text-shadow:2px 2px 0 #000;">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+<div style="display:flex;align-items:center;gap:8px;">
+<span style="display:inline-block;width:8px;height:8px;background:#55ff55;box-shadow:0 0 6px #55ff55;"></span>
+<span style="color:#ffffff;font-size:13px;">Room <strong id="pause-mp-code" style="color:#55ffff;letter-spacing:1.5px;">----</strong></span>
+<span id="pause-mp-players" style="color:#aaaaaa;font-size:12px;">1/8</span>
+</div>
+<div style="display:flex;gap:6px;">
+<button id="pause-mp-copy-code" class="mc-btn" type="button" style="height:26px;padding:0 8px;font-size:11px;min-width:auto;width:auto;">Copy Code</button>
+<button id="pause-mp-copy-link" class="mc-btn" type="button" style="height:26px;padding:0 8px;font-size:11px;min-width:auto;width:auto;">Copy Link</button>
+</div>
+</div>
+<div id="pause-mp-owner-note" class="hidden" style="font-size:11px;color:#ffffa0;margin-bottom:6px;">Leave World keeps your room open for friends — rejoin anytime from Multiplayer.</div>
+<div style="display:flex;gap:6px;">
+<button id="pause-mp-leave" class="mc-btn" type="button" style="height:30px;font-size:12px;flex:1;">Leave World</button>
+<button id="pause-mp-close" class="mc-btn mc-btn-danger hidden" type="button" style="height:30px;font-size:12px;flex:1;">Close Room</button>
+</div>
+</div>
 <div class="pause-stack">
 <button id="btn-resume" class="mc-btn" type="button">Back to Game</button>
 <div class="pause-row-2">

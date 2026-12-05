@@ -333,7 +333,7 @@ function extractCoreForCheck(tok) {
 export function filterMessage(rawText) {
   const input = String(rawText == null ? '' : rawText)
     .replace(ZERO_WIDTH_RE, '')
-    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
     .trim();
 
   if (!input) {
@@ -528,12 +528,15 @@ function buildCorsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, payload, status = 200) {
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function jsonResponse(request, payload, status = 200, extraHeaders = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(request)
+      ...buildCorsHeaders(request),
+      ...(extraHeaders || {})
     }
   });
 }
@@ -543,7 +546,7 @@ function getDb(context) {
 }
 
 function parseCookies(headerValue) {
-  const map = {};
+  const map = Object.create(null);
   if (!headerValue || typeof headerValue !== 'string') return map;
   const pairs = headerValue.split(';');
   for (let i = 0; i < pairs.length; i++) {
@@ -553,7 +556,7 @@ function parseCookies(headerValue) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) {
+    if (key && !FORBIDDEN_JSON_KEYS.has(key)) {
       try {
         map[key] = decodeURIComponent(val);
       } catch (_) {
@@ -717,6 +720,7 @@ async function ensureSchema(db) {
       PRIMARY KEY (id),
       INDEX idx_ov_dm_sender_created (sender_id, created_at),
       INDEX idx_ov_dm_recipient_created (recipient_id, created_at),
+      INDEX idx_ov_dm_recipient_unread (recipient_id, read_at, created_at),
       INDEX idx_ov_dm_pair (sender_id, recipient_id, created_at)
     )`
   ).run();
@@ -837,11 +841,15 @@ export async function OPTIONS(request) {
 }
 
 export async function PUT(request) {
-  return jsonResponse(request, { ok: false, error: 'Method not allowed; use POST /api/messages' }, 405);
+  return jsonResponse(request, { ok: false, error: 'Method not allowed; use POST /api/messages' }, 405, {
+    Allow: 'GET, POST, OPTIONS'
+  });
 }
 
 export async function DELETE(request) {
-  return jsonResponse(request, { ok: false, error: 'Method not allowed; use POST /api/messages' }, 405);
+  return jsonResponse(request, { ok: false, error: 'Method not allowed; use POST /api/messages' }, 405, {
+    Allow: 'GET, POST, OPTIONS'
+  });
 }
 
 export async function GET(request, context) {
@@ -855,6 +863,13 @@ export async function GET(request, context) {
     }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
     const me = await resolveAuthenticatedUser(request, db, now);
@@ -862,7 +877,6 @@ export async function GET(request, context) {
       return jsonResponse(request, { ok: false, error: 'Authentication required' }, 401);
     }
 
-    const url = new URL(request.url);
     const searchParam = url.searchParams.get('search');
     const withParam = cleanText(url.searchParams.get('with'), 32, '');
     const blockedUsers = await loadBlockedList(db, me.id);
@@ -924,12 +938,13 @@ export async function GET(request, context) {
       const messages = recentMsgs.map(formatMessageRow);
 
       const isFriendRow = await db.prepare(
-        'SELECT user_id FROM ov_friends WHERE user_id = ? AND friend_id = ?'
+        'SELECT user_id, status FROM ov_friends WHERE user_id = ? AND friend_id = ?'
       ).bind(me.id, partner.id).first();
+      const isAcceptedFriend = Boolean(isFriendRow && (!isFriendRow.status || isFriendRow.status === 'accepted'));
 
       return jsonResponse(request, {
         ok: true,
-        partner: formatPlayerResult(partner, now, blockedSet, Boolean(isFriendRow)),
+        partner: formatPlayerResult(partner, now, blockedSet, isAcceptedFriend),
         blockedByMe: blockedSet.has(partner.id),
         messages,
         serverTime: now
@@ -985,23 +1000,41 @@ export async function GET(request, context) {
       }
     }
 
-    // Hydrate online presence for conversation partners (only share room if friends)
+    // Hydrate online presence for conversation partners in batched PK queries (only share room if accepted friends)
     const friendsRes = await db.prepare(
-      'SELECT friend_id FROM ov_friends WHERE user_id = ?'
+      'SELECT friend_id, status FROM ov_friends WHERE user_id = ?'
     ).bind(me.id).all();
-    const friendSet = new Set(rowsOf(friendsRes).map((r) => r.friend_id));
+    const friendSet = new Set();
+    for (const r of rowsOf(friendsRes)) {
+      if (r && r.friend_id && (!r.status || r.status === 'accepted')) {
+        friendSet.add(r.friend_id);
+      }
+    }
 
     const conversations = Array.from(convMap.values());
-    for (let i = 0; i < conversations.length; i++) {
-      const c = conversations[i];
-      const u = await db.prepare(
-        'SELECT username, last_seen_at, current_room FROM ov_users WHERE id = ?'
-      ).bind(c.partnerId).first();
-      if (u) {
-        const lastSeen = Number(u.last_seen_at) || 0;
-        c.partnerUsername = u.username || c.partnerUsername;
-        c.partnerOnline = (now - lastSeen) < ONLINE_WINDOW_MS;
-        c.partnerRoom = (c.partnerOnline && friendSet.has(c.partnerId)) ? (u.current_room || '') : '';
+    if (conversations.length > 0) {
+      const partnerIds = conversations.map((c) => c.partnerId);
+      const userById = new Map();
+      const BATCH_SIZE = 50;
+      for (let start = 0; start < partnerIds.length; start += BATCH_SIZE) {
+        const batch = partnerIds.slice(start, start + BATCH_SIZE);
+        const whereClause = batch.map(() => 'id = ?').join(' OR ');
+        const usersRes = await db.prepare(
+          `SELECT id, username, last_seen_at, current_room FROM ov_users WHERE ${whereClause}`
+        ).bind(...batch).all();
+        for (const u of rowsOf(usersRes)) {
+          if (u && u.id) userById.set(u.id, u);
+        }
+      }
+      for (let i = 0; i < conversations.length; i++) {
+        const c = conversations[i];
+        const u = userById.get(c.partnerId);
+        if (u) {
+          const lastSeen = Number(u.last_seen_at) || 0;
+          c.partnerUsername = u.username || c.partnerUsername;
+          c.partnerOnline = (now - lastSeen) < ONLINE_WINDOW_MS;
+          c.partnerRoom = (c.partnerOnline && friendSet.has(c.partnerId)) ? (u.current_room || '') : '';
+        }
       }
     }
 

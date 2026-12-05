@@ -742,12 +742,15 @@ function buildHostStatus(realm, now) {
 
 function formatRealmPublic(realm, now, role) {
   const host = buildHostStatus(realm, now);
+  const seedInt = (Number(realm.seed) || 0) | 0;
   const out = {
     id: realm.id,
     name: realm.name,
-    seed: Number(realm.seed) || 0,
+    seed: seedInt,
+    seedInt,
     mode: realm.mode || 'survival',
     gameMode: realm.mode || 'survival',
+    worldMode: realm.world_mode || 'default',
     ownerId: realm.owner_id,
     ownerName: realm.owner_name,
     visibility: realm.visibility || 'private',
@@ -1021,7 +1024,11 @@ export async function POST(request, context) {
       const active = isLeaseFresh(realm, now);
       if (active) {
         const isValidSelfRenewal = await verifyActiveHostLease(realm, me.id, leaseToken, now);
-        if (!isValidSelfRenewal) {
+        // Same authenticated user re-entering their own Realm after leave/reload cleanly reclaims lease
+        const isSameAuthenticatedHost = Boolean(
+          realm.current_host_id && String(realm.current_host_id) === String(me.id) && !leaseToken
+        );
+        if (!isValidSelfRenewal && !isSameAuthenticatedHost) {
           return jsonResponse(request, {
             ok: false,
             claimed: false,
@@ -1078,6 +1085,7 @@ export async function POST(request, context) {
         claimed: true,
         hostLeaseToken: newToken,
         host: buildHostStatus(fresh, now),
+        realm: formatRealmPublic(fresh, now, myRole),
         serverTime: now
       }, 200);
     }

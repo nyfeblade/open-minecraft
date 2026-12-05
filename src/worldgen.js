@@ -112,19 +112,31 @@
   }
 
   function normalizeSeed(seed) {
+    if (MC.Noise && typeof MC.Noise.normalizeSeed === 'function') {
+      return MC.Noise.normalizeSeed(seed);
+    }
     if (MC.Noise && typeof MC.Noise.stringToSeed === 'function') {
       return MC.Noise.stringToSeed(seed);
     }
-    if (typeof seed === 'number' && isFinite(seed)) return (seed | 0) || 1337;
-    if (typeof seed === 'string' && seed.length > 0) {
-      let h = 2166136261;
-      for (let i = 0; i < seed.length; i++) {
-        h ^= seed.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      return (h | 0) || 1337;
+    if (typeof seed === 'number' && isFinite(seed)) return seed | 0;
+    if (seed === null || seed === undefined) return 1337;
+    const str = String(seed).trim();
+    if (str.length === 0) return 1337;
+    if (/^-?\d+$/.test(str)) {
+      const parsed = Number(str);
+      if (isFinite(parsed)) return parsed | 0;
     }
-    return 1337;
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    h ^= h >>> 16;
+    h = Math.imul(h, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+    return h | 0;
   }
 
   const FALLBACK_GRAD3 = [

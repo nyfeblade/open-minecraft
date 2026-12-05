@@ -65,12 +65,15 @@ function buildCorsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, payload, status = 200) {
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function jsonResponse(request, payload, status = 200, extraHeaders = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(request)
+      ...buildCorsHeaders(request),
+      ...(extraHeaders || {})
     }
   });
 }
@@ -80,7 +83,7 @@ function getDb(context) {
 }
 
 function parseCookies(headerValue) {
-  const map = {};
+  const map = Object.create(null);
   if (!headerValue || typeof headerValue !== 'string') return map;
   const pairs = headerValue.split(';');
   for (let i = 0; i < pairs.length; i++) {
@@ -90,7 +93,7 @@ function parseCookies(headerValue) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) {
+    if (key && !FORBIDDEN_JSON_KEYS.has(key)) {
       try {
         map[key] = decodeURIComponent(val);
       } catch (_) {
@@ -371,6 +374,15 @@ export async function GET(request, context) {
     }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+  const omitThumbnails = url.searchParams.get('omitThumbnails') === '1'
+    || url.searchParams.get('fields') === 'meta';
+
   try {
     await ensureSchema(db);
     const me = await resolveAuthenticatedUser(request, db, now);
@@ -378,10 +390,16 @@ export async function GET(request, context) {
       return jsonResponse(request, { ok: false, error: 'Authentication required' }, 401);
     }
 
+    const selectCols = omitThumbnails
+      ? `id, user_id, name, seed, world_mode, game_mode, day_count,
+         play_time_sec, blocks_modified, payload_encoding,
+         updated_at, created_at`
+      : `id, user_id, name, seed, world_mode, game_mode, day_count,
+         play_time_sec, blocks_modified, thumbnail, payload_encoding,
+         updated_at, created_at`;
+
     const res = await db.prepare(
-      `SELECT id, user_id, name, seed, world_mode, game_mode, day_count,
-              play_time_sec, blocks_modified, thumbnail, payload_encoding,
-              updated_at, created_at
+      `SELECT ${selectCols}
        FROM ov_worlds
        WHERE user_id = ?
        ORDER BY updated_at DESC`
@@ -616,28 +634,40 @@ export async function POST(request, context) {
     }
 
     const createdAt = normalizeTimestamp(rawCreatedAt, updatedAt);
-    await db.prepare(
-      `INSERT INTO ov_worlds (
-        id, user_id, name, seed, world_mode, game_mode, day_count,
-        play_time_sec, blocks_modified, thumbnail, payload_encoding,
-        world_data, updated_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      worldId,
-      me.id,
-      name,
-      seed,
-      worldMode,
-      gameMode,
-      dayCount,
-      playTimeSec,
-      blocksModified,
-      thumbnail,
-      payloadEncoding,
-      dataCheck.value,
-      updatedAt,
-      createdAt
-    ).run();
+    try {
+      await db.prepare(
+        `INSERT INTO ov_worlds (
+          id, user_id, name, seed, world_mode, game_mode, day_count,
+          play_time_sec, blocks_modified, thumbnail, payload_encoding,
+          world_data, updated_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        worldId,
+        me.id,
+        name,
+        seed,
+        worldMode,
+        gameMode,
+        dayCount,
+        playTimeSec,
+        blocksModified,
+        thumbnail,
+        payloadEncoding,
+        dataCheck.value,
+        updatedAt,
+        createdAt
+      ).run();
+    } catch (insertErr) {
+      const msg = String(insertErr && insertErr.message ? insertErr.message : insertErr);
+      if (/duplicate|unique|er_dup_entry/i.test(msg)) {
+        return jsonResponse(request, {
+          ok: false,
+          conflict: true,
+          error: 'A world with this ID already exists'
+        }, 409);
+      }
+      throw insertErr;
+    }
 
     const savedMeta = formatWorldMeta({
       id: worldId,
@@ -670,4 +700,16 @@ export async function POST(request, context) {
       error: 'Internal server error'
     }, 500);
   }
+}
+
+export async function PUT(request) {
+  return jsonResponse(request, { ok: false, error: 'Use PUT /api/worlds/:id to update a world' }, 405, {
+    Allow: 'GET, POST, OPTIONS'
+  });
+}
+
+export async function DELETE(request) {
+  return jsonResponse(request, { ok: false, error: 'Use DELETE /api/worlds/:id to delete a world' }, 405, {
+    Allow: 'GET, POST, OPTIONS'
+  });
 }

@@ -13,24 +13,24 @@
   var GRAD3_Y = new Float64Array([1, 1, -1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, 1, -1, -1]);
   var GRAD3_Z = new Float64Array([0, 0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 0, 0, 1, -1]);
 
-  function stringToSeed(input) {
-    if (typeof input === 'number' && isFinite(input)) {
-      return (input | 0) >>> 0;
+  function normalizeSeed(raw) {
+    if (typeof raw === 'number' && isFinite(raw)) {
+      return raw | 0;
     }
-    if (input === null || input === undefined) {
+    if (raw === null || raw === undefined) {
       return 1337;
     }
-    var str = String(input).trim();
+    var str = String(raw).trim();
     if (str.length === 0) {
       return 1337;
     }
     if (/^-?\d+$/.test(str)) {
-      var parsed = parseInt(str, 10);
+      var parsed = Number(str);
       if (isFinite(parsed)) {
-        return (parsed | 0) >>> 0;
+        return parsed | 0;
       }
     }
-    // FNV-1a 32-bit hash with finalizer mix
+    // FNV-1a 32-bit hash with Murmur3 finalizer mix (canonical signed 32-bit int)
     var h = 0x811c9dc5;
     for (var i = 0; i < str.length; i++) {
       h ^= str.charCodeAt(i);
@@ -41,11 +41,15 @@
     h ^= h >>> 13;
     h = Math.imul(h, 0xc2b2ae35);
     h ^= h >>> 16;
-    return h >>> 0;
+    return h | 0;
+  }
+
+  function stringToSeed(input) {
+    return normalizeSeed(input);
   }
 
   function mulberry32(seed) {
-    var a = (typeof seed === 'number' ? seed : stringToSeed(seed)) >>> 0;
+    var a = (typeof seed === 'number' ? (seed | 0) : normalizeSeed(seed)) >>> 0;
     return function () {
       a = (a + 0x6d2b79f5) | 0;
       var t = Math.imul(a ^ (a >>> 15), 1 | a);
@@ -74,7 +78,7 @@
   }
 
   function Perlin(seed) {
-    this.seed = stringToSeed(seed);
+    this.seed = normalizeSeed(seed);
     var perm = new Uint8Array(512);
     var base = new Uint8Array(256);
     var i;
@@ -235,10 +239,10 @@
   var defaultNoise = new Perlin(1337);
 
   function createNoiseSet(seed) {
-    var baseSeed = stringToSeed(seed);
+    var baseSeed = normalizeSeed(seed);
     var rand = mulberry32(baseSeed);
     function nextSeed() {
-      return (rand() * 4294967296) >>> 0;
+      return (rand() * 4294967296) | 0;
     }
     return {
       seed: baseSeed,
@@ -262,6 +266,7 @@
     mulberry32: mulberry32,
     hash2D: hash2D,
     hash3D: hash3D,
+    normalizeSeed: normalizeSeed,
     stringToSeed: stringToSeed,
     noise2D: function (x, z) {
       return defaultNoise.noise2D(x, z);
@@ -280,4 +285,4 @@
     },
     createNoiseSet: createNoiseSet
   };
-})(window.MC = window.MC || {});
+})(typeof window !== 'undefined' ? (window.MC = window.MC || {}) : (globalThis.MC = globalThis.MC || {}));

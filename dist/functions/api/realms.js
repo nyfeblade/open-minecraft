@@ -186,20 +186,34 @@ function clampInt(val, min, max, fallback = 0) {
 function normalizeSeed(val) {
   if (val === undefined || val === null || val === '') {
     const b = randomBytes(4);
-    const n = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
-    return (n & 0x7fffffff) || 1337;
+    const n = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) | 0;
+    return n || 1337;
   }
-  const n = Number(val);
-  if (Number.isFinite(n)) {
-    return Math.max(-9007199254740991, Math.min(9007199254740991, Math.trunc(n)));
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return val | 0;
   }
   const str = String(val).trim();
-  let h = 2166136261 >>> 0;
+  if (!str) {
+    const b = randomBytes(4);
+    const n = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) | 0;
+    return n || 1337;
+  }
+  if (/^-?\d+$/.test(str)) {
+    const parsed = Number(str);
+    if (Number.isFinite(parsed)) return parsed | 0;
+  }
+  // Canonical FNV-1a + Murmur3 finalizer — identical to MC.Noise.normalizeSeed
+  let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) {
     h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
+    h = Math.imul(h, 0x01000193);
   }
-  return (h & 0x7fffffff) || 1;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h | 0;
 }
 
 function normalizeMode(val, fallback = 'survival') {
@@ -389,6 +403,7 @@ async function ensureSchema(db) {
       name VARCHAR(80) NOT NULL,
       seed BIGINT NOT NULL,
       mode VARCHAR(24) NOT NULL DEFAULT 'survival',
+      world_mode VARCHAR(32) NOT NULL DEFAULT 'default',
       owner_id VARCHAR(64) NOT NULL,
       owner_name VARCHAR(32) NOT NULL,
       visibility VARCHAR(16) NOT NULL DEFAULT 'private',
@@ -412,6 +427,10 @@ async function ensureSchema(db) {
       INDEX idx_ov_realms_visibility (visibility, updated_at)
     )`
   ).run();
+
+  try {
+    await db.prepare(`ALTER TABLE ov_realms ADD COLUMN world_mode VARCHAR(32) NOT NULL DEFAULT 'default'`).run();
+  } catch (_) {}
 
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS ov_realm_members (
@@ -466,12 +485,15 @@ function formatRealmSummary(row, now, opts = {}) {
   const hostActive = isHostLeaseActive(row, now);
   const role = opts.role || '';
   const includeInvite = Boolean(opts.includeInvite);
+  const seedInt = (Number(row.seed) || 0) | 0;
   const out = {
     id: row.id,
     name: row.name,
-    seed: Number(row.seed) || 0,
+    seed: seedInt,
+    seedInt,
     mode: row.mode || 'survival',
     gameMode: row.mode || 'survival',
+    worldMode: row.world_mode || 'default',
     ownerId: row.owner_id,
     ownerName: row.owner_name,
     visibility: row.visibility || 'private',
@@ -863,8 +885,9 @@ export async function POST(request, context) {
       return jsonResponse(request, { ok: false, error: 'Realm name must be at least 2 characters' }, 400);
     }
 
-    const seed = normalizeSeed(body.seed);
+    const seed = normalizeSeed(body.seedInt !== undefined ? body.seedInt : body.seed);
     const mode = normalizeMode(body.mode !== undefined ? body.mode : body.gameMode, 'survival');
+    const worldMode = cleanText(body.worldMode || body.world_mode || body.worldType || 'default', 32, 'default').toLowerCase();
     const visibility = normalizeVisibility(body.visibility, 'private');
     const maxPlayers = clampInt(
       body.maxPlayers !== undefined ? body.maxPlayers : body.max_players,
@@ -905,16 +928,17 @@ export async function POST(request, context) {
 
     await db.prepare(
       `INSERT INTO ov_realms (
-        id, name, seed, mode, owner_id, owner_name, visibility, invite_code,
+        id, name, seed, mode, world_mode, owner_id, owner_name, visibility, invite_code,
         base_storage_id, base_blob, base_encoding, base_version,
         current_host_id, current_host_name, host_lease_token_hash, host_room_code,
         host_heartbeat_at, player_count, max_players, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       realmId,
       name,
       seed,
       mode,
+      worldMode,
       me.id,
       me.username,
       visibility,
@@ -944,6 +968,7 @@ export async function POST(request, context) {
       name,
       seed,
       mode,
+      world_mode: worldMode,
       owner_id: me.id,
       owner_name: me.username,
       visibility,

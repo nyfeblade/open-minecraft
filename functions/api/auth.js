@@ -81,11 +81,11 @@ function isAllowedOrigin(origin, request) {
 function validateCsrfOrigin(request) {
   if (!request || !request.headers) return true;
   const origin = request.headers.get('Origin') || request.headers.get('origin');
-  if (origin && !isAllowedOrigin(origin, request)) {
-    return false;
+  if (origin) {
+    return isAllowedOrigin(origin, request);
   }
   const fetchSite = String(request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
-  if (fetchSite === 'cross-site' && (!origin || !isAllowedOrigin(origin, request))) {
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
     return false;
   }
   return true;
@@ -151,8 +151,31 @@ function makeSessionCookie(request, token, maxAgeSec) {
   return parts.join('; ');
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function utf8ByteLength(str) {
+  return new TextEncoder().encode(String(str)).length;
+}
+
+function parseJsonSafe(raw) {
+  return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
+}
+
+function stripForbiddenKeys(val, depth = 0) {
+  if (depth > 20 || val == null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map((item) => stripForbiddenKeys(item, depth + 1));
+  const out = {};
+  const keys = Object.keys(val);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (FORBIDDEN_JSON_KEYS.has(k)) continue;
+    out[k] = stripForbiddenKeys(val[k], depth + 1);
+  }
+  return out;
+}
+
 function parseCookies(headerValue) {
-  const map = {};
+  const map = Object.create(null);
   if (!headerValue || typeof headerValue !== 'string') return map;
   const pairs = headerValue.split(';');
   for (let i = 0; i < pairs.length; i++) {
@@ -162,7 +185,7 @@ function parseCookies(headerValue) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) {
+    if (key && !FORBIDDEN_JSON_KEYS.has(key)) {
       try {
         map[key] = decodeURIComponent(val);
       } catch (_) {
@@ -291,20 +314,24 @@ function normalizeJsonBlob(val, fallbackObj) {
   let parsed = val;
   if (typeof val === 'string') {
     try {
-      parsed = JSON.parse(val);
+      parsed = parseJsonSafe(val);
     } catch (_) {
       return JSON.stringify(fallbackObj);
     }
+  } else if (typeof val === 'object') {
+    parsed = stripForbiddenKeys(val);
   }
   if (!parsed || typeof parsed !== 'object') {
     return JSON.stringify(fallbackObj);
   }
   const serialized = JSON.stringify(parsed);
-  if (serialized.length > MAX_JSON_FIELD_BYTES) {
+  if (utf8ByteLength(serialized) > MAX_JSON_FIELD_BYTES) {
     return JSON.stringify(fallbackObj);
   }
   return serialized;
 }
+
+const SAFE_RASTER_DATA_URI_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+={0,2}$/i;
 
 function normalizeAvatarSkin(val) {
   if (val == null || val === '') return 'steve';
@@ -312,15 +339,16 @@ function normalizeAvatarSkin(val) {
     const trimmed = val.trim();
     if (!trimmed) return 'steve';
     if (/^(?:javascript|vbscript):/i.test(trimmed)) return 'steve';
-    if (/^data:\s*(?:text\/html|image\/svg\+xml)/i.test(trimmed)) return 'steve';
-    return trimmed.slice(0, MAX_JSON_FIELD_BYTES);
+    if (/^data:/i.test(trimmed) && !SAFE_RASTER_DATA_URI_RE.test(trimmed)) return 'steve';
+    return utf8ByteLength(trimmed) <= MAX_JSON_FIELD_BYTES ? trimmed : 'steve';
   }
   if (typeof val === 'object') {
-    const serialized = JSON.stringify(val);
-    if (/(?:javascript|vbscript):|data:\s*(?:text\/html|image\/svg\+xml)/i.test(serialized)) {
+    const cleaned = stripForbiddenKeys(val);
+    const serialized = JSON.stringify(cleaned);
+    if (/(?:javascript|vbscript):|data:\s*(?:text\/html|image\/svg\+xml|application\/|text\/javascript)/i.test(serialized)) {
       return 'steve';
     }
-    return serialized.length <= MAX_JSON_FIELD_BYTES ? serialized : 'steve';
+    return utf8ByteLength(serialized) <= MAX_JSON_FIELD_BYTES ? serialized : 'steve';
   }
   return 'steve';
 }
@@ -329,7 +357,7 @@ function safeJsonParse(raw, fallback) {
   if (raw == null || raw === '') return fallback;
   if (typeof raw !== 'string') return raw;
   try {
-    return JSON.parse(raw);
+    return parseJsonSafe(raw);
   } catch (_) {
     return fallback;
   }
@@ -391,7 +419,8 @@ async function ensureSchema(db) {
       PRIMARY KEY (id),
       UNIQUE KEY uniq_ov_users_username_lower (username_lower),
       UNIQUE KEY uniq_ov_users_friend_code (friend_code),
-      INDEX idx_ov_users_last_seen (last_seen_at)
+      INDEX idx_ov_users_last_seen (last_seen_at),
+      INDEX idx_ov_users_created (created_at)
     )`
   ).run();
 
@@ -468,13 +497,13 @@ async function readJsonBody(request) {
     throw err;
   }
   const text = await request.text();
-  if (text && text.length > MAX_BODY_BYTES) {
+  if (text && utf8ByteLength(text) > MAX_BODY_BYTES) {
     const err = new Error('Request payload too large');
     err.status = 413;
     throw err;
   }
   if (!text || !text.trim()) return {};
-  const parsed = JSON.parse(text);
+  const parsed = parseJsonSafe(text);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('Request body must be a JSON object');
   }
@@ -627,7 +656,7 @@ export async function POST(request, context) {
         guest.current_room !== undefined ? guest.current_room : (guest.currentRoom !== undefined ? guest.currentRoom : body.currentRoom),
         16,
         ''
-      ).toUpperCase();
+      ).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
 
       try {
         await db.prepare(
@@ -702,10 +731,18 @@ export async function POST(request, context) {
           error: 'Username and password are required'
         }, 400);
       }
+      if (password.length > 128) {
+        return jsonResponse(request, {
+          ok: false,
+          error: 'Invalid username or password'
+        }, 401);
+      }
 
       const rateKey = `login:${clientIp}:${username.toLowerCase()}`;
+      const ipRateKey = `login_ip:${clientIp}`;
       const existingFails = (authRateBuckets.get(rateKey) || []).filter((t) => now - t < AUTH_RATE_WINDOW_MS);
-      if (existingFails.length >= MAX_LOGIN_FAILS_PER_WINDOW) {
+      const existingIpFails = (authRateBuckets.get(ipRateKey) || []).filter((t) => now - t < AUTH_RATE_WINDOW_MS);
+      if (existingFails.length >= MAX_LOGIN_FAILS_PER_WINDOW || existingIpFails.length >= MAX_LOGIN_FAILS_PER_WINDOW * 3) {
         return jsonResponse(request, {
           ok: false,
           error: 'Too many failed login attempts. Please wait and try again.'
@@ -720,9 +757,10 @@ export async function POST(request, context) {
          WHERE username_lower = ?`
       ).bind(username.toLowerCase()).first();
 
-      if (!row || !row.password_salt || !row.password_hash) {
+      if (!row || !row.password_salt || !row.password_hash || !/^[0-9a-fA-F]+$/.test(String(row.password_salt))) {
         await hashPasswordPBKDF2(password, DUMMY_SALT_HEX);
         checkAuthRateLimit(rateKey, MAX_LOGIN_FAILS_PER_WINDOW + 1, now);
+        checkAuthRateLimit(ipRateKey, MAX_LOGIN_FAILS_PER_WINDOW * 3 + 1, now);
         return jsonResponse(request, {
           ok: false,
           error: 'Invalid username or password'
@@ -732,6 +770,7 @@ export async function POST(request, context) {
       const derivedHash = await hashPasswordPBKDF2(password, row.password_salt);
       if (!constantTimeEqualHex(derivedHash, row.password_hash)) {
         checkAuthRateLimit(rateKey, MAX_LOGIN_FAILS_PER_WINDOW + 1, now);
+        checkAuthRateLimit(ipRateKey, MAX_LOGIN_FAILS_PER_WINDOW * 3 + 1, now);
         return jsonResponse(request, {
           ok: false,
           error: 'Invalid username or password'
@@ -792,7 +831,7 @@ export async function PUT(request) {
   return jsonResponse(request, {
     ok: false,
     error: 'Use POST /api/auth for account actions or POST /api/profile for profile updates'
-  }, 405);
+  }, 405, { Allow: 'GET, POST, DELETE, OPTIONS' });
 }
 
 export async function DELETE(request, context) {

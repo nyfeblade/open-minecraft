@@ -849,19 +849,40 @@
   // 2-Block Bed & Door Sync Helpers
   // =========================================================================
 
-  function placeBed(world, x, y, z, facing) {
+  function resolveFacingInput(facingOrYaw, isYaw) {
+    if (typeof facingOrYaw !== 'number' || !isFinite(facingOrYaw)) return 0;
+    if (!isYaw && Number.isInteger(facingOrYaw) && facingOrYaw >= 0 && facingOrYaw <= 3) {
+      return facingOrYaw & 3;
+    }
+    // Convert player yaw (radians: 0 = -Z, PI/2 = +X, PI = +Z, -PI/2 = -X) to facing 0..3
+    // FACING_OFFSETS: 0:+Z, 1:-Z, 2:-X, 3:+X
+    var fx = Math.sin(facingOrYaw);
+    var fz = -Math.cos(facingOrYaw);
+    if (Math.abs(fz) >= Math.abs(fx)) {
+      return fz >= 0 ? 0 : 1;
+    }
+    return fx >= 0 ? 3 : 2;
+  }
+
+  function placeBedDetailed(world, x, y, z, facingOrYaw, opts) {
     var B = getBlocks();
-    var f = (facing || 0) & 3;
+    var f = resolveFacingInput(facingOrYaw, !!(opts && opts.isYaw));
     var off = FACING_OFFSETS[f] || FACING_OFFSETS[0];
     var hx = x + off[0], hz = z + off[2];
-    if (!canPlaceBlock(world, B.BED, x, y, z, f)) return false;
+    if (!canPlaceBlock(world, B.BED, x, y, z, f)) {
+      return { ok: false, foot: [x, y, z], head: [hx, y, hz], facing: f };
+    }
 
     // bit 2 (4) = 2-block synced bed; bit 3 (8) = head half
     var footMeta = f | 4;
     var headMeta = f | 4 | 8;
     setBlockSafe(world, x, y, z, B.BED, footMeta, { skipPhysics: true });
     setBlockSafe(world, hx, y, hz, B.BED, headMeta, { skipPhysics: true });
-    return true;
+    return { ok: true, foot: [x, y, z], head: [hx, y, hz], facing: f };
+  }
+
+  function placeBed(world, x, y, z, facing) {
+    return placeBedDetailed(world, x, y, z, facing).ok;
   }
 
   function breakBed(world, x, y, z, meta, ctx) {
@@ -1469,7 +1490,120 @@
       return false;
     }
 
+    // 10. Sweet Berry Bush (if present in registry) -> advances growth stage
+    if (B.SWEET_BERRY_BUSH && id === B.SWEET_BERRY_BUSH) {
+      var sbm = getMetaSafe(world, x, y, z) & 3;
+      if (sbm >= 3) return false;
+      setMetaSafe(world, x, y, z, Math.min(3, sbm + 1));
+      return true;
+    }
+
     return false;
+  }
+
+  function applyBonemealDetailed(world, x, y, z, ctx) {
+    var B = getBlocks();
+    var id = getBlockSafe(world, x, y, z);
+    var ok = applyBonemeal(world, x, y, z, ctx);
+    if (!ok) return { ok: false, consumed: false, action: null, pos: [x, y, z], blockId: id };
+    var action = 'grow';
+    if (id === B.GRASS) action = 'growFlora';
+    else if (id === B.MOSS_BLOCK) action = 'spreadMoss';
+    else if (isSaplingBlock(id)) action = 'growSapling';
+    else if (isCropBlock(id) || id === B.NETHER_WART) action = 'growCrop';
+    else if (id === B.SUGAR_CANE || id === B.CACTUS || id === B.BAMBOO || id === B.GLOW_BERRIES_VINE) action = 'growPlant';
+    return { ok: true, consumed: true, action: action, pos: [x, y, z], blockId: id };
+  }
+
+  function createDirtPath(world, x, y, z, ctx) {
+    var B = getBlocks();
+    var pathId = B.PATH_BLOCK || 241;
+    var id = getBlockSafe(world, x, y, z);
+    if (id !== B.GRASS && id !== B.DIRT && id !== B.MOSS_BLOCK) return false;
+    var above = getBlockSafe(world, x, y + 1, z);
+    if (above !== B.AIR && above !== B.TALL_GRASS) return false;
+    if (above === B.TALL_GRASS) {
+      setBlockSafe(world, x, y + 1, z, B.AIR, 0, { skipPhysics: true });
+    }
+    setBlockSafe(world, x, y, z, pathId, 0, { skipPhysics: true });
+    playSoundSafe(ctx, 'playPlace', 'dirt');
+    return true;
+  }
+
+  function stripLog(world, x, y, z, ctx) {
+    var B = getBlocks();
+    var id = getBlockSafe(world, x, y, z);
+    if (!isLogBlock(id)) return false;
+    var strippedMap = {};
+    if (B.OAK_LOG && B.STRIPPED_OAK_LOG) strippedMap[B.OAK_LOG] = B.STRIPPED_OAK_LOG;
+    if (B.BIRCH_LOG && B.STRIPPED_BIRCH_LOG) strippedMap[B.BIRCH_LOG] = B.STRIPPED_BIRCH_LOG;
+    if (B.SPRUCE_LOG && B.STRIPPED_SPRUCE_LOG) strippedMap[B.SPRUCE_LOG] = B.STRIPPED_SPRUCE_LOG;
+    if (B.JUNGLE_LOG && B.STRIPPED_JUNGLE_LOG) strippedMap[B.JUNGLE_LOG] = B.STRIPPED_JUNGLE_LOG;
+    if (B.ACACIA_LOG && B.STRIPPED_ACACIA_LOG) strippedMap[B.ACACIA_LOG] = B.STRIPPED_ACACIA_LOG;
+    if (B.CHERRY_LOG && B.STRIPPED_CHERRY_LOG) strippedMap[B.CHERRY_LOG] = B.STRIPPED_CHERRY_LOG;
+    if (B.CRIMSON_STEM && B.STRIPPED_CRIMSON_STEM) strippedMap[B.CRIMSON_STEM] = B.STRIPPED_CRIMSON_STEM;
+    if (B.WARPED_STEM && B.STRIPPED_WARPED_STEM) strippedMap[B.WARPED_STEM] = B.STRIPPED_WARPED_STEM;
+    var strippedId = strippedMap[id];
+    if (!strippedId) return false;
+    var m = getMetaSafe(world, x, y, z);
+    setBlockSafe(world, x, y, z, strippedId, m, { skipPhysics: true });
+    playSoundSafe(ctx, 'playPlace', 'wood');
+    return true;
+  }
+
+  function ringBell(world, x, y, z, ctx) {
+    var B = getBlocks();
+    var id = getBlockSafe(world, x, y, z);
+    if (!B.BELL || id !== B.BELL) return { ok: false, alerted: 0 };
+    playSoundSafe(ctx, 'playBellRing');
+    var alerted = 0;
+    var entities = ctx && ctx.entities;
+    if (entities && Array.isArray(entities.mobs)) {
+      for (var i = 0; i < entities.mobs.length; i++) {
+        var m = entities.mobs[i];
+        if (!m || !m.alive) continue;
+        var dist = Math.hypot((m.x || 0) - (x + 0.5), (m.y || 0) - (y + 0.5), (m.z || 0) - (z + 0.5));
+        if (m.type === 'villager' && dist <= 32) {
+          m.bellAlertTimer = 12.0;
+          m.panicTimer = Math.max(m.panicTimer || 0, 5.0);
+          alerted++;
+        } else if (!m.passive && dist <= 32) {
+          m.bellHighlightTimer = 3.0;
+          alerted++;
+        }
+      }
+    }
+    return { ok: true, pos: [x, y, z], alerted: alerted };
+  }
+
+  function teleportDragonEgg(world, x, y, z, ctx) {
+    var B = getBlocks();
+    if (!B.DRAGON_EGG || getBlockSafe(world, x, y, z) !== B.DRAGON_EGG) return { ok: false };
+    var maxY = getChunkY();
+    for (var attempt = 0; attempt < 32; attempt++) {
+      var tx = x + Math.floor((rngVal(ctx) - 0.5) * 30);
+      var ty = Math.max(1, Math.min(maxY - 2, y + Math.floor((rngVal(ctx) - 0.5) * 14)));
+      var tz = z + Math.floor((rngVal(ctx) - 0.5) * 30);
+      if (tx === x && ty === y && tz === z) continue;
+      if (getBlockSafe(world, tx, ty, tz) !== B.AIR) continue;
+      if (typeof world.getChunk === 'function' && !world.getChunk(tx >> 4, tz >> 4)) continue;
+      setBlockSafe(world, x, y, z, B.AIR, 0, { skipPhysics: true });
+      setBlockSafe(world, tx, ty, tz, B.DRAGON_EGG, 0, { skipPhysics: true });
+      var entities = ctx && ctx.entities;
+      if (entities && typeof entities.spawnPortalParticle === 'function') {
+        for (var p = 0; p < 12; p++) {
+          var t = p / 11;
+          entities.spawnPortalParticle(
+            x + 0.5 + (tx - x) * t,
+            y + 0.5 + (ty - y) * t,
+            z + 0.5 + (tz - z) * t
+          );
+        }
+      }
+      playSoundSafe(ctx, 'playPortal');
+      return { ok: true, from: [x, y, z], to: [tx, ty, tz] };
+    }
+    return { ok: false };
   }
 
   /**
@@ -1635,6 +1769,18 @@
   // =========================================================================
 
   function igniteWithFlintAndSteel(world, hitX, hitY, hitZ, placeX, placeY, placeZ, ctx) {
+    // Support both (world, hitObj, ctx) used by src/player.js AND (world, hx, hy, hz, px, py, pz, ctx)
+    if (hitX && typeof hitX === 'object') {
+      var hitObj = hitX;
+      ctx = hitY;
+      hitX = hitObj.x;
+      hitY = hitObj.y;
+      hitZ = hitObj.z;
+      placeX = hitObj.placeX !== undefined ? hitObj.placeX : (hitObj.x + (hitObj.nx || 0));
+      placeY = hitObj.placeY !== undefined ? hitObj.placeY : (hitObj.y + (hitObj.ny || 0));
+      placeZ = hitObj.placeZ !== undefined ? hitObj.placeZ : (hitObj.z + (hitObj.nz || 0));
+    }
+
     var B = getBlocks();
     var targetId = getBlockSafe(world, hitX, hitY, hitZ);
 
@@ -1643,7 +1789,7 @@
       setBlockSafe(world, hitX, hitY, hitZ, B.AIR, 0, { skipPhysics: true });
       var tntEnt = spawnTNTSafe(ctx, hitX + 0.5, hitY + 0.1, hitZ + 0.5, 4.0);
       playSoundSafe(ctx, 'playFlint');
-      return { action: 'igniteTNT', pos: [hitX, hitY, hitZ], entity: tntEnt, consumeDurability: 1 };
+      return { ok: true, action: 'igniteTNT', pos: [hitX, hitY, hitZ], entity: tntEnt, consumeDurability: 1 };
     }
 
     // 2. Relight unlit Campfire
@@ -1652,7 +1798,7 @@
       if ((cm & 4) === 0) {
         setMetaSafe(world, hitX, hitY, hitZ, cm | 4, { skipRelight: false });
         playSoundSafe(ctx, 'playFlint');
-        return { action: 'relightCampfire', pos: [hitX, hitY, hitZ], consumeDurability: 1 };
+        return { ok: true, action: 'relightCampfire', pos: [hitX, hitY, hitZ], blockId: B.CAMPFIRE, consumeDurability: 1 };
       }
     }
 
@@ -1660,7 +1806,7 @@
     if (targetId === B.OBSIDIAN && world && typeof world.tryActivatePortal === 'function') {
       if (world.tryActivatePortal(placeX, placeY, placeZ)) {
         playSoundSafe(ctx, 'playPortal');
-        return { action: 'activatePortal', pos: [placeX, placeY, placeZ], consumeDurability: 1 };
+        return { ok: true, action: 'activatePortal', pos: [placeX, placeY, placeZ], blockId: B.PORTAL, consumeDurability: 1 };
       }
     }
 
@@ -1672,7 +1818,7 @@
       if (hasValidSupport(world, fireId, placeX, placeY, placeZ, 0)) {
         setBlockSafe(world, placeX, placeY, placeZ, fireId, 0, { skipPhysics: true });
         playSoundSafe(ctx, 'playFlint');
-        return { action: 'placeFire', pos: [placeX, placeY, placeZ], blockId: fireId, consumeDurability: 1 };
+        return { ok: true, action: 'placeFire', pos: [placeX, placeY, placeZ], blockId: fireId, consumeDurability: 1 };
       }
     }
 
@@ -1976,6 +2122,8 @@
     var touchCactus = false;
     var touchFire = false;
     var touchSoulFire = false;
+    var touchSweetBerry = false;
+    var inPowderSnow = false;
 
     for (var bx = x0; bx <= x1; bx++) {
       for (var by = y0; by <= y1; by++) {
@@ -1985,6 +2133,16 @@
           if (bid === B.CACTUS) touchCactus = true;
           if (bid === B.FIRE) touchFire = true;
           if (bid === B.SOUL_FIRE) touchSoulFire = true;
+          if (B.SWEET_BERRY_BUSH && bid === B.SWEET_BERRY_BUSH) {
+            touchSweetBerry = true;
+            out.speedMult = Math.min(out.speedMult, 0.4);
+            out.resetFall = true;
+          }
+          if (B.POWDER_SNOW && bid === B.POWDER_SNOW) {
+            inPowderSnow = true;
+            out.speedMult = Math.min(out.speedMult, 0.55);
+            out.resetFall = true;
+          }
           if (bid === B.LADDER || bid === B.GLOW_BERRIES_VINE || (B.VINES && bid === B.VINES)) {
             out.climbable = true;
             out.resetFall = true;
@@ -2034,15 +2192,33 @@
     } else if (touchSoulFire && !fireRes) {
       out.contactDamage = 2;
       out.contactSource = 'soul_fire';
+      if (!actor.inWater) actor.burnTimer = Math.max(actor.burnTimer || 0, 5.0);
     } else if (touchFire && !fireRes) {
       out.contactDamage = 1;
       out.contactSource = 'fire';
+      if (!actor.inWater) actor.burnTimer = Math.max(actor.burnTimer || 0, 4.0);
     } else if (onLitCampfire && !fireRes && !sneaking) {
       out.contactDamage = 1;
       out.contactSource = 'campfire';
     } else if (onMagma && !fireRes && !sneaking) {
       out.contactDamage = 1;
       out.contactSource = 'magma';
+    } else if (touchSweetBerry) {
+      var moving = Math.hypot(actor.vx || 0, actor.vz || 0) > 0.15;
+      if (moving) {
+        out.contactDamage = 1;
+        out.contactSource = 'sweet_berry_bush';
+      }
+    }
+
+    if (inPowderSnow && dt > 0) {
+      actor.freezeTimer = Math.min(7.0, (actor.freezeTimer || 0) + dt);
+      if (actor.freezeTimer >= 7.0 && out.contactDamage === 0) {
+        out.contactDamage = 1;
+        out.contactSource = 'freeze';
+      }
+    } else if ((actor.freezeTimer || 0) > 0 && dt > 0) {
+      actor.freezeTimer = Math.max(0, actor.freezeTimer - dt * 2.0);
     }
 
     // Apply timed contact damage if dt > 0 and actor supports damage()
@@ -2065,12 +2241,14 @@
 
   /**
    * Compute authentic Java Edition landing effects (Slime bounce, Hay Bale 80% reduction,
-   * Bed 50% reduction + bounce, Farmland trampling).
+   * Bed 50% reduction + bounce, Farmland trampling, Water/Cobweb/Ladder negation,
+   * Feather Falling enchantment, and actual integer fall damage).
    */
   function computeLandingEffects(world, actor, fallDistance, impactVy, ctx) {
     var B = getBlocks();
     var res = {
       fallDamageMult: 1.0,
+      damage: 0,
       bounceVy: 0,
       trampled: false,
       blockId: 0
@@ -2080,35 +2258,65 @@
     var fx = Math.floor(actor.x);
     var fy = Math.floor(actor.y - 0.1);
     var fz = Math.floor(actor.z);
+    var feetY = Math.floor(actor.y + 0.05);
     var landId = getBlockSafe(world, fx, fy, fz);
+    var feetId = getBlockSafe(world, fx, feetY, fz);
     res.blockId = landId;
 
     var sneaking = !!actor.sneaking;
     var spd = Math.abs(impactVy || 0);
+    var fDist = (typeof fallDistance === 'number' && isFinite(fallDistance)) ? Math.max(0, fallDistance) : 0;
 
-    // Slime block: zero fall damage & elastic bounce unless sneaking
-    if (B.SLIME_BLOCK && landId === B.SLIME_BLOCK) {
+    // Water, Cobweb, Ladder, Vines negate all fall damage
+    var negatesFall = (
+      feetId === B.WATER || landId === B.WATER ||
+      feetId === B.LADDER || feetId === B.GLOW_BERRIES_VINE ||
+      (B.VINES && feetId === B.VINES) ||
+      (B.COBWEB && (feetId === B.COBWEB || landId === B.COBWEB)) ||
+      (B.POWDER_SNOW && (feetId === B.POWDER_SNOW || landId === B.POWDER_SNOW))
+    );
+
+    if (negatesFall) {
       res.fallDamageMult = 0;
-      res.bounceVy = sneaking ? 0 : Math.min(18.0, spd * 0.8);
+      res.damage = 0;
       return res;
     }
 
-    // Hay Bale: 80% fall damage reduction
-    if (landId === B.HAY_BALE) {
+    // Slime block: zero fall damage & elastic bounce unless sneaking (Java Edition)
+    if (B.SLIME_BLOCK && landId === B.SLIME_BLOCK) {
+      if (!sneaking) {
+        res.fallDamageMult = 0;
+        res.damage = 0;
+        res.bounceVy = Math.min(18.0, spd * 0.8);
+        return res;
+      }
+      res.bounceVy = 0;
+    } else if (landId === B.HAY_BALE) {
+      // Hay Bale: 80% fall damage reduction
       res.fallDamageMult = 0.2;
-      return res;
-    }
-
-    // Bed: 50% fall damage reduction + mild bounce
-    if (landId === B.BED) {
+    } else if (landId === B.BED) {
+      // Bed: 50% fall damage reduction + mild bounce
       res.fallDamageMult = 0.5;
       res.bounceVy = sneaking ? 0 : Math.min(12.0, spd * 0.66);
-      return res;
+    } else if (landId === B.FARMLAND && fDist > 0.75) {
+      // Farmland trampling when jumping / falling > 0.75 blocks onto farmland
+      res.trampled = trampleFarmland(world, fx, fy, fz, ctx);
     }
 
-    // Farmland trampling when jumping / falling > 0.75 blocks onto farmland
-    if (landId === B.FARMLAND && fallDistance > 0.75) {
-      res.trampled = trampleFarmland(world, fx, fy, fz, ctx);
+    if (fDist > 3.0 && res.fallDamageMult > 0) {
+      var rawDmg = (fDist - 3.0) * res.fallDamageMult;
+      // Feather Falling enchantment on boots (12% reduction per level, capped at 80%)
+      var ffLvl = 0;
+      if (actor.inventory && Array.isArray(actor.inventory.armor) && actor.inventory.armor[3]) {
+        var boots = actor.inventory.armor[3];
+        if (boots && boots.enchants && typeof boots.enchants.feather_falling === 'number') {
+          ffLvl = boots.enchants.feather_falling;
+        }
+      }
+      if (ffLvl > 0) {
+        rawDmg *= (1 - Math.min(0.8, ffLvl * 0.12));
+      }
+      res.damage = Math.max(0, Math.floor(rawDmg));
     }
 
     return res;
@@ -2117,6 +2325,27 @@
   // =========================================================================
   // Shears Interactions (Blocks & Sheep)
   // =========================================================================
+
+  var SHEEP_WOOL_BY_COLOR = {
+    white: 'WOOL',
+    red: 'WOOL_RED',
+    blue: 'WOOL_BLUE',
+    green: 'WOOL_GREEN',
+    yellow: 'WOOL_YELLOW',
+    black: 'WOOL_BLACK',
+    purple: 'WOOL_PURPLE',
+    cyan: 'WOOL_CYAN'
+  };
+
+  function getSheepWoolBlockId(mob) {
+    var B = getBlocks();
+    if (mob && mob.woolBlockId) return mob.woolBlockId;
+    if (mob && mob.woolColor) {
+      var key = SHEEP_WOOL_BY_COLOR[String(mob.woolColor).toLowerCase()];
+      if (key && B[key]) return B[key];
+    }
+    return B.WOOL || 42;
+  }
 
   function getShearBlockHarvest(blockId, heldItemId) {
     if (!isShearsItem(heldItemId)) return null;
@@ -2137,8 +2366,7 @@
     if (mob.alive === false) return null;
     if (!isShearsItem(heldItemId)) return null;
 
-    var B = getBlocks();
-    var woolId = mob.woolBlockId || B.WOOL || 42;
+    var woolId = getSheepWoolBlockId(mob);
     var woolCount = 1 + Math.floor(rngVal(ctx) * 3); // 1..3 wool (Java Edition)
     mob.sheared = true;
     spawnDropSafe(ctx, mob.x, mob.y + 0.8, mob.z, woolId, woolCount);
@@ -2700,20 +2928,26 @@
     canPlaceBlock: canPlaceBlock,
     getDetachedDrop: getDetachedDrop,
     placeBed: placeBed,
+    placeBedDetailed: placeBedDetailed,
     breakBed: breakBed,
     getBedPartnerOffset: getBedPartnerOffset,
     syncDoorToggle: syncDoorToggle,
     toggleFenceGate: toggleFenceGate,
     collapseBrokenPortal: collapseBrokenPortal,
 
-    // Nature & Farming
+    // Nature, Farming & World Interactions
     tillFarmland: tillFarmland,
+    createDirtPath: createDirtPath,
+    stripLog: stripLog,
+    ringBell: ringBell,
+    teleportDragonEgg: teleportDragonEgg,
     trampleFarmland: trampleFarmland,
     growColumnPlant: growColumnPlant,
     growSapling: growSapling,
     isLeafConnectedToLog: isLeafConnectedToLog,
     tickLeafDecayAt: tickLeafDecayAt,
     applyBonemeal: applyBonemeal,
+    applyBonemealDetailed: applyBonemealDetailed,
     tickRandomBlock: tickRandomBlock,
 
     // Fire, Flint & Steel, TNT & Explosions
@@ -2727,6 +2961,7 @@
     evaluateSpecialBlockPhysics: evaluateSpecialBlockPhysics,
     computeLandingEffects: computeLandingEffects,
     getShearBlockHarvest: getShearBlockHarvest,
+    getSheepWoolBlockId: getSheepWoolBlockId,
     shearSheep: shearSheep,
     updateRedstoneTorch: updateRedstoneTorch,
 

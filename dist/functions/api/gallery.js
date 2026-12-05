@@ -73,12 +73,37 @@ function buildCorsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, payload, status = 200) {
+const MAX_ITEMS_PER_USER = 50;
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function utf8ByteLength(str) {
+  return new TextEncoder().encode(String(str)).length;
+}
+
+function parseJsonSafe(raw) {
+  return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
+}
+
+function stripForbiddenKeys(val, depth = 0) {
+  if (depth > 20 || val == null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map((item) => stripForbiddenKeys(item, depth + 1));
+  const out = {};
+  const keys = Object.keys(val);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (FORBIDDEN_JSON_KEYS.has(k)) continue;
+    out[k] = stripForbiddenKeys(val[k], depth + 1);
+  }
+  return out;
+}
+
+function jsonResponse(request, payload, status = 200, extraHeaders = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(request)
+      ...buildCorsHeaders(request),
+      ...(extraHeaders || {})
     }
   });
 }
@@ -88,7 +113,7 @@ function getDb(context) {
 }
 
 function parseCookies(headerValue) {
-  const map = {};
+  const map = Object.create(null);
   if (!headerValue || typeof headerValue !== 'string') return map;
   const pairs = headerValue.split(';');
   for (let i = 0; i < pairs.length; i++) {
@@ -98,7 +123,7 @@ function parseCookies(headerValue) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) {
+    if (key && !FORBIDDEN_JSON_KEYS.has(key)) {
       try {
         map[key] = decodeURIComponent(val);
       } catch (_) {
@@ -541,6 +566,7 @@ async function ensureSchema(db) {
       downloads INT NOT NULL DEFAULT 0,
       created_at BIGINT NOT NULL,
       PRIMARY KEY (id),
+      INDEX idx_ov_gallery_author (author_id),
       INDEX idx_ov_gallery_kind_likes (kind, likes),
       INDEX idx_ov_gallery_kind_created (kind, created_at)
     )`
@@ -551,7 +577,8 @@ async function ensureSchema(db) {
       item_id VARCHAR(64) NOT NULL,
       actor_key VARCHAR(96) NOT NULL,
       created_at BIGINT NOT NULL,
-      PRIMARY KEY (item_id, actor_key)
+      PRIMARY KEY (item_id, actor_key),
+      INDEX idx_ov_gallery_likes_actor (actor_key)
     )`
   ).run();
 
@@ -609,32 +636,37 @@ async function tryResolveUser(request, db, now) {
   }
 }
 
-function serializeGalleryRow(row) {
-  return {
+function serializeGalleryRow(row, includePayload = true) {
+  const out = {
     id: row.id,
     kind: row.kind,
     title: row.title,
     description: row.description || '',
     authorId: row.author_id || '',
     authorName: row.author_name || 'Anonymous',
-    payload: safeJsonParse(row.payload_json, null),
     tags: typeof row.tags === 'string' && row.tags ? row.tags.split(',').filter(Boolean) : [],
     likes: Number(row.likes) || 0,
     downloads: Number(row.downloads) || 0,
     createdAt: Number(row.created_at) || 0
   };
+  if (includePayload) {
+    out.payload = safeJsonParse(row.payload_json, null);
+  }
+  return out;
 }
 
 function validatePayload(kind, rawPayload) {
   let obj = rawPayload;
   if (typeof obj === 'string') {
-    obj = JSON.parse(obj);
+    obj = parseJsonSafe(obj);
+  } else if (obj && typeof obj === 'object') {
+    obj = stripForbiddenKeys(obj);
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
     throw new Error('payload must be a JSON object');
   }
   const serialized = JSON.stringify(obj);
-  if (serialized.length > MAX_PAYLOAD_BYTES) {
+  if (utf8ByteLength(serialized) > MAX_PAYLOAD_BYTES) {
     throw new Error('payload exceeds 256 KB limit');
   }
   if (kind === 'blueprint') {
@@ -687,9 +719,12 @@ function validatePayload(kind, rawPayload) {
       }
     }
     if (obj.pixelsDataUrl !== undefined && obj.pixelsDataUrl !== null && obj.pixelsDataUrl !== '') {
-      if (typeof obj.pixelsDataUrl !== 'string' || obj.pixelsDataUrl.length > 65536 || !RASTER_DATA_URL_RE.test(obj.pixelsDataUrl)) {
+      if (typeof obj.pixelsDataUrl !== 'string' || utf8ByteLength(obj.pixelsDataUrl) > 65536 || !RASTER_DATA_URL_RE.test(obj.pixelsDataUrl)) {
         throw new Error('Skin pixelsDataUrl must be a valid base64 PNG/JPEG/WebP data URL under 64 KB');
       }
+    }
+    if (/(?:javascript|vbscript):|data:\s*(?:text\/html|image\/svg\+xml|application\/|text\/javascript)/i.test(serialized)) {
+      throw new Error('Skin payload contains forbidden URI scheme');
     }
   }
   return serialized;
@@ -706,11 +741,17 @@ export async function GET(request, context) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
     await seedIfEmpty(db, now);
 
-    const url = new URL(request.url);
     const id = cleanText(url.searchParams.get('id'), 64, '');
     if (id) {
       const row = await db.prepare(
@@ -720,7 +761,7 @@ export async function GET(request, context) {
       if (!row) {
         return jsonResponse(request, { ok: false, error: 'Gallery item not found' }, 404);
       }
-      return jsonResponse(request, { ok: true, item: serializeGalleryRow(row), serverTime: now }, 200);
+      return jsonResponse(request, { ok: true, item: serializeGalleryRow(row, true), serverTime: now }, 200);
     }
 
     const kindRaw = cleanText(url.searchParams.get('kind'), 16, '').toLowerCase();
@@ -730,6 +771,14 @@ export async function GET(request, context) {
     const q = cleanText(url.searchParams.get('q'), 80, '').toLowerCase();
     const limitRaw = Number(url.searchParams.get('limit') || 24);
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(48, Math.floor(limitRaw))) : 24;
+    const offsetRaw = Number(url.searchParams.get('offset') || 0);
+    const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.min(1000, Math.floor(offsetRaw))) : 0;
+    const metadataOnly = url.searchParams.get('metadataOnly') === '1'
+      || url.searchParams.get('fields') === 'meta';
+
+    const selectCols = metadataOnly
+      ? 'id, kind, title, description, author_id, author_name, tags, likes, downloads, created_at'
+      : 'id, kind, title, description, author_id, author_name, payload_json, tags, likes, downloads, created_at';
 
     const orderBy = sort === 'newest'
       ? 'created_at DESC'
@@ -738,7 +787,7 @@ export async function GET(request, context) {
     let res;
     if (kind) {
       res = await db.prepare(
-        `SELECT id, kind, title, description, author_id, author_name, payload_json, tags, likes, downloads, created_at
+        `SELECT ${selectCols}
          FROM ov_gallery
          WHERE kind = ?
          ORDER BY ${orderBy}
@@ -746,7 +795,7 @@ export async function GET(request, context) {
       ).bind(kind).all();
     } else {
       res = await db.prepare(
-        `SELECT id, kind, title, description, author_id, author_name, payload_json, tags, likes, downloads, created_at
+        `SELECT ${selectCols}
          FROM ov_gallery
          ORDER BY ${orderBy}
          LIMIT 100`
@@ -754,7 +803,7 @@ export async function GET(request, context) {
     }
 
     const rows = Array.isArray(res && res.results) ? res.results : (Array.isArray(res) ? res : []);
-    let items = rows.map(serializeGalleryRow);
+    let items = rows.map((row) => serializeGalleryRow(row, !metadataOnly));
 
     if (q) {
       items = items.filter((it) => {
@@ -764,7 +813,7 @@ export async function GET(request, context) {
     }
 
     const total = items.length;
-    items = items.slice(0, limit);
+    items = items.slice(offset, offset + limit);
 
     return jsonResponse(request, {
       ok: true,
@@ -774,6 +823,8 @@ export async function GET(request, context) {
       items,
       count: items.length,
       total,
+      offset,
+      hasMore: offset + items.length < total,
       serverTime: now
     }, 200);
   } catch (err) {
@@ -849,6 +900,18 @@ export async function POST(request, context) {
 
       const authorId = user.id;
       const authorName = user.username;
+      const authoredRow = await db.prepare(
+        'SELECT COUNT(*) AS cnt FROM ov_gallery WHERE author_id = ?'
+      ).bind(authorId).first();
+      const authoredCount = authoredRow ? Number(authoredRow.cnt || authoredRow['COUNT(*)'] || 0) : 0;
+      if (authoredCount >= MAX_ITEMS_PER_USER) {
+        return jsonResponse(request, {
+          ok: false,
+          code: 'QUOTA_EXCEEDED',
+          error: `Maximum ${MAX_ITEMS_PER_USER} gallery submissions per account reached`
+        }, 403);
+      }
+
       const description = cleanText(body.description, 280, '');
       const tags = normalizeTags(body.tags);
       const id = `gal_${kind === 'skin' ? 'sk' : 'bp'}_${randomHex(8)}`;
@@ -979,7 +1042,9 @@ export async function POST(request, context) {
 }
 
 export async function PUT(request) {
-  return jsonResponse(request, { ok: false, error: 'Use POST /api/gallery to publish, like, or download items' }, 405);
+  return jsonResponse(request, { ok: false, error: 'Use POST /api/gallery to publish, like, or download items' }, 405, {
+    Allow: 'GET, POST, DELETE, OPTIONS'
+  });
 }
 
 export async function DELETE(request, context) {
@@ -992,6 +1057,13 @@ export async function DELETE(request, context) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
     const user = await tryResolveUser(request, db, now);
@@ -999,14 +1071,13 @@ export async function DELETE(request, context) {
       return jsonResponse(request, { ok: false, error: 'Authentication required to delete gallery items' }, 401);
     }
 
-    const url = new URL(request.url);
     let id = cleanText(url.searchParams.get('id'), 64, '');
     if (!id) {
       try {
         const text = await request.text();
-        if (text && text.length <= 4096 && text.trim()) {
-          const parsed = JSON.parse(text);
-          if (parsed && parsed.id) id = cleanText(parsed.id, 64, '');
+        if (text && utf8ByteLength(text) <= 4096 && text.trim()) {
+          const parsed = parseJsonSafe(text);
+          if (parsed && typeof parsed === 'object' && parsed.id) id = cleanText(parsed.id, 64, '');
         }
       } catch (_) {}
     }
@@ -1026,7 +1097,7 @@ export async function DELETE(request, context) {
     try {
       await db.prepare('DELETE FROM ov_gallery_likes WHERE item_id = ?').bind(id).run();
     } catch (_) {}
-    await db.prepare('DELETE FROM ov_gallery WHERE id = ?').bind(id).run();
+    await db.prepare('DELETE FROM ov_gallery WHERE id = ? AND author_id = ?').bind(id, user.id).run();
     return jsonResponse(request, { ok: true, deleted: true, id, serverTime: now }, 200);
   } catch (err) {
     console.error('[api/gallery DELETE]', err && err.message ? err.message : err);

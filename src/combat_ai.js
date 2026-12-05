@@ -818,6 +818,7 @@
     var I = getItems();
     switch (String(mobType || '').toLowerCase()) {
       case 'pig':
+        return [I.CARROT, I.GOLDEN_CARROT, I.POTATO, I.BEETROOT].filter(Boolean);
       case 'rabbit':
         return [I.CARROT, I.GOLDEN_CARROT].filter(Boolean);
       case 'cow':
@@ -825,11 +826,51 @@
         return [I.WHEAT_ITEM].filter(Boolean);
       case 'chicken':
         return [I.WHEAT_SEEDS].filter(Boolean);
+      case 'horse':
+        return [I.GOLDEN_APPLE, I.GOLDEN_CARROT, I.APPLE, I.WHEAT_ITEM, I.SUGAR].filter(Boolean);
       case 'wolf':
-        return [I.BONE, I.RAW_PORK, I.COOKED_PORK, I.RAW_BEEF, I.COOKED_BEEF, I.RAW_CHICKEN, I.COOKED_CHICKEN, I.RAW_MUTTON, I.COOKED_MUTTON].filter(Boolean);
+        return [
+          I.BONE, I.RAW_PORK, I.COOKED_PORK, I.RAW_BEEF, I.COOKED_BEEF,
+          I.RAW_CHICKEN, I.COOKED_CHICKEN, I.RAW_MUTTON, I.COOKED_MUTTON,
+          I.RAW_RABBIT, I.COOKED_RABBIT, I.ROTTEN_FLESH
+        ].filter(Boolean);
       default:
         return [];
     }
+  }
+
+  function isWolfMeatItem(itemId) {
+    var I = getItems();
+    if (!itemId) return false;
+    return (
+      itemId === I.RAW_PORK || itemId === I.COOKED_PORK ||
+      itemId === I.RAW_BEEF || itemId === I.COOKED_BEEF ||
+      itemId === I.RAW_CHICKEN || itemId === I.COOKED_CHICKEN ||
+      itemId === I.RAW_MUTTON || itemId === I.COOKED_MUTTON ||
+      itemId === I.RAW_RABBIT || itemId === I.COOKED_RABBIT ||
+      itemId === I.ROTTEN_FLESH
+    );
+  }
+
+  var SHEEP_WOOL_COLORS = {
+    white: 'WOOL',
+    red: 'WOOL_RED',
+    blue: 'WOOL_BLUE',
+    green: 'WOOL_GREEN',
+    yellow: 'WOOL_YELLOW',
+    black: 'WOOL_BLACK',
+    purple: 'WOOL_PURPLE',
+    cyan: 'WOOL_CYAN'
+  };
+
+  function getSheepWoolId(mob) {
+    var B = getBlocks();
+    if (mob && mob.woolBlockId) return mob.woolBlockId;
+    if (mob && mob.woolColor) {
+      var k = SHEEP_WOOL_COLORS[String(mob.woolColor).toLowerCase()];
+      if (k && B[k]) return B[k];
+    }
+    return B.WOOL || 42;
   }
 
   function getHeldItemIds(player) {
@@ -1316,6 +1357,21 @@
     if ((mob.grazeTimer || 0) > 0) {
       result.mode = 'graze';
       result.desiredSpeed = 0;
+      // Authentic Java Edition: sheared sheep regrow wool after grazing on Grass (converts Grass -> Dirt)
+      if (mob.type === 'sheep' && mob.sheared && world && typeof world.getBlock === 'function' && typeof world.setBlock === 'function') {
+        var nextGraze = mob.grazeTimer - safeNum(dt, 0);
+        if (nextGraze <= 0.15) {
+          var gx = Math.floor(mob.x);
+          var gy = Math.floor(mob.y - 0.1);
+          var gz = Math.floor(mob.z);
+          var B = getBlocks();
+          if (world.getBlock(gx, gy, gz) === B.GRASS) {
+            world.setBlock(gx, gy, gz, B.DIRT, 0);
+            mob.sheared = false;
+            result.regrewWool = true;
+          }
+        }
+      }
     } else if (mob.wanderMoving) {
       result.mode = 'wander';
       result.desiredSpeed = (mob.speed || 2.0) * 0.72;
@@ -1577,6 +1633,7 @@
     // Fire Aspect ignition
     if (o.fireAspectLevel > 0 && !mob.fireImmune) {
       mob.fireTimer = Math.max(mob.fireTimer || 0, o.fireAspectLevel * 4.0);
+      mob.fireTicks = Math.max(mob.fireTicks || 0, mob.fireTimer);
     }
 
     // Passive flee direction away from attacker
@@ -2036,7 +2093,7 @@
     var rng = typeof o.rng === 'function' ? o.rng : Math.random;
     var looting = Math.max(0, Math.floor(safeNum(o.lootingLevel, 0)));
     var killedByPlayer = o.fromPlayer !== false;
-    var cooked = !!(mob.fireTimer > 0 || o.cooked);
+    var cooked = !!((mob.fireTimer || 0) > 0 || (mob.fireTicks || 0) > 0 || o.cooked);
     var type = String(mob.type || '').toLowerCase();
     var I = getItems();
     var B = getBlocks();
@@ -2058,7 +2115,7 @@
         push(I.LEATHER, randInt(0, 2 + looting, rng));
         break;
       case 'sheep':
-        if (!mob.sheared) push(B.WOOL, 1);
+        if (!mob.sheared) push(getSheepWoolId(mob), 1);
         push(cooked ? I.COOKED_MUTTON : I.RAW_MUTTON, randInt(1, 2 + looting, rng));
         break;
       case 'chicken':
@@ -2144,6 +2201,265 @@
   }
 
   // =========================================================================
+  // 7. Authentic Java Edition Mob Right-Click Interactions & Wolf Companion AI
+  // =========================================================================
+
+  function getBreedFoodIds(mobType) {
+    var I = getItems();
+    switch (String(mobType || '').toLowerCase()) {
+      case 'cow':
+      case 'sheep':
+        return [I.WHEAT_ITEM].filter(Boolean);
+      case 'pig':
+        return [I.CARROT, I.GOLDEN_CARROT, I.POTATO, I.BEETROOT].filter(Boolean);
+      case 'chicken':
+        return [I.WHEAT_SEEDS].filter(Boolean);
+      case 'rabbit':
+        return [I.CARROT, I.GOLDEN_CARROT].filter(Boolean);
+      case 'wolf':
+        return [
+          I.RAW_PORK, I.COOKED_PORK, I.RAW_BEEF, I.COOKED_BEEF,
+          I.RAW_CHICKEN, I.COOKED_CHICKEN, I.RAW_MUTTON, I.COOKED_MUTTON,
+          I.RAW_RABBIT, I.COOKED_RABBIT, I.ROTTEN_FLESH
+        ].filter(Boolean);
+      default:
+        return [];
+    }
+  }
+
+  function resolveMobInteraction(mob, player, heldSlotOrId, ctx) {
+    if (!mob || mob.alive === false || mob.dead) return null;
+    var o = ctx || {};
+    var rng = typeof o.rng === 'function' ? o.rng : Math.random;
+    var I = getItems();
+    var B = getBlocks();
+    var heldSlot = (heldSlotOrId && typeof heldSlotOrId === 'object') ? heldSlotOrId : null;
+    var itemId = heldSlot ? (heldSlot.id || 0) : (heldSlotOrId || 0);
+    var itemInfo = (itemId && MC.Registry && typeof MC.Registry.getItemInfo === 'function')
+      ? MC.Registry.getItemInfo(itemId)
+      : null;
+
+    // 1. Name Tag (renamed) on any mob
+    if (itemId === (I.NAME_TAG || 333) && heldSlot && heldSlot.customName && String(heldSlot.customName).trim()) {
+      mob.customName = String(heldSlot.customName).trim().slice(0, 28);
+      return { ok: true, action: 'nameMob', consumed: true, mob: mob, customName: mob.customName };
+    }
+
+    // 2. Milk Cow with Empty Bucket -> MILK_BUCKET
+    if (mob.type === 'cow' && !mob.isBaby && itemId === (I.BUCKET || 139)) {
+      return {
+        ok: true,
+        action: 'milkCow',
+        consumed: false,
+        replaceWith: I.MILK_BUCKET || 319,
+        mob: mob,
+        sound: 'milk'
+      };
+    }
+
+    // 3. Shear Sheep with Shears -> drops 1..3 color-matched wool without hurting sheep
+    if (mob.type === 'sheep' && !mob.sheared && !mob.isBaby) {
+      var isShears = (MC.BlockPhysics && typeof MC.BlockPhysics.isShearsItem === 'function')
+        ? MC.BlockPhysics.isShearsItem(itemId)
+        : !!(I.SHEARS && itemId === I.SHEARS);
+      if (isShears) {
+        var woolId = getSheepWoolId(mob);
+        var woolCount = 1 + Math.floor(rng() * 3);
+        mob.sheared = true;
+        if (o.entities && typeof o.entities.spawnDrop === 'function') {
+          o.entities.spawnDrop(mob.x, mob.y + 0.8, mob.z, woolId, woolCount);
+        } else if (typeof o.spawnDrop === 'function') {
+          o.spawnDrop(mob.x, mob.y + 0.8, mob.z, woolId, woolCount);
+        }
+        return {
+          ok: true,
+          action: 'shearSheep',
+          consumed: false,
+          consumeDurability: 1,
+          woolId: woolId,
+          woolCount: woolCount,
+          mob: mob,
+          sound: 'shear'
+        };
+      }
+    }
+
+    // 4. Dye Sheep wool
+    if (mob.type === 'sheep' && itemInfo && itemInfo.dye) {
+      var nextColor = String(itemInfo.dye).toLowerCase();
+      if (mob.woolColor !== nextColor) {
+        mob.woolColor = nextColor;
+        var wKey = SHEEP_WOOL_COLORS[nextColor];
+        if (wKey && B[wKey]) mob.woolBlockId = B[wKey];
+        return { ok: true, action: 'dyeSheep', consumed: true, color: nextColor, mob: mob, sound: 'pop' };
+      }
+    }
+
+    // 5. Wolf taming, collar dyeing, healing, breeding & sit/stand toggle
+    if (mob.type === 'wolf') {
+      if (!mob.tamed && itemId === (I.BONE || 155)) {
+        mob._tameTries = (mob._tameTries || 0) + 1;
+        var tamedNow = (rng() < (1 / 3)) || mob._tameTries >= 3;
+        if (tamedNow) {
+          mob.tamed = true;
+          mob.owner = player || true;
+          mob.angry = false;
+          mob.sitting = false;
+          mob.maxHp = Math.max(mob.maxHp || 8, 20);
+          mob.hp = mob.maxHp;
+          mob.collarColor = mob.collarColor || 'red';
+          mob.tailAngle = 0.25 + (mob.hp / mob.maxHp) * 0.8;
+        }
+        return {
+          ok: true,
+          action: 'tameWolf',
+          consumed: true,
+          tamed: tamedNow,
+          particles: tamedNow ? 'heart' : 'smoke',
+          mob: mob
+        };
+      }
+      if (mob.tamed) {
+        if (itemInfo && itemInfo.dye) {
+          mob.collarColor = String(itemInfo.dye).toLowerCase();
+          return { ok: true, action: 'dyeWolfCollar', consumed: true, color: mob.collarColor, mob: mob };
+        }
+        if (isWolfMeatItem(itemId)) {
+          var maxHp = mob.maxHp || 20;
+          if (mob.hp < maxHp) {
+            mob.hp = Math.min(maxHp, mob.hp + 4);
+            mob.tailAngle = 0.25 + (mob.hp / maxHp) * 0.8;
+            return { ok: true, action: 'healWolf', consumed: true, hp: mob.hp, particles: 'heart', mob: mob };
+          }
+          if (!mob.isBaby && !(mob.breedCooldown > 0) && !(mob.loveTimer > 0)) {
+            mob.inLove = true;
+            mob.loveTimer = 20.0;
+            return { ok: true, action: 'breed', consumed: true, particles: 'heart', mob: mob };
+          }
+          if (mob.isBaby) {
+            mob.babyAge = (mob.babyAge || 0) + 120;
+            return { ok: true, action: 'accelerateGrowth', consumed: true, particles: 'happy', mob: mob };
+          }
+        }
+        mob.sitting = !mob.sitting;
+        return { ok: true, action: 'toggleWolfSit', consumed: false, sitting: !!mob.sitting, mob: mob };
+      }
+    }
+
+    // 6. Saddle Pig
+    if (mob.type === 'pig' && !mob.isBaby && !mob.saddled && itemId === (I.SADDLE || 332)) {
+      mob.saddled = true;
+      return { ok: true, action: 'saddlePig', consumed: true, mob: mob };
+    }
+
+    // 7. Feed / Breed Passive Animals (or accelerate baby growth)
+    var breedFoods = getBreedFoodIds(mob.type);
+    if (breedFoods.length > 0 && breedFoods.indexOf(itemId) >= 0) {
+      if (mob.isBaby) {
+        mob.babyAge = (mob.babyAge || 0) + 120;
+        return { ok: true, action: 'accelerateGrowth', consumed: true, particles: 'happy', mob: mob };
+      }
+      if (!(mob.breedCooldown > 0) && !(mob.loveTimer > 0)) {
+        mob.inLove = true;
+        mob.loveTimer = 20.0;
+        var res = { ok: true, action: 'breed', consumed: true, particles: 'heart', mob: mob, bredPartner: null, baby: null };
+
+        // Optional immediate partner pairing if entities list is provided
+        var mobs = o.mobs || (o.entities && o.entities.mobs);
+        if (Array.isArray(mobs)) {
+          for (var k = 0; k < mobs.length; k++) {
+            var partner = mobs[k];
+            if (!partner || partner === mob || partner.alive === false || partner.dead) continue;
+            if (partner.type !== mob.type || partner.isBaby) continue;
+            if (!(partner.loveTimer > 0) && !partner.inLove) continue;
+            if (Math.hypot(partner.x - mob.x, partner.y - mob.y, partner.z - mob.z) <= 8.0) {
+              mob.inLove = false;
+              mob.loveTimer = 0;
+              mob.breedCooldown = 60.0;
+              partner.inLove = false;
+              partner.loveTimer = 0;
+              partner.breedCooldown = 60.0;
+              var bx = (mob.x + partner.x) * 0.5;
+              var by = Math.max(mob.y, partner.y);
+              var bz = (mob.z + partner.z) * 0.5;
+              res.bredPartner = partner;
+              res.babyPos = [bx, by, bz];
+              if (o.entities && typeof o.entities.spawnMob === 'function') {
+                res.baby = o.entities.spawnMob(mob.type, bx, by, bz, { isBaby: true });
+              }
+              break;
+            }
+          }
+        }
+        return res;
+      }
+    }
+
+    return null;
+  }
+
+  function updateWolfCompanionAI(world, mob, owner, ownerTarget, dt) {
+    if (!mob || mob.type !== 'wolf' || !mob.tamed || mob.alive === false) {
+      return { mode: 'none', desiredSpeed: 0, shouldAttack: false, shouldTeleport: false };
+    }
+    var ox = owner ? (owner.x !== undefined ? owner.x : (owner.pos ? owner.pos[0] : mob.x)) : mob.x;
+    var oy = owner ? (owner.y !== undefined ? owner.y : (owner.pos ? owner.pos[1] : mob.y)) : mob.y;
+    var oz = owner ? (owner.z !== undefined ? owner.z : (owner.pos ? owner.pos[2] : mob.z)) : mob.z;
+
+    if (mob.sitting) {
+      var sdx = ox - mob.x, sdz = oz - mob.z;
+      return {
+        mode: 'sit',
+        desiredSpeed: 0,
+        targetYaw: Math.hypot(sdx, sdz) > 0.2 ? Math.atan2(sdx, -sdz) : mob.yaw,
+        shouldAttack: false,
+        shouldTeleport: false
+      };
+    }
+
+    // Adopt owner's combat target (never target owner or another tamed wolf)
+    if (ownerTarget && ownerTarget.alive !== false && !ownerTarget.dead &&
+        ownerTarget !== owner && !(ownerTarget.type === 'wolf' && ownerTarget.tamed)) {
+      mob.targetMob = ownerTarget;
+    }
+    if (mob.targetMob && (mob.targetMob.alive === false || mob.targetMob.dead ||
+        Math.hypot(mob.targetMob.x - mob.x, mob.targetMob.z - mob.z) > 18)) {
+      mob.targetMob = null;
+    }
+
+    if (mob.targetMob) {
+      var tdx = mob.targetMob.x - mob.x;
+      var tdz = mob.targetMob.z - mob.z;
+      var tDist = Math.hypot(tdx, mob.targetMob.y - mob.y, tdz);
+      return {
+        mode: 'attack',
+        target: mob.targetMob,
+        targetYaw: Math.hypot(tdx, tdz) > 0.1 ? Math.atan2(tdx, -tdz) : mob.yaw,
+        desiredSpeed: (mob.speed || 3.0) * 1.25,
+        shouldAttack: tDist <= 1.75 && (mob.attackCooldown || 0) <= 0,
+        shouldTeleport: false
+      };
+    }
+
+    var pdx = ox - mob.x;
+    var pdz = oz - mob.z;
+    var pDist = Math.hypot(pdx, oy - mob.y, pdz);
+    if (pDist > 18.0) {
+      return { mode: 'teleport', desiredSpeed: 0, shouldAttack: false, shouldTeleport: true, targetPos: [ox, oy, oz] };
+    }
+    if (pDist > 3.8) {
+      return {
+        mode: 'follow',
+        targetYaw: Math.atan2(pdx, -pdz),
+        desiredSpeed: pDist > 7.0 ? (mob.speed || 3.0) * 1.2 : (mob.speed || 3.0),
+        shouldAttack: false,
+        shouldTeleport: false
+      };
+    }
+    return { mode: 'idle', desiredSpeed: 0, targetYaw: mob.yaw || 0, shouldAttack: false, shouldTeleport: false };
+  }
+
+  // =========================================================================
   // Public Namespace Export: MC.CombatAI
   // =========================================================================
 
@@ -2179,6 +2495,9 @@
 
     // Mob AI Behaviors
     getTemptFoodIds: getTemptFoodIds,
+    getBreedFoodIds: getBreedFoodIds,
+    isWolfMeatItem: isWolfMeatItem,
+    getSheepWoolId: getSheepWoolId,
     isPlayerTemptingMob: isPlayerTemptingMob,
     evaluateHostileAggro: evaluateHostileAggro,
     updateCreeperAI: updateCreeperAI,
@@ -2188,6 +2507,8 @@
     checkEndermanStare: checkEndermanStare,
     findEndermanTeleportPos: findEndermanTeleportPos,
     updatePassiveAnimalAI: updatePassiveAnimalAI,
+    resolveMobInteraction: resolveMobInteraction,
+    updateWolfCompanionAI: updateWolfCompanionAI,
 
     // Mob Visual Kinematics & Animation
     updateMobAnimation: updateMobAnimation,

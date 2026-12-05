@@ -311,22 +311,26 @@
       return [base + n, base + n, base + n + 2, 255];
     });
 
-    // 5: SAND
+    // 5: SAND (authentic Java Edition warm sunlit desert sand with crisp fine quartz/ochre grain)
     fillLayer(buf, 5, function (x, y) {
       var n = hash2D(x, y, 505);
       var n2 = hash2D(x >> 1, y >> 1, 509);
-      var d = (n - 0.5) * 20 + (n2 - 0.5) * 10;
-      return [222 + d, 207 + d * 0.92, 160 + d * 0.78, 255];
+      var d = (n - 0.5) * 28 + (n2 - 0.5) * 14;
+      var r = 224 + d, g = 208 + d * 0.92, b = 158 + d * 0.78;
+      if (n > 0.88) { r += 16; g += 15; b += 14; }
+      else if (n < 0.11) { r -= 22; g -= 20; b -= 16; }
+      return [r, g, b, 255];
     });
 
-    // 6: SANDSTONE_TOP
+    // 6: SANDSTONE_TOP (crisp cut sandstone bevel with warm mineral speckle)
     fillLayer(buf, 6, function (x, y) {
       var border = (x === 0 || x === 15 || y === 0 || y === 15);
       var inner = (x === 1 || x === 14 || y === 1 || y === 14);
-      var n = (hash2D(x, y, 606) - 0.5) * 16;
-      var r = 224 + n, g = 211 + n * 0.9, b = 162 + n * 0.8;
-      if (border) { r -= 16; g -= 15; b -= 12; }
-      else if (inner) { r += 8; g += 7; b += 6; }
+      var n = (hash2D(x, y, 606) - 0.5) * 22;
+      var band = (hash2D(x >> 1, y >> 1, 613) - 0.5) * 12;
+      var r = 225 + n + band, g = 211 + (n + band) * 0.9, b = 160 + (n + band) * 0.78;
+      if (border) { r -= 24; g -= 22; b -= 16; }
+      else if (inner) { r += 12; g += 10; b += 8; }
       return [r, g, b, 255];
     });
 
@@ -352,19 +356,34 @@
       return [v + warm, v + warm * 0.5, v - warm * 0.3, 255];
     });
 
-    // 9: CLAY
+    // 9: CLAY (authentic Java Edition blue-grey river clay with layered mineral patches & crevices)
     fillLayer(buf, 9, function (x, y) {
       var n = hash2D(x, y, 909);
-      var n2 = hash2D(x >> 1, y >> 1, 919);
-      var d = (n - 0.5) * 14 + (n2 - 0.5) * 12;
-      return [158 + d, 164 + d, 178 + d, 255];
+      var clump = hash2D(x >> 1, y >> 1, 919);
+      var streak = hash2D((x + (y >> 1)) >> 1, y >> 1, 929);
+      var d = (n - 0.5) * 22 + (clump - 0.5) * 20;
+      var r = 156 + d, g = 162 + d, b = 178 + d;
+      if (streak < 0.18) { r -= 22; g -= 20; b -= 18; }
+      else if (n > 0.86) { r += 16; g += 16; b += 14; }
+      return [r, g, b, 255];
     });
 
-    // 10: SNOW
+    // 10: SNOW (crisp Java Edition snow with subtle cool ice-blue drift shadows & frost highlights)
     fillLayer(buf, 10, function (x, y) {
       var n = hash2D(x, y, 1010);
-      var d = (n - 0.5) * 10;
-      return [244 + d * 0.6, 249 + d * 0.5, 254, 255];
+      var drift = hash2D(x >> 1, y >> 1, 1021);
+      var r = 244, g = 250, b = 255;
+      if (drift < 0.28 || n < 0.16) {
+        r = 222 + n * 12;
+        g = 236 + n * 10;
+        b = 250 + n * 5;
+      } else if (n > 0.78) {
+        r = 253; g = 255; b = 255;
+      } else {
+        var d = (n - 0.5) * 14;
+        r += d * 0.9; g += d * 0.6; b += d * 0.3;
+      }
+      return [r, g, b, 255];
     });
 
     // 11: ICE (translucent frosty blue with crisp white diagonal reflections)
@@ -429,8 +448,8 @@
     drawPlanks(buf, 21, [208, 192, 142], [156, 140, 98], [228, 214, 166], 2121);
     drawLeaves(buf, 22, [74, 126, 48], [108, 166, 66], [148, 198, 88], 2222);
 
-    // 23..26: SPRUCE
-    drawLogSide(buf, 23, [64, 44, 28], [38, 25, 16], [88, 62, 40], 2323, false);
+    // 23..26: SPRUCE (deep dark furrowed bark with crisp sunlit bark ridges)
+    drawLogSide(buf, 23, [64, 44, 28], [30, 19, 12], [104, 74, 46], 2323, false);
     drawLogTop(buf, 24, [58, 40, 24], [134, 98, 62], [104, 74, 44], 2424);
     drawPlanks(buf, 25, [112, 80, 48], [74, 50, 28], [134, 98, 62], 2525);
     drawLeaves(buf, 26, [34, 70, 48], [52, 98, 66], [76, 128, 86], 2626);
@@ -603,20 +622,26 @@
     setPx(buf, 41, 7, 6, 255, 196, 56, 255);
     setPx(buf, 41, 8, 6, 255, 174, 42, 255);
 
-    // 42: GLASS (crisp cyan-tinted border + diagonal shine + very clear center)
+    // 42: GLASS (authentic Java Edition beveled cyan-white border + diagonal sparkle streaks + clear center)
     fillLayer(buf, 42, function (x, y) {
       var border = (x === 0 || x === 15 || y === 0 || y === 15);
       if (border) {
         var corner = (x === 0 || x === 15) && (y === 0 || y === 15);
-        return corner ? [146, 198, 214, 232] : [182, 228, 242, 218];
+        var topLeft = (x === 0 || y === 0);
+        if (corner) return [134, 188, 208, 238];
+        return topLeft ? [214, 244, 252, 232] : [162, 212, 228, 224];
       }
+      var innerCorner = ((x === 1 || x === 14) && (y === 1 || y === 14));
+      if (innerCorner) return [192, 234, 246, 176];
       var shine1 = (x + y === 6) && x >= 2 && x <= 4;
+      var shine1b = (x + y === 5) && x === 2;
       var shine2 = (x + y === 15) && x >= 7 && x <= 8;
       var shine3 = (x + y === 23) && x >= 11 && x <= 13;
-      if (shine1 || shine2 || shine3) {
-        return [238, 252, 255, 196];
+      var shine3b = (x + y === 24) && x === 13;
+      if (shine1 || shine1b || shine2 || shine3 || shine3b) {
+        return [244, 254, 255, 208];
       }
-      return [200, 238, 248, 26];
+      return [200, 238, 248, 24];
     });
 
     // 43: BRICKS (terracotta bricks + pale gray-tan mortar)
@@ -824,12 +849,15 @@
       }
     }
 
-    // 54: WOOL (soft creamy-white woven cross-hatch)
+    // 54: WOOL (authentic Java Edition interlocking 2x2 knit-wool pixel weave)
     fillLayer(buf, 54, function (x, y) {
-      var weave = ((x & 1) === (y & 1)) ? 6 : -6;
-      var n = (hash2D(x, y, 5454) - 0.5) * 14;
-      var v = 234 + weave + n;
-      return [v, v - 1, v - 4, 255];
+      var bx = x >> 1, by = y >> 1;
+      var horz = ((bx + by) & 1) === 0;
+      var rib = horz ? ((y & 1) === 0 ? 10 : -8) : ((x & 1) === 0 ? 8 : -10);
+      var tuck = ((x & 3) === 3 && (y & 3) === 3) ? -14 : 0;
+      var n = (hash2D(x, y, 5454) - 0.5) * 16;
+      var v = 232 + rib + tuck + n;
+      return [v, v - 1, v - 5, 255];
     });
 
     // 55..62: CRACK_0..CRACK_7 (8 progressive dark fracture overlays on transparent bg)
@@ -928,7 +956,7 @@
       return [218 + (n - 0.5) * 24, 158 + (n - 0.5) * 22, 58 + (n - 0.5) * 16, 255];
     });
 
-    // 67: PORTAL (vibrant swirling violet/magenta semi-transparent energy)
+    // 67: PORTAL (vibrant swirling violet/magenta semi-transparent energy with rich pixel shimmer)
     fillLayer(buf, 67, function (x, y) {
       var dx = x - 7.5;
       var dy = y - 7.5;
@@ -936,16 +964,17 @@
       var ang = Math.atan2(dy, dx);
       var swirl = Math.sin(dist * 1.15 - ang * 2.0) * 0.5 + Math.cos(x * 0.65 + y * 0.45) * 0.5;
       var n = (hash2D(x, y, 6767) - 0.5) * 0.25;
+      var j = (hash2D(x, y, 6791) - 0.5) * 26;
       var t = Math.max(0, Math.min(1, swirl * 0.45 + 0.52 + n));
       var r, g, b, a;
       if (t > 0.78) {
-        r = 242; g = 178; b = 255; a = 222; // bright lavender energy arc
+        r = 242 + j * 0.4; g = 178 + j * 0.6; b = 255; a = 222; // bright lavender energy arc
       } else if (t > 0.48) {
-        r = 186; g = 66; b = 248; a = 204; // vivid magenta-violet
+        r = 186 + j * 0.7; g = 66 + j * 0.5; b = 248 + j * 0.3; a = 204; // vivid magenta-violet
       } else if (t > 0.24) {
-        r = 126; g = 28; b = 204; a = 190; // deep nether purple
+        r = 126 + j * 0.6; g = 28 + j * 0.4; b = 204 + j * 0.6; a = 190; // deep nether purple
       } else {
-        r = 74; g = 14; b = 148; a = 178; // dark indigo vortex pocket
+        r = 74 + j * 0.5; g = 14 + j * 0.3; b = 148 + j * 0.5; a = 178; // dark indigo vortex pocket
       }
       return [r, g, b, a];
     });
@@ -1339,7 +1368,7 @@
       }
     }
 
-    // 91: REDSTONE_WIRE_DOT (white/grayscale dust cross-dot mask tinted by power 0..15 in mesher)
+    // 91: REDSTONE_WIRE_DOT (crisp binary-alpha white/grayscale dust cross-dot mask tinted by power 0..15)
     fillLayer(buf, 91, function (x, y) {
       var dx = Math.abs(x - 7.5);
       var dy = Math.abs(y - 7.5);
@@ -1350,12 +1379,13 @@
         return [v, v, v, 255];
       }
       if (dist < 5.4 && n > 0.78) {
-        return [185, 185, 185, 220];
+        var fv = 166 + (n - 0.78) * 90;
+        return [fv, fv, fv, 255];
       }
       return [0, 0, 0, 0];
     });
 
-    // 92: REDSTONE_WIRE_LINE (white/grayscale straight wire strip mask tinted by power 0..15)
+    // 92: REDSTONE_WIRE_LINE (crisp binary-alpha straight wire strip mask tinted by power 0..15)
     fillLayer(buf, 92, function (x, y) {
       var dx = Math.abs(x - 7.5);
       var n = hash2D(x, y, 9292);
@@ -1364,7 +1394,8 @@
         return [v, v, v, 255];
       }
       if (dx < 3.2 && n > 0.82) {
-        return [182, 182, 182, 220];
+        var fv = 164 + (n - 0.82) * 90;
+        return [fv, fv, fv, 255];
       }
       return [0, 0, 0, 0];
     });
@@ -1558,7 +1589,10 @@
     for (var bsy = 0; bsy < SIZE; bsy++) {
       for (var bsx = 0; bsx < SIZE; bsx++) {
         var bsc = brewStandPal[brewStandArt[bsy].charAt(bsx)];
-        if (bsc) setPx(buf, 106, bsx, bsy, bsc[0], bsc[1], bsc[2], 255);
+        if (bsc) {
+          var bsn = (hash2D(bsx, bsy, 10613) - 0.5) * 16;
+          setPx(buf, 106, bsx, bsy, bsc[0] + bsn, bsc[1] + bsn * 0.85, bsc[2] + bsn * 0.7, 255);
+        }
       }
     }
 
@@ -2082,7 +2116,10 @@
     for (var cfy = 0; cfy < SIZE; cfy++) {
       for (var cfx = 0; cfx < SIZE; cfx++) {
         var cfc = campFirePal[campFireArt[cfy].charAt(cfx)];
-        if (cfc) setPx(buf, 140, cfx, cfy, cfc[0], cfc[1], cfc[2], 255);
+        if (cfc) {
+          var cfn = (hash2D(cfx, cfy, 14019) - 0.5) * 24;
+          setPx(buf, 140, cfx, cfy, cfc[0] + cfn * 0.5, cfc[1] + cfn, cfc[2] + cfn * 0.7, 255);
+        }
       }
     }
 
@@ -2182,7 +2219,10 @@
     for (var bly = 0; bly < SIZE; bly++) {
       for (var blx = 0; blx < SIZE; blx++) {
         var blc = bamLeafPal[bamLeafArt[bly].charAt(blx)];
-        if (blc) setPx(buf, 146, blx, bly, blc[0], blc[1], blc[2], 255);
+        if (blc) {
+          var bln = (hash2D(blx, bly, 14617) - 0.5) * 20;
+          setPx(buf, 146, blx, bly, blc[0] + bln * 0.8, blc[1] + bln, blc[2] + bln * 0.5, 255);
+        }
       }
     }
 
@@ -2212,19 +2252,23 @@
     for (var sfy = 0; sfy < SIZE; sfy++) {
       for (var sfx = 0; sfx < SIZE; sfx++) {
         var sfc = soulFirePal[soulFireArt[sfy].charAt(sfx)];
-        if (sfc) setPx(buf, 147, sfx, sfy, sfc[0], sfc[1], sfc[2], 255);
+        if (sfc) {
+          var sfn = (hash2D(sfx, sfy, 14723) - 0.5) * 24;
+          setPx(buf, 147, sfx, sfy, sfc[0] + sfn * 0.6, sfc[1] + sfn, sfc[2] + sfn * 0.5, 255);
+        }
       }
     }
 
     // 148..151: JUNGLE_LOG_SIDE, JUNGLE_LOG_TOP, JUNGLE_PLANKS, JUNGLE_LEAVES_GRAY
     fillLayer(buf, 148, function (x, y) {
       var hStreak = hash2D(x >> 2, y, 14801);
+      var ridge = (y % 4 === 0) ? -18 : ((y % 4 === 2) ? 14 : 0);
       var fine = hash2D(x, y, 14817);
       var moss = hash2D(x >> 1, y >> 1, 14833);
-      var r = 98 + (hStreak - 0.5) * 30 + (fine - 0.5) * 16;
-      var g = 78 + (hStreak - 0.5) * 24 + (fine - 0.5) * 14;
-      var b = 46 + (hStreak - 0.5) * 16 + (fine - 0.5) * 10;
-      if (moss > 0.72 && fine > 0.4) { r -= 16; g += 22; b -= 8; } // mossy jungle bark flecks
+      var r = 98 + ridge + (hStreak - 0.5) * 34 + (fine - 0.5) * 18;
+      var g = 78 + ridge * 0.8 + (hStreak - 0.5) * 26 + (fine - 0.5) * 14;
+      var b = 46 + ridge * 0.5 + (hStreak - 0.5) * 18 + (fine - 0.5) * 10;
+      if (moss > 0.68 && fine > 0.36) { r -= 22; g += 30; b -= 10; } // crisp mossy jungle bark flecks
       return [r, g, b, 255];
     });
     drawLogTop(buf, 149, [84, 68, 38], [176, 132, 96], [148, 108, 76], 14901);
@@ -2274,20 +2318,25 @@
     for (var ti = 0; ti < terraCols.length; ti++) {
       (function (idx, col) {
         fillLayer(buf, 158 + idx, function (x, y) {
-          var band = (hash2D(x >> 2, y, 15800 + idx * 37) - 0.5) * 10;
-          var fine = (hash2D(x, y, 15819 + idx * 37) - 0.5) * 10;
-          var d = band + fine;
+          var band = (hash2D(x >> 2, y >> 1, 15800 + idx * 37) - 0.5) * 20;
+          var fine = (hash2D(x, y, 15819 + idx * 37) - 0.5) * 18;
+          var strata = ((y & 3) === 0) ? -7 : (((y & 3) === 2) ? 5 : 0);
+          var d = band + fine + strata;
           return [col[0] + d, col[1] + d * 0.85, col[2] + d * 0.75, 255];
         });
       })(ti, terraCols[ti]);
     }
 
-    // 166: RED_SAND (rust-orange mesa desert sand)
+    // 166: RED_SAND (authentic rust-orange mesa desert sand with crisp ochre/quartz flecks)
     fillLayer(buf, 166, function (x, y) {
-      var n = (hash2D(x, y, 16601) - 0.5) * 24;
-      var ripple = Math.sin((x * 0.45 + y * 0.85)) * 7;
+      var h = hash2D(x, y, 16601);
+      var n = (h - 0.5) * 30;
+      var ripple = Math.sin((x * 0.45 + y * 0.85)) * 10;
       var d = n + ripple;
-      return [192 + d, 104 + d * 0.75, 42 + d * 0.5, 255];
+      var r = 194 + d, g = 104 + d * 0.76, b = 42 + d * 0.52;
+      if (h > 0.88) { r += 20; g += 16; b += 10; }
+      else if (h < 0.12) { r -= 24; g -= 16; b -= 8; }
+      return [r, g, b, 255];
     });
 
     // 167..170: CHERRY_LOG_SIDE, CHERRY_LOG_TOP, CHERRY_PLANKS, CHERRY_LEAVES
@@ -2418,9 +2467,13 @@
     for (var wci = 0; wci < woolCols.length; wci++) {
       (function (idx, col) {
         fillLayer(buf, 186 + idx, function (x, y) {
-          var weave = ((x & 1) === (y & 1)) ? 9 : -9;
-          var n = (hash2D(x, y, 18600 + idx * 37) - 0.5) * 16;
-          return [col[0] + weave + n, col[1] + weave + n, col[2] + weave + n, 255];
+          var bx = x >> 1, by = y >> 1;
+          var horz = ((bx + by) & 1) === 0;
+          var rib = horz ? ((y & 1) === 0 ? 11 : -9) : ((x & 1) === 0 ? 9 : -11);
+          var tuck = ((x & 3) === 3 && (y & 3) === 3) ? -14 : 0;
+          var n = (hash2D(x, y, 18600 + idx * 37) - 0.5) * 18;
+          var d = rib + tuck + n;
+          return [col[0] + d, col[1] + d, col[2] + d, 255];
         });
       })(wci, woolCols[wci]);
     }
@@ -2439,8 +2492,10 @@
     for (var cci = 0; cci < concCols.length; cci++) {
       (function (idx, col) {
         fillLayer(buf, 193 + idx, function (x, y) {
-          var n = (hash2D(x, y, 19300 + idx * 31) - 0.5) * 8;
-          return [col[0] + n, col[1] + n, col[2] + n, 255];
+          var n = (hash2D(x, y, 19300 + idx * 31) - 0.5) * 14;
+          var macro = (hash2D(x >> 1, y >> 1, 19347 + idx * 31) - 0.5) * 10;
+          var d = n + macro;
+          return [col[0] + d, col[1] + d, col[2] + d, 255];
         });
       })(cci, concCols[cci]);
     }
@@ -3720,26 +3775,26 @@
 
     // Note: ID 164 is block MC.BLOCKS.COMPARATOR (rendered via getSpecialBlockIconPixels, not an item alias)
 
-    // 165: STRING
+    // 165: STRING (rich 5-tone coiled silk thread with specular highlight & twist shadow)
     items[165] = renderSpritePattern([
       '................',
       '.........OOO....',
-      '........OWWLO...',
-      '.......OWO.OLO..',
-      '......OWO...OLO.',
-      '......OWO..OWO..',
-      '.......OWOOWO...',
-      '........OWWO....',
-      '.......OWOOWO...',
-      '......OWO..OWO..',
-      '.....OWO....OLO.',
-      '....OWO....OWO..',
-      '...OWWO...OWO...',
+      '........OHWLO...',
+      '.......OHS.OLO..',
+      '......OWS...OLO.',
+      '......OWS..OHO..',
+      '.......OWOOWS...',
+      '........OHWO....',
+      '.......OWOOWS...',
+      '......OWS..OWO..',
+      '.....OHS....OLO.',
+      '....OWS....OWO..',
+      '...OHWO...OWS...',
       '....OOOWWWO.....',
       '.......OOO......',
       '................'
     ], {
-      O: [132, 134, 140], L: [198, 200, 206], W: [244, 246, 250]
+      O: [108, 112, 122], S: [156, 160, 170], L: [198, 202, 210], W: [232, 236, 242], H: [255, 255, 255]
     });
 
     // 166: GUNPOWDER
@@ -4343,8 +4398,8 @@
       '................'
     ];
     items[308] = renderSpritePattern(bottleArt, {
-      O: [96, 118, 134], C: [164, 122, 74], G: [188, 222, 238, 210],
-      W: [244, 252, 255, 235], F: [198, 228, 244, 96], D: [142, 178, 198, 120]
+      O: [82, 106, 124], C: [168, 124, 74], G: [194, 226, 242, 255],
+      W: [248, 254, 255, 255], F: [198, 230, 246, 108], D: [138, 176, 198, 136]
     });
 
     function renderPotionBottle(itemId, fallbackHex) {
@@ -4401,26 +4456,27 @@
     // 319: MILK_BUCKET (iron bucket brimming with creamy white milk)
     items[319] = renderSpritePattern(bucketArt, mergePal(bucketBase, { F: [248, 248, 252] }));
 
-    // 320: NETHER_STAR (radiant 4-point celestial star with lavender-gold halo)
+    // 320: NETHER_STAR (radiant 4-point celestial star with multi-tone lavender-cyan-gold core)
     items[320] = renderSpritePattern([
       '................',
-      '.......PP.......',
+      '.......DD.......',
       '......PWWP......',
       '......PWWP......',
-      '.....PWWWWP.....',
+      '.....PWCWWP.....',
       '....PPWWWWPP....',
-      '.PPPPPWWWWPPPPP.',
-      'PWWWWWWWWWWWWWWP',
-      'PWWWWWWYYWWWWWWP',
-      '.PPPPPWWWWPPPPP.',
+      '.DPPPPWCWWPPPPD.',
+      'DWWWWWWYYWWWWWWD',
+      'DWWWWWYGGYWWWWWD',
+      '.DPPPPWCCWPPPPD.',
       '....PPWWWWPP....',
-      '.....PWWWWP.....',
+      '.....PWWCWP.....',
       '......PWWP......',
       '......PWWP......',
-      '.......PP.......',
+      '.......DD.......',
       '................'
     ], {
-      P: [198, 178, 255, 225], W: [255, 252, 242], Y: [255, 238, 152]
+      D: [148, 124, 228, 220], P: [198, 178, 255, 235], C: [212, 246, 255],
+      W: [255, 252, 242], Y: [255, 238, 152], G: [255, 214, 88]
     });
 
     // 321: MINECART (forged iron cart tub with dark interior & bright iron rim)
@@ -7379,6 +7435,7 @@
     canvas.width = SKIN_SIZE;
     canvas.height = SKIN_SIZE;
     var ctx = canvas.getContext('2d');
+    if (ctx && 'imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = false;
     var img = ctx.createImageData(SKIN_SIZE, SKIN_SIZE);
     img.data.set(getSkinPixels(idx));
     ctx.putImageData(img, 0, 0);
@@ -7422,6 +7479,7 @@
     canvas.width = 32;
     canvas.height = 32;
     var ctx = canvas.getContext('2d');
+    if (ctx && 'imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = false;
     var icons = {};
 
     // Blocks (Wave 1: 1..73, Wave 2: 74..99 & 190..237)

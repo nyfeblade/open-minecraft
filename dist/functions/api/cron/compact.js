@@ -77,7 +77,7 @@ function authorizeCronRequest(request, context) {
   const cronHeader = request.headers.get('x-spacefast-cron') || request.headers.get('X-Spacefast-Cron');
   if (typeof cronHeader === 'string') {
     const normalized = cronHeader.trim().toLowerCase();
-    if (normalized.length > 0 && normalized !== '0' && normalized !== 'false') {
+    if (normalized.length > 0 && normalized !== '0' && normalized !== 'false' && normalized !== 'no' && normalized !== 'off' && normalized !== 'null') {
       return { ok: true, mode: 'spacefast_header' };
     }
   }
@@ -282,24 +282,28 @@ async function compactWorldSnapshots(db, storage) {
       .reverse();
 
     const toDelete = autoOldestFirst.slice(0, excess);
-    for (const snap of toDelete) {
-      const storageKey = String(snap.storage_id || snap.storage_key || snap.object_key || '').trim();
-      if (storageKey && storage && (typeof storage.delete === 'function' || typeof storage.remove === 'function')) {
-        try {
-          if (typeof storage.delete === 'function') {
-            await storage.delete(storageKey);
-          } else {
-            await storage.remove(storageKey);
+    const BATCH_SIZE = 20;
+    for (let i = 0; i < toDelete.length; i += BATCH_SIZE) {
+      const chunk = toDelete.slice(i, i + BATCH_SIZE);
+      await Promise.all(chunk.map(async (snap) => {
+        const storageKey = String(snap.storage_id || snap.storage_key || snap.object_key || '').trim();
+        if (storageKey && storage && (typeof storage.delete === 'function' || typeof storage.remove === 'function')) {
+          try {
+            if (typeof storage.delete === 'function') {
+              await storage.delete(storageKey);
+            } else {
+              await storage.remove(storageKey);
+            }
+            storageDeleted++;
+          } catch (storageErr) {
+            storageErrors.push(
+              `${storageKey}: ${String(storageErr && storageErr.message ? storageErr.message : storageErr).slice(0, 80)}`
+            );
           }
-          storageDeleted++;
-        } catch (storageErr) {
-          storageErrors.push(
-            `${storageKey}: ${String(storageErr && storageErr.message ? storageErr.message : storageErr).slice(0, 80)}`
-          );
         }
-      }
-      const delRes = await db.prepare('DELETE FROM ov_world_snapshots WHERE id = ?').bind(snap.id).run();
-      prunedCount += Math.max(0, extractAffectedRows(delRes));
+        const delRes = await db.prepare('DELETE FROM ov_world_snapshots WHERE id = ?').bind(snap.id).run();
+        prunedCount += Math.max(0, extractAffectedRows(delRes));
+      }));
     }
   }
 
@@ -325,9 +329,15 @@ async function compactCronRunsHistory(db) {
 
     const toPrune = rows.slice(keepPrior);
     let pruned = 0;
-    for (const row of toPrune) {
-      const delRes = await db.prepare('DELETE FROM ov_cron_runs WHERE id = ?').bind(row.id).run();
-      pruned += extractAffectedRows(delRes);
+    const BATCH_SIZE = 20;
+    for (let i = 0; i < toPrune.length; i += BATCH_SIZE) {
+      const chunk = toPrune.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        chunk.map((row) => db.prepare('DELETE FROM ov_cron_runs WHERE id = ?').bind(row.id).run())
+      );
+      for (let j = 0; j < results.length; j++) {
+        pruned += extractAffectedRows(results[j]);
+      }
     }
     return { status: 'ok', count: pruned };
   } catch (err) {

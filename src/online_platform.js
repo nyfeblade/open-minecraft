@@ -2353,6 +2353,35 @@
     }
 
     function renderPlayTab() {
+      var curMp = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
+      var curCode = (curMp && curMp.connected && curMp.roomCode) ? String(curMp.roomCode).toUpperCase() : '';
+      var hasActiveWorld = typeof cb.hasActiveWorld === 'function' ? Boolean(cb.hasActiveWorld()) : false;
+
+      // Pinned "Your Active Room" banner when the user owns an open room they're not currently inside
+      var ownedRooms = cache.rooms.filter(function (r) {
+        return Boolean(r && r.isOwner && String(r.code || '').toUpperCase() !== curCode);
+      });
+      var ownedBannerHtml = ownedRooms.length > 0
+        ? ownedRooms.map(function (r) {
+          var maxP = r.maxPlayers || 8;
+          var pCount = typeof r.playerCount === 'number' ? r.playerCount : 0;
+          return '<div class="ov-hub-card" data-testid="ov-your-active-room" style="border-color:#55ff55;margin-bottom:10px;background:rgba(16,36,20,0.86)">' +
+            '<div class="ov-hub-row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
+              '<div>' +
+                '<div style="font-size:11px;color:#55ff55;letter-spacing:1px;text-transform:uppercase;margin-bottom:2px">Your Active Room</div>' +
+                '<strong style="font-size:15px;color:#ffffff">' + escapeHtml(r.worldName || 'Your World') + '</strong> ' +
+                '<span class="ov-hub-badge" style="color:#55ffff">' + escapeHtml(r.code) + '</span> ' +
+                '<span class="ov-hub-badge">' + pCount + '/' + maxP + ' players</span>' +
+              '</div>' +
+              '<div class="ov-hub-row">' +
+                '<button type="button" class="ov-hub-btn green" data-rejoin-room="' + escapeHtml(r.code) + '">Rejoin</button>' +
+                '<button type="button" class="ov-hub-btn danger" data-close-owned-room="' + escapeHtml(r.code) + '">Close Room</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+        }).join('')
+        : '';
+
       var modesHtml = MINIGAME_MODES.map(function (m) {
         var cls = 'ov-hub-mode-btn' + (selectedMode === m.id ? ' selected' : '');
         return '<button type="button" class="' + cls + '" data-mode="' + m.id + '">' +
@@ -2372,28 +2401,40 @@
         '<rect x="8" y="0" width="1.6" height="8" fill="#55ff55"/>' +
       '</svg>';
 
-      var roomsHtml = cache.rooms.length === 0
-        ? '<div class="ov-hub-muted">No public rooms active right now. Start one below or click Quick Match!</div>'
-        : cache.rooms.map(function (r) {
+      var browseRooms = cache.rooms.filter(function (r) {
+        return !(r && r.isOwner && String(r.code || '').toUpperCase() !== curCode);
+      });
+
+      var roomsHtml = browseRooms.length === 0
+        ? '<div class="ov-hub-muted">No active worlds listed right now. Host one on the right or join by code!</div>'
+        : browseRooms.map(function (r) {
           var maxP = r.maxPlayers || 8;
+          var pCount = typeof r.playerCount === 'number' ? r.playerCount : 0;
           var hostName = r.hostName || 'Host';
           var msgHostBtn = (!isSelfUsername(hostName) && hostName !== 'Host')
             ? '<button type="button" class="ov-hub-btn ghost" data-message-player="' + escapeHtml(hostName) + '">Message</button>'
             : '';
-          var visBadge = (r.visibility === 'friends' || r.isFriendRoom)
-            ? ' <span class="ov-hub-badge" style="border-color:#55ff55;color:#55ff55">FRIENDS</span>'
-            : (r.visibility === 'private' ? ' <span class="ov-hub-badge">PRIVATE</span>' : '');
+          var visBadge = r.isOwner
+            ? ' <span class="ov-hub-badge" style="border-color:#ffff55;color:#ffff55">YOUR ROOM</span>'
+            : ((r.visibility === 'friends' || r.isFriendRoom)
+              ? ' <span class="ov-hub-badge" style="border-color:#55ff55;color:#55ff55">FRIENDS</span>'
+              : (r.visibility === 'private' ? ' <span class="ov-hub-badge">PRIVATE</span>' : ''));
+          var modeLabel = r.gameMode || r.worldMode || 'survival';
+          var worldTypeLabel = (r.worldMode && r.worldMode !== 'default' && r.worldMode !== modeLabel)
+            ? (' <span class="ov-hub-badge">' + escapeHtml(r.worldMode) + '</span>')
+            : '';
+          var joinBtnLabel = String(r.code || '').toUpperCase() === curCode ? 'In Room' : (r.isOwner ? 'Rejoin' : 'Join');
           return '<div class="ov-hub-item">' +
             '<div>' +
             '<span style="color:#ffffff;text-shadow:2px 2px 0 #000000">' + escapeHtml(r.worldName || 'OpenVoxel World') + '</span> ' +
-            '<span class="ov-hub-badge">' + escapeHtml(r.worldMode || 'survival') + '</span> ' +
+            '<span class="ov-hub-badge">' + escapeHtml(modeLabel) + '</span>' + worldTypeLabel + ' ' +
             '<span class="ov-hub-badge">' + escapeHtml(r.code) + '</span>' + visBadge +
             '<div class="ov-hub-muted">Host: ' + escapeHtml(hostName) + '</div>' +
             '</div>' +
             '<div class="ov-hub-row">' +
-            '<span class="ov-hub-ping">' + (r.playerCount || 1) + '/' + maxP + ' ' + pingSvg + '</span>' +
+            '<span class="ov-hub-ping">' + pCount + '/' + maxP + ' ' + pingSvg + '</span>' +
             msgHostBtn +
-            '<button type="button" class="ov-hub-btn green" data-join-room="' + escapeHtml(r.code) + '">Join</button>' +
+            '<button type="button" class="ov-hub-btn green" data-join-room="' + escapeHtml(r.code) + '">' + joinBtnLabel + '</button>' +
             '</div>' +
             '</div>';
         }).join('');
@@ -2411,7 +2452,7 @@
               '<div class="ov-hub-row" style="gap:6px">' +
                 '<span class="ov-hub-dot online"></span>' +
                 '<strong>' + escapeHtml(p.name || 'Player') + '</strong>' +
-                '<span class="ov-hub-badge">P2P</span>' +
+                '<span class="ov-hub-badge">ONLINE</span>' +
               '</div>' +
               '<button type="button" class="ov-hub-btn green" data-message-player="' + escapeHtml(p.name || '') + '">Message</button>' +
             '</div>';
@@ -2419,10 +2460,15 @@
           '</div>'
         : '';
 
-      return '<div class="ov-hub-grid">' +
+      var hostCurrentBtn = hasActiveWorld
+        ? '<button type="button" class="ov-hub-btn green" data-action="host-current-world">Host Current World</button>'
+        : '';
+
+      return ownedBannerHtml +
+      '<div class="ov-hub-grid">' +
         '<div class="ov-hub-card">' +
           '<div class="ov-hub-row" style="justify-content:space-between">' +
-            '<h3>Public Lobbies</h3>' +
+            '<h3>Active Worlds</h3>' +
             '<div class="ov-hub-row">' +
               '<button type="button" class="ov-hub-btn green" data-action="quick-match">Quick Match</button>' +
               '<button type="button" class="ov-hub-btn" data-action="open-realms">Realms</button>' +
@@ -2434,24 +2480,31 @@
           inRoomSection +
         '</div>' +
         '<div class="ov-hub-card">' +
-          '<h3>Join by 4-Letter Code</h3>' +
+          '<h3>Join by Code</h3>' +
           '<div class="ov-hub-row">' +
             '<input class="ov-hub-input" id="ov-hub-join-code" maxlength="8" placeholder="e.g. K7M2" style="width:140px;text-transform:uppercase;letter-spacing:2px;font-weight:700" />' +
-            '<button type="button" class="ov-hub-btn" data-action="join-code">Join Room</button>' +
+            '<button type="button" class="ov-hub-btn green" data-action="join-code">Join Room</button>' +
           '</div>' +
-          '<h3 style="margin-top:8px">Host Room & Mini-Game Picker</h3>' +
+          '<h3 style="margin-top:8px">Host a World</h3>' +
           '<div class="ov-hub-row">' +
-            '<input class="ov-hub-input" id="ov-hub-room-name" placeholder="Room name (e.g. Sky Arena)" style="flex:1;min-width:160px" />' +
-            '<select class="ov-hub-input" id="ov-hub-room-visibility" aria-label="Room Privacy" style="width:auto;min-width:140px">' +
-              '<option value="public" selected>Public (Listed)</option>' +
+            '<input class="ov-hub-input" id="ov-hub-room-name" placeholder="World name (e.g. Survival Camp)" style="flex:1;min-width:150px" />' +
+            '<select class="ov-hub-input" id="ov-hub-room-world-type" aria-label="World Type" style="width:auto;min-width:120px">' +
+              '<option value="default" selected>Default</option>' +
+              '<option value="superflat">Superflat</option>' +
+              '<option value="amplified">Amplified</option>' +
+              '<option value="skyblock">Skyblock</option>' +
+            '</select>' +
+            '<select class="ov-hub-input" id="ov-hub-room-visibility" aria-label="Room Privacy" style="width:auto;min-width:130px">' +
+              '<option value="public" selected>Public</option>' +
               '<option value="friends">Friends Only</option>' +
               '<option value="private">Private (Code)</option>' +
             '</select>' +
           '</div>' +
           '<div class="ov-hub-mode-grid">' + modesHtml + '</div>' +
           '<div class="ov-hub-row">' +
-            '<button type="button" class="ov-hub-btn green" data-action="host-room">Create & Host Room</button>' +
-            '<button type="button" class="ov-hub-btn ghost" data-action="start-local-minigame">Launch Arena Locally</button>' +
+            hostCurrentBtn +
+            '<button type="button" class="ov-hub-btn ' + (hasActiveWorld ? '' : 'green') + '" data-action="host-room">' + (hasActiveWorld ? 'Host New World' : 'Create & Host Room') + '</button>' +
+            '<button type="button" class="ov-hub-btn ghost" data-action="start-local-minigame">Local Arena</button>' +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -2648,6 +2701,30 @@
     }
 
     function render() {
+      // Preserve live form values & focus so background room/profile refreshes never wipe user input!
+      var preservedIds = [
+        'ov-hub-join-code',
+        'ov-hub-room-name',
+        'ov-hub-room-world-type',
+        'ov-hub-room-visibility',
+        'ov-hub-add-friend',
+        'ov-hub-auth-user',
+        'ov-hub-auth-pass',
+        'ov-hub-bio',
+        'ov-hub-gal-search',
+        'ov-hub-gal-sort'
+      ];
+      var preservedValues = Object.create(null);
+      for (var pi = 0; pi < preservedIds.length; pi++) {
+        var pid = preservedIds[pi];
+        var pel = root.querySelector('#' + pid);
+        if (pel) preservedValues[pid] = pel.value;
+      }
+      var activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      var activeId = (activeEl && root.contains(activeEl) && activeEl.id) ? activeEl.id : '';
+      var selStart = (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null;
+      var selEnd = (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null;
+
       destroyDmMount();
       var isOfflineUser = Boolean(state.user && (state.user.offline === true || String(state.user.id || '').indexOf('local_') === 0));
       var connPill = isOfflineUser
@@ -2713,6 +2790,28 @@
         var presEl = root.querySelector('#ov-hub-presence-friends');
         if (presEl && MC.Presence && typeof MC.Presence.renderFriendBadges === 'function') {
           try { MC.Presence.renderFriendBadges(presEl); } catch (_) {}
+        }
+      }
+
+      // Restore preserved form values & focus after re-render
+      for (var ri = 0; ri < preservedIds.length; ri++) {
+        var rid = preservedIds[ri];
+        if (preservedValues[rid] !== undefined) {
+          var rel = root.querySelector('#' + rid);
+          if (rel && rel.value !== preservedValues[rid]) {
+            rel.value = preservedValues[rid];
+          }
+        }
+      }
+      if (activeId) {
+        var focusEl = root.querySelector('#' + activeId);
+        if (focusEl && typeof focusEl.focus === 'function') {
+          try {
+            focusEl.focus();
+            if (selStart !== null && typeof focusEl.setSelectionRange === 'function') {
+              focusEl.setSelectionRange(selStart, selEnd !== null ? selEnd : selStart);
+            }
+          } catch (_) {}
         }
       }
     }
@@ -2875,6 +2974,32 @@
         return;
       }
 
+      if (target.dataset.rejoinRoom) {
+        var rCode = target.dataset.rejoinRoom;
+        var rMatch = cache.rooms.find(function (r) { return r.code === rCode; });
+        controller.close(true);
+        if (typeof cb.onJoinRoom === 'function') cb.onJoinRoom(rCode, rMatch);
+        return;
+      }
+
+      if (target.dataset.closeOwnedRoom) {
+        var cCode = target.dataset.closeOwnedRoom;
+        var closeProm = typeof cb.onCloseRoom === 'function'
+          ? Promise.resolve(cb.onCloseRoom(cCode))
+          : (MC.Multiplayer && typeof MC.Multiplayer.closeRoom === 'function'
+            ? MC.Multiplayer.closeRoom(cCode)
+            : Promise.resolve({ ok: false }));
+        closeProm.then(function (r) {
+          if (r && r.ok) {
+            cache.rooms = cache.rooms.filter(function (x) { return x.code !== cCode; });
+            notify('Closed room ' + cCode + '.', 'ok');
+          } else {
+            notify((r && r.error) || 'Could not close room.', 'err');
+          }
+        });
+        return;
+      }
+
       if (target.dataset.featuredKind) {
         var fKind = target.dataset.featuredKind;
         var fId = target.dataset.featuredId || '';
@@ -2946,15 +3071,23 @@
         }
         controller.close(true);
         if (typeof cb.onJoinRoom === 'function') cb.onJoinRoom(code);
-      } else if (action === 'host-room') {
+      } else if (action === 'host-room' || action === 'host-current-world') {
         var nameEl = root.querySelector('#ov-hub-room-name');
         var visEl = root.querySelector('#ov-hub-room-visibility');
+        var wtEl = root.querySelector('#ov-hub-room-world-type');
         var pubEl = root.querySelector('#ov-hub-room-public');
         var rawVis = visEl ? String(visEl.value || '').trim().toLowerCase() : (pubEl ? (pubEl.checked ? 'public' : 'private') : 'public');
         var visibility = (rawVis === 'public' || rawVis === 'friends' || rawVis === 'private') ? rawVis : 'public';
+        var worldType = wtEl ? String(wtEl.value || 'default').trim().toLowerCase() : 'default';
+        var isCurrent = action === 'host-current-world';
         var opts = {
-          worldName: (nameEl && nameEl.value.trim()) || (MiniGames.getMode(selectedMode).name + ' Room'),
-          worldMode: selectedMode,
+          worldName: (nameEl && nameEl.value.trim()) || (isCurrent ? '' : (MiniGames.getMode(selectedMode).name + ' Room')),
+          worldMode: worldType,
+          worldType: worldType,
+          gameMode: selectedMode,
+          minigame: (selectedMode === 'spleef' || selectedMode === 'build_battle' || selectedMode === 'skywars') ? selectedMode : '',
+          useCurrentWorld: isCurrent,
+          forceNewWorld: !isCurrent,
           visibility: visibility,
           isPublic: visibility === 'public'
         };

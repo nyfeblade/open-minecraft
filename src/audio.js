@@ -8,25 +8,33 @@
 
   // Normalize block/surface material names into granular foley families
   var MAT_ALIAS = {
-    grass: 'grass', dirt: 'grass', clay: 'grass', farmland: 'grass', moss: 'grass', podzol: 'grass',
-    mud: 'grass', rooted_dirt: 'grass', mycelium: 'grass', soul_soil: 'grass',
+    grass: 'grass', moss: 'grass',
+    dirt: 'dirt', clay: 'dirt', farmland: 'dirt', podzol: 'dirt',
+    mud: 'dirt', rooted_dirt: 'dirt', mycelium: 'dirt', soul_soil: 'dirt',
     stone: 'stone', rock: 'stone', ore: 'stone', brick: 'stone', bedrock: 'stone', obsidian: 'stone',
     end_stone: 'stone', cobble: 'stone', cobblestone: 'stone', deepslate: 'stone', tuff: 'stone',
     stone_bricks: 'stone', andesite: 'stone', diorite: 'stone', granite: 'stone', calcite: 'stone',
     metal: 'metal', iron: 'metal', gold: 'metal', anvil: 'metal', chain: 'metal', copper: 'metal',
-    sand: 'sand', sandstone: 'sand', soul_sand: 'sand',
+    netherite: 'metal', rail: 'metal', lantern: 'metal', iron_bars: 'metal', hopper: 'metal', cauldron: 'metal',
+    sand: 'sand', sandstone: 'sand', soul_sand: 'sand', red_sand: 'sand',
     wood: 'wood', planks: 'wood', log: 'wood', chest: 'wood', ladder: 'wood', door: 'wood',
     bookshelf: 'wood', stairs: 'wood', oak: 'wood', spruce: 'wood', birch: 'wood', jungle: 'wood',
     acacia: 'wood', dark_oak: 'wood', mangrove: 'wood', cherry: 'wood', bamboo: 'wood',
-    crimson: 'wood', warped: 'wood',
-    snow: 'snow', wool: 'snow', cloth: 'snow', bed: 'snow', powder_snow: 'snow', carpet: 'snow',
+    crimson: 'wood', warped: 'wood', fence: 'wood', trapdoor: 'wood', gate: 'wood', sign: 'wood',
+    crafting_table: 'wood', barrel: 'wood',
+    snow: 'snow', powder_snow: 'snow',
+    wool: 'wool', cloth: 'wool', bed: 'wool', carpet: 'wool',
     gravel: 'gravel',
-    water: 'water', fluid: 'water', lava: 'water',
+    water: 'water', fluid: 'water',
+    lava: 'lava', magma: 'lava',
+    fire: 'fire', soul_fire: 'fire', campfire: 'fire', flame: 'fire',
     leaves: 'leaves', plant: 'leaves', foliage: 'leaves', cactus: 'leaves', wheat: 'leaves', crop: 'leaves',
+    vine: 'leaves', flower: 'leaves', sapling: 'leaves', grass_plant: 'leaves', moss_carpet: 'leaves',
     glass: 'glass', ice: 'glass', crystal: 'glass',
     amethyst: 'amethyst', amethyst_block: 'amethyst', amethyst_cluster: 'amethyst', budding_amethyst: 'amethyst',
     sculk: 'sculk', sculk_vein: 'sculk', sculk_catalyst: 'sculk', sculk_sensor: 'sculk', sculk_shrieker: 'sculk',
-    netherrack: 'netherrack', basalt: 'netherrack',
+    netherrack: 'netherrack', basalt: 'netherrack', blackstone: 'netherrack', nether_brick: 'netherrack',
+    crimson_nylium: 'netherrack', warped_nylium: 'netherrack', ancient_debris: 'netherrack',
     slime: 'slime'
   };
 
@@ -135,9 +143,11 @@
     bow: 'bow_shoot',
     bowRelease: 'bow_shoot',
     bowShoot: 'bow_shoot',
+    bowDraw: 'bow_draw',
     arrowHit: 'arrow_hit',
     explosion: 'explode',
     fuse: 'creeper_fuse',
+    tntFuse: 'creeper_fuse',
     firework: 'firework_launch',
     fireworkLaunch: 'firework_launch',
     fireworkBlast: 'firework_blast',
@@ -148,8 +158,21 @@
     chestOpen: 'chest_open',
     chestClose: 'chest_close',
     door: 'door_open',
+    doorOpen: 'door_open',
+    doorClose: 'door_close',
+    trapdoor: 'trapdoor',
+    fenceGate: 'fence_gate',
+    leverClick: 'lever_click',
+    buttonClick: 'button_click',
+    fireCrackle: 'fire_crackle',
+    campfireCrackle: 'fire_crackle',
+    fireExtinguish: 'fire_extinguish',
+    fireIgnite: 'fire_ignite',
+    bucketFill: 'bucket_fill',
+    bucketEmpty: 'bucket_empty',
     anvil: 'anvil_use',
     anvilUse: 'anvil_use',
+    anvilClang: 'anvil_use',
     brew: 'brew_bubble',
     brewFinish: 'brew_bubble',
     bell: 'bell_ring',
@@ -209,6 +232,22 @@
     sand: 0.045,
     gravel: 0.048,
     snow: 0.045,
+    wool: 0.045,
+    dirt: 0.045,
+    lava: 0.080,
+    fire: 0.075,
+    fire_crackle: 0.090,
+    fire_extinguish: 0.055,
+    fire_ignite: 0.045,
+    bow_draw: 0.050,
+    bucket_fill: 0.055,
+    bucket_empty: 0.055,
+    door_open: 0.045,
+    door_close: 0.045,
+    trapdoor: 0.045,
+    fence_gate: 0.045,
+    lever_click: 0.030,
+    button_click: 0.030,
     sculk_step: 0.050,
     swim: 0.065,
     water_splash: 0.060,
@@ -258,13 +297,17 @@
   // [noiseType, filterType, fStart, fEnd, q, nGain, toneType, tStart, tEnd, tGain, grains]
   var MAT_FOLEY = {
     grass:      ['pink',  'bandpass',  720,  360, 1.4, 0.24, 'sine',     142,  62, 0.16, 3],
+    dirt:       ['pink',  'bandpass',  560,  290, 1.5, 0.25, 'sine',     124,  56, 0.19, 3],
     stone:      ['pink',  'bandpass', 1420,  760, 1.9, 0.24, 'triangle', 195,  88, 0.20, 3],
     metal:      ['pink',  'bandpass', 2100, 1280, 2.8, 0.18, 'triangle', 480, 310, 0.22, 2],
     sand:       ['pink',  'bandpass', 1650, 1080, 1.6, 0.22, 'sine',     135,  72, 0.06, 4],
     wood:       ['pink',  'bandpass',  680,  380, 1.9, 0.16, 'triangle', 182, 112, 0.28, 2],
     snow:       ['pink',  'lowpass',  1280,  740, 1.1, 0.20, 'sine',     115,  58, 0.08, 3],
+    wool:       ['pink',  'lowpass',   760,  420, 1.0, 0.18, 'sine',      96,  52, 0.09, 2],
     gravel:     ['pink',  'bandpass', 1080,  560, 1.8, 0.25, 'triangle', 175,  82, 0.10, 4],
     water:      ['pink',  'bandpass',  440, 1120, 1.8, 0.24, 'sine',     320, 460, 0.12, 2],
+    lava:       ['brown', 'lowpass',   380,  160, 1.4, 0.24, 'sine',      88, 138, 0.20, 2],
+    fire:       ['pink',  'bandpass', 2200,  960, 1.3, 0.20, 'triangle', 520, 220, 0.08, 3],
     leaves:     ['pink',  'bandpass', 1750, 1050, 1.5, 0.18, 'sine',     240, 140, 0.04, 3],
     glass:      ['pink',  'bandpass', 3200, 2200, 1.6, 0.16, 'sine',     2650, 2450, 0.14, 3],
     amethyst:   ['pink',  'bandpass', 2400, 1800, 1.8, 0.10, 'sine',     1175, 1178, 0.20, 2],
@@ -510,6 +553,56 @@
     var variationDecks = Object.create(null);
     var lastVariation = Object.create(null);
     var lastVoiceTime = Object.create(null);
+    var MAX_CONCURRENT_VOICES = 24;
+    var activeVoiceEnds = [];
+    var polyphonyDropped = 0;
+    var PRIORITY_VOICES = {
+      explode: true,
+      hurt: true,
+      level_up: true,
+      ui_click: true,
+      shield_block: true,
+      totem_or_advancement: true,
+      warden_roar: true,
+      warden_sonic_boom: true,
+      wither_spawn: true
+    };
+
+    function pruneActiveVoices(now) {
+      if (!activeVoiceEnds.length) return;
+      var write = 0;
+      for (var i = 0; i < activeVoiceEnds.length; i++) {
+        if (activeVoiceEnds[i] > now) activeVoiceEnds[write++] = activeVoiceEnds[i];
+      }
+      activeVoiceEnds.length = write;
+    }
+
+    function reserveVoiceSlot(audioCtx, durationSec, voiceKey, priority) {
+      if (!audioCtx) return true;
+      var now = typeof audioCtx.currentTime === 'number' ? audioCtx.currentTime : 0;
+      if (!(now > 0)) return true;
+      pruneActiveVoices(now);
+      var isPriority = !!priority || !!(voiceKey && PRIORITY_VOICES[voiceKey]);
+      if (!isPriority && activeVoiceEnds.length >= MAX_CONCURRENT_VOICES) {
+        polyphonyDropped++;
+        return false;
+      }
+      var dur = (typeof durationSec === 'number' && isFinite(durationSec) && durationSec > 0.02)
+        ? Math.min(durationSec, 3.0)
+        : 0.28;
+      activeVoiceEnds.push(now + dur);
+      return true;
+    }
+
+    function getPolyphonyStats() {
+      var now = (ctx && typeof ctx.currentTime === 'number') ? ctx.currentTime : 0;
+      if (now > 0) pruneActiveVoices(now);
+      return {
+        active: activeVoiceEnds.length,
+        max: MAX_CONCURRENT_VOICES,
+        dropped: polyphonyDropped
+      };
+    }
 
     function canTriggerVoice(audioCtx, voiceKey, customCooldownSec, bypassCooldown) {
       if (bypassCooldown || !audioCtx || !voiceKey) return true;
@@ -785,8 +878,14 @@
         return false;
       }
 
-      // Per-sound voice throttling prevents comb-filtering & machine-gun spam
+      // Per-sound voice throttling & global polyphony cap prevent comb-filtering and clipping
       if (!o.loop && !canTriggerVoice(audioCtx, groupKey, o.cooldown, o.bypassCooldown)) {
+        return true;
+      }
+      var estDur = (typeof o.maxDuration === 'number' && o.maxDuration > 0)
+        ? o.maxDuration
+        : (buf.duration || 0.35);
+      if (!o.loop && !reserveVoiceSlot(audioCtx, estDur, groupKey, o.priority)) {
         return true;
       }
 
@@ -1261,13 +1360,15 @@
     // --- Granular Material Foley (Real MP3 samples with procedural fallback) ---
     function resolveMaterialClip(mat, mode) {
       if (mat === 'grass') return { group: 'grass', pitch: 1.0, gain: 0.90 };
+      if (mat === 'dirt') return { group: 'grass', pitch: 0.89, gain: 0.92 };
       if (mat === 'leaves') return { group: 'grass', pitch: 1.24, gain: 0.72 };
-      if (mat === 'stone' || mat === 'netherrack') return { group: 'stone', pitch: mat === 'netherrack' ? 0.86 : 1.0, gain: 0.92 };
+      if (mat === 'stone' || mat === 'netherrack') return { group: 'stone', pitch: mat === 'netherrack' ? 0.84 : 1.0, gain: 0.92 };
       if (mat === 'metal') return { group: 'stone', pitch: 1.18, gain: 0.88 };
       if (mat === 'wood') return { group: 'wood', pitch: 1.0, gain: 0.92 };
       if (mat === 'sand') return { group: 'sand', pitch: 1.0, gain: 0.88 };
       if (mat === 'gravel') return { group: 'gravel', pitch: 1.0, gain: 0.92 };
       if (mat === 'snow') return { group: 'snow', pitch: 1.0, gain: 0.86 };
+      if (mat === 'wool') return { group: 'snow', pitch: 0.78, gain: 0.68 };
       if (mat === 'glass') {
         return mode === 'break'
           ? { group: 'glass_break', pitch: 1.0, gain: 0.96 }
@@ -1287,6 +1388,11 @@
       var audioCtx = readySfx();
       if (!audioCtx) return;
       var mat = normMat(material);
+      if (mat === 'fire') {
+        if (mode === 'break') { playFireExtinguish(dest); return; }
+        playCampfireCrackle(dest);
+        return;
+      }
       var modeGain = mode === 'step' ? 0.58 : mode === 'dig' ? 0.78 : mode === 'place' ? 0.92 : 1.05;
       var modePitch = mode === 'step' ? 1.02 : mode === 'dig' ? 1.06 : mode === 'place' ? 0.86 : 0.96;
 
@@ -1296,8 +1402,16 @@
         pitch: resolved.pitch * modePitch,
         dest: dest
       })) {
+        if (mat === 'metal' && (mode === 'break' || mode === 'place')) {
+          try {
+            var mp = rand(0.92, 1.08);
+            playTone(audioCtx, { type: 'sine', freqStart: 1280 * mp, freqEnd: 1180 * mp, duration: 0.14, gain: 0.09 * modeGain, dest: dest });
+          } catch (_) {}
+        }
         return;
       }
+
+      if (!reserveVoiceSlot(audioCtx, 0.22, mat, false)) return;
 
       var sp = MAT_FOLEY[mat] || MAT_FOLEY.stone;
       var pitch = rand(0.88, 1.14);
@@ -1416,12 +1530,32 @@
       } catch (_) {}
     }
 
-    function playMobHurt(mobType, dest) {
+    function playMobHurt(mobType, destOrX, wy, wz) {
       if (typeof mobType === 'string' && MOB_VOICES[mobType]) {
-        playMobSound(mobType, 'hurt');
+        if (typeof destOrX === 'number' && isFinite(destOrX)) {
+          playMobSound(mobType, 'hurt', destOrX, wy, wz);
+        } else {
+          playMobSound(mobType, 'hurt');
+        }
         return;
       }
-      playHit(dest);
+      playHit(typeof destOrX === 'object' ? destOrX : undefined);
+    }
+
+    function playMobAmbient(mobType, wx, wy, wz) {
+      if (typeof mobType === 'string' && MOB_VOICES[mobType]) {
+        playMobSound(mobType, 'idle', wx, wy, wz);
+        return;
+      }
+      playMobSound('pig', 'idle', wx, wy, wz);
+    }
+
+    function playMobDeath(mobType, wx, wy, wz) {
+      if (typeof mobType === 'string' && MOB_VOICES[mobType]) {
+        playMobSound(mobType, 'death', wx, wy, wz);
+        return;
+      }
+      playMobSound('zombie', 'death', wx, wy, wz);
     }
 
     function playCrit(dest) {
@@ -1668,6 +1802,18 @@
       } catch (_) {}
     }
 
+    function playBowDraw(dest) {
+      var c = readySfx(); if (!c) return;
+      if (!canTriggerVoice(c, 'bow_draw', 0.050)) return;
+      if (!reserveVoiceSlot(c, 0.24, 'bow_draw', false)) return;
+      try {
+        var p = rand(0.94, 1.07);
+        // Wooden bow limbs flexing + taut bowstring pull
+        playTone(c, { type: 'triangle', freqStart: 145 * p, freqEnd: 235 * p, duration: 0.19, attack: 0.025, filterFreq: 860, gain: 0.14, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 920 * p, freqEnd: 1850 * p, q: 2.6, duration: 0.18, attack: 0.02, gain: 0.11, dest: dest });
+      } catch (_) {}
+    }
+
     function playBow(dest) {
       var c = readySfx(); if (!c) return;
       if (playSampleBuffer(c, 'bow_shoot', { gain: 0.88, dest: dest })) return;
@@ -1716,25 +1862,122 @@
       } catch (_) {}
     }
 
-    function playDoor(dest) {
+    function playDoor(isOpenOrDest, dest) {
+      var isOpen = true;
+      var target = dest;
+      if (typeof isOpenOrDest === 'boolean') {
+        isOpen = isOpenOrDest;
+      } else if (isOpenOrDest !== undefined) {
+        target = isOpenOrDest;
+      }
       var c = readySfx(); if (!c) return;
-      if (playSampleBuffer(c, 'door_open', { gain: 0.88, dest: dest })) return;
+      if (playSampleBuffer(c, 'door_open', {
+        gain: isOpen ? 0.88 : 0.84,
+        pitch: isOpen ? 1.02 : 0.84,
+        dest: target
+      })) return;
+      try {
+        var p = rand(0.93, 1.07) * (isOpen ? 1.04 : 0.84);
+        playTone(c, { type: 'triangle', freqStart: 780 * p, freqEnd: 520 * p, duration: 0.022, attack: 0.002, filterFreq: 1600, gain: 0.13, dest: target });
+        playTone(c, { type: 'triangle', freqStart: 185 * p, freqEnd: 112 * p, duration: 0.14, delay: 0.018, attack: 0.006, filterFreq: 720, gain: 0.25, dest: target });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 580 * p, freqEnd: 320 * p, q: 2.0, duration: 0.11, delay: 0.015, gain: 0.16, dest: target });
+      } catch (_) {}
+    }
+
+    function playDoorOpen(dest) { playDoor(true, dest); }
+    function playDoorClose(dest) { playDoor(false, dest); }
+
+    function playTrapdoor(isOpen, dest) {
+      var open = isOpen !== false;
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'door_open', {
+        gain: 0.78,
+        pitch: open ? 1.24 : 1.06,
+        maxDuration: 0.18,
+        dest: dest
+      })) return;
+      try {
+        var p = rand(0.94, 1.08) * (open ? 1.22 : 0.98);
+        playTone(c, { type: 'triangle', freqStart: 280 * p, freqEnd: 155 * p, duration: 0.09, attack: 0.003, filterFreq: 980, gain: 0.22, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 760 * p, freqEnd: 420 * p, q: 2.2, duration: 0.075, gain: 0.14, dest: dest });
+      } catch (_) {}
+    }
+
+    function playFenceGate(isOpen, dest) {
+      var open = isOpen !== false;
+      var c = readySfx(); if (!c) return;
+      if (playSampleBuffer(c, 'wood', {
+        gain: 0.76,
+        pitch: open ? 1.18 : 0.94,
+        dest: dest
+      })) return;
+      try {
+        var p = rand(0.94, 1.07) * (open ? 1.12 : 0.90);
+        playTone(c, { type: 'triangle', freqStart: 225 * p, freqEnd: 138 * p, duration: 0.085, attack: 0.003, filterFreq: 880, gain: 0.21, dest: dest });
+        playTone(c, { type: 'triangle', freqStart: 620 * p, freqEnd: 460 * p, duration: 0.025, delay: 0.02, attack: 0.002, gain: 0.11, dest: dest });
+      } catch (_) {}
+    }
+
+    function playChestClose(dest) { playChestOpen(false, dest); }
+    function playLeverClick(on, dest) { playRedstoneClick(on !== false, dest); }
+    function playButtonClick(on, dest) { playRedstoneClick(on !== false, dest); }
+
+    function playBucket(action, fluid, dest) {
+      var c = readySfx(); if (!c) return;
+      var act = (action === 'empty' || action === 'pour') ? 'empty' : 'fill';
+      var isLava = (fluid === 'lava' || fluid === 'magma');
+      var key = act === 'fill' ? 'bucket_fill' : 'bucket_empty';
+      if (!canTriggerVoice(c, key, 0.055)) return;
+      if (!reserveVoiceSlot(c, 0.28, key, false)) return;
+      if (!isLava && playSampleBuffer(c, act === 'fill' ? 'swim' : 'water_splash', {
+        gain: 0.80,
+        pitch: act === 'fill' ? 1.16 : 0.94,
+        maxDuration: 0.28,
+        dest: dest
+      })) {
+        try {
+          playTone(c, { type: 'sine', freqStart: act === 'fill' ? 920 : 760, freqEnd: act === 'fill' ? 1140 : 620, duration: 0.06, gain: 0.07, dest: dest });
+        } catch (_) {}
+        return;
+      }
       try {
         var p = rand(0.92, 1.08);
-        playTone(c, { type: 'triangle', freqStart: 780 * p, freqEnd: 520 * p, duration: 0.022, attack: 0.002, filterFreq: 1600, gain: 0.13, dest: dest });
-        playTone(c, { type: 'triangle', freqStart: 185 * p, freqEnd: 112 * p, duration: 0.14, delay: 0.018, attack: 0.006, filterFreq: 720, gain: 0.25, dest: dest });
-        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 580 * p, freqEnd: 320 * p, q: 2.0, duration: 0.11, delay: 0.015, gain: 0.16, dest: dest });
+        if (isLava) {
+          // Viscous heavy molten lava glug + deep sub-rumble + faint iron bucket clink
+          playNoise(c, { noise: 'brown', filterType: 'lowpass', freqStart: act === 'fill' ? 280 * p : 420 * p, freqEnd: act === 'fill' ? 460 * p : 180 * p, q: 1.5, duration: 0.28, attack: 0.02, gain: 0.28, dest: dest });
+          playTone(c, { type: 'sine', freqStart: act === 'fill' ? 85 * p : 142 * p, freqEnd: act === 'fill' ? 155 * p : 74 * p, duration: 0.24, attack: 0.015, gain: 0.22, dest: dest });
+          playTone(c, { type: 'triangle', freqStart: 780 * p, freqEnd: 680 * p, duration: 0.045, delay: 0.01, gain: 0.08, dest: dest });
+        } else {
+          // Crisp water scoop or pour + faint metallic pail resonance
+          playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: act === 'fill' ? 520 * p : 1420 * p, freqEnd: act === 'fill' ? 1580 * p : 540 * p, q: 1.6, duration: 0.22, attack: 0.01, gain: 0.24, dest: dest });
+          playTone(c, { type: 'sine', freqStart: act === 'fill' ? 290 * p : 560 * p, freqEnd: act === 'fill' ? 620 * p : 260 * p, duration: 0.16, attack: 0.008, gain: 0.14, dest: dest });
+          playTone(c, { type: 'sine', freqStart: 980 * p, freqEnd: 880 * p, duration: 0.055, delay: 0.01, gain: 0.07, dest: dest });
+        }
       } catch (_) {}
+    }
+
+    function playBucketFill(fluid, dest) {
+      if (fluid && typeof fluid === 'object') { playBucket('fill', 'water', fluid); return; }
+      playBucket('fill', fluid || 'water', dest);
+    }
+
+    function playBucketEmpty(fluid, dest) {
+      if (fluid && typeof fluid === 'object') { playBucket('empty', 'water', fluid); return; }
+      playBucket('empty', fluid || 'water', dest);
     }
 
     function playFizz(dest) {
       var c = readySfx(); if (!c) return;
+      if (!canTriggerVoice(c, 'fire_extinguish', 0.055)) return;
+      if (!reserveVoiceSlot(c, 0.36, 'fire_extinguish', false)) return;
       try {
         var p = rand(0.90, 1.12);
         playNoise(c, { noise: 'white', filterType: 'bandpass', freqStart: 3600 * p, freqEnd: 1350 * p, q: 1.1, duration: 0.34, attack: 0.008, gain: 0.26, dest: dest });
         playNoise(c, { noise: 'white', filterType: 'highpass', freqStart: 2800 * p, freqEnd: 1800 * p, q: 0.7, duration: 0.24, delay: 0.04, attack: 0.01, gain: 0.14, dest: dest });
       } catch (_) {}
     }
+
+    function playFireExtinguish(dest) { playFizz(dest); }
 
     function playPortal(dest) {
       var c = readySfx(); if (!c) return;
@@ -1759,13 +2002,19 @@
 
     function playFlint(dest) {
       var c = readySfx(); if (!c) return;
+      if (!canTriggerVoice(c, 'fire_ignite', 0.045)) return;
+      if (!reserveVoiceSlot(c, 0.22, 'fire_ignite', false)) return;
       try {
         var p = rand(0.92, 1.12);
+        // Crisp metallic flint-and-steel strike + brief warm ignition flame whoosh
         playNoise(c, { noise: 'white', filterType: 'highpass', freqStart: 3200 * p, freqEnd: 2200 * p, q: 1.0, duration: 0.065, attack: 0.002, gain: 0.26, dest: dest });
         playTone(c, { type: 'triangle', freqStart: 2950 * p, freqEnd: 1700 * p, duration: 0.045, attack: 0.001, gain: 0.18, dest: dest });
         playTone(c, { type: 'sine', freqStart: 4200 * p, freqEnd: 2400 * p, duration: 0.055, delay: 0.015, attack: 0.002, gain: 0.12, dest: dest });
+        playNoise(c, { noise: 'pink', filterType: 'bandpass', freqStart: 640 * p, freqEnd: 1480 * p, q: 1.2, duration: 0.15, delay: 0.03, attack: 0.018, gain: 0.14, dest: dest });
       } catch (_) {}
     }
+
+    function playFireIgnite(dest) { playFlint(dest); }
 
     function playSleep(dest) {
       var c = readySfx(); if (!c) return;
@@ -2136,6 +2385,8 @@
 
     function playCampfireCrackle(wx, wy, wz) {
       var c = readySfx(); if (!c) return;
+      if (!canTriggerVoice(c, 'fire_crackle', 0.090)) return;
+      if (!reserveVoiceSlot(c, 0.26, 'fire_crackle', false)) return;
       var dest = resolveDestOrSpatial(c, wx, wy, wz, 20);
       if (dest === null) return;
       try {
@@ -2148,6 +2399,8 @@
         }
       } catch (_) {}
     }
+
+    function playFireCrackle(wx, wy, wz) { playCampfireCrackle(wx, wy, wz); }
 
     function playToastAdvancement(isChallenge, dest) {
       var c = readySfx(); if (!c) return;
@@ -2359,11 +2612,18 @@
         case 'break':             playBreak(o.material, dest); break;
         case 'place':             playPlace(o.material, dest); break;
         case 'grass':
+        case 'dirt':
         case 'stone':
         case 'wood':
         case 'sand':
         case 'gravel':
-        case 'snow':              triggerMaterial(key, o.mode || 'step', dest); break;
+        case 'snow':
+        case 'wool':
+        case 'lava':
+        case 'fire':
+        case 'metal':
+        case 'leaves':
+        case 'netherrack':        triggerMaterial(key, o.mode || 'step', dest); break;
         case 'glass_break':       triggerMaterial('glass', 'break', dest); break;
         case 'amethyst_chime':    playAmethystChime(dest); break;
         case 'sculk_step':        playSculkStep(dest); break;
@@ -2375,6 +2635,7 @@
         case 'hit_flesh':         playHit(dest); break;
         case 'hit_crit':          playCrit(dest); break;
         case 'shield_block':      playShieldBlock(dest); break;
+        case 'bow_draw':          playBowDraw(dest); break;
         case 'bow_shoot':         playBowRelease(dest); break;
         case 'arrow_hit':         playArrowHit(dest); break;
         case 'hurt':              playHurt(dest); break;
@@ -2392,7 +2653,17 @@
         case 'ui_click':          playClick(dest); break;
         case 'chest_open':        playChestOpen(true, dest); break;
         case 'chest_close':       playChestOpen(false, dest); break;
-        case 'door_open':         playDoor(dest); break;
+        case 'door_open':         playDoor(true, dest); break;
+        case 'door_close':        playDoor(false, dest); break;
+        case 'trapdoor':          playTrapdoor(o.isOpen !== false, dest); break;
+        case 'fence_gate':        playFenceGate(o.isOpen !== false, dest); break;
+        case 'lever_click':       playLeverClick(o.on !== false && o.high !== false, dest); break;
+        case 'button_click':      playButtonClick(o.on !== false && o.high !== false, dest); break;
+        case 'fire_crackle':      playCampfireCrackle(dest); break;
+        case 'fire_extinguish':   playFireExtinguish(dest); break;
+        case 'fire_ignite':       playFireIgnite(dest); break;
+        case 'bucket_fill':       playBucketFill(o.fluid || 'water', dest); break;
+        case 'bucket_empty':      playBucketEmpty(o.fluid || 'water', dest); break;
         case 'anvil_use':         playAnvilUse(dest); break;
         case 'brew_bubble':       playBrewFinish(dest); break;
         case 'bell_ring':         playBellRing(dest); break;
@@ -2582,6 +2853,7 @@
         case 'breed':
         case 'breedHearts':     playBreedHearts(dest); break;
         case 'fuse':
+        case 'tntFuse':
         case 'creeper_fuse':    playFuse(dest); break;
         case 'explosion':
         case 'explode':         playExplosion(dest); break;
@@ -2590,6 +2862,8 @@
         case 'dragonRoar':      playDragonRoar(dest); break;
         case 'dragonWing':      playDragonWing(dest); break;
         case 'dragonDeath':     playDragonDeath(dest); break;
+        case 'bowDraw':
+        case 'bow_draw':        playBowDraw(dest); break;
         case 'bow':             playBow(dest); break;
         case 'bowRelease':
         case 'bowShoot':
@@ -2600,12 +2874,34 @@
         case 'levelUp':
         case 'level_up':        playLevelUp(dest); break;
         case 'door':
-        case 'door_open':       playDoor(dest); break;
+        case 'doorOpen':
+        case 'door_open':       playDoor(o.isOpen !== false, dest); break;
+        case 'doorClose':
+        case 'door_close':      playDoor(false, dest); break;
+        case 'trapdoor':        playTrapdoor(o.isOpen !== false, dest); break;
+        case 'fenceGate':
+        case 'fence_gate':      playFenceGate(o.isOpen !== false, dest); break;
+        case 'leverClick':
+        case 'lever_click':     playLeverClick(o.on !== false && o.high !== false, dest); break;
+        case 'buttonClick':
+        case 'button_click':    playButtonClick(o.on !== false && o.high !== false, dest); break;
+        case 'fireCrackle':
+        case 'fire_crackle':
+        case 'campfireCrackle': playCampfireCrackle(dest); break;
+        case 'fireExtinguish':
+        case 'fire_extinguish':
         case 'fizz':            playFizz(dest); break;
         case 'portal':
         case 'portal_travel':   playPortal(dest); break;
         case 'flint':
-        case 'flintSteel':      playFlint(dest); break;
+        case 'flintSteel':
+        case 'fireIgnite':
+        case 'fire_ignite':     playFlint(dest); break;
+        case 'bucketFill':
+        case 'bucket_fill':     playBucketFill(o.fluid || 'water', dest); break;
+        case 'bucketEmpty':
+        case 'bucket_empty':    playBucketEmpty(o.fluid || 'water', dest); break;
+        case 'anvilClang':      playAnvilUse(dest); break;
         case 'sleep':           playSleep(dest); break;
         case 'thunder':         playThunder(dest); break;
         case 'mob':             playMobSound(o.mobType || 'zombie', o.event || 'ambient', wx, wy, wz); break;
@@ -3235,7 +3531,9 @@
       unlock: ensureContext,
       resume: ensureContext,
       getCaptureStream: getCaptureStream,
+      createCaptureStream: getCaptureStream,
       getMediaStream: getCaptureStream,
+      getPolyphonyStats: getPolyphonyStats,
       preloadSfx: preloadSfx,
       setSfxBasePath: setSfxBasePath,
       getSfxStatus: getSfxStatus,
@@ -3255,6 +3553,15 @@
       setMusicVolume: setMusicVolume,
       getMusicVolume: function () { return musicVolume; },
       setVolumes: setVolumes,
+      getVolumes: function () {
+        return {
+          master: masterVolume,
+          sfx: sfxVolume,
+          music: musicVolume,
+          muted: muted,
+          musicEnabled: musicEnabled
+        };
+      },
       setMusicEnabled: setMusicEnabled,
       isMusicEnabled: function () { return musicEnabled; },
       setUnderwater: setUnderwater,
@@ -3281,6 +3588,8 @@
       playSwing: playSwing,
       playArrowHit: playArrowHit,
       playMobHurt: playMobHurt,
+      playMobAmbient: playMobAmbient,
+      playMobDeath: playMobDeath,
       playCrit: playCrit,
       playShieldBlock: playShieldBlock,
       playEat: playEat,
@@ -3291,31 +3600,46 @@
       playClick: playClick,
       playUiClick: playClick,
       playRedstoneClick: playRedstoneClick,
+      playLeverClick: playLeverClick,
+      playButtonClick: playButtonClick,
       playHoeTill: playHoeTill,
       playBoatPaddle: playBoatPaddle,
       playChestOpen: playChestOpen,
+      playChestClose: playChestClose,
       playEnchant: playEnchant,
       playVillagerTrade: playVillagerTrade,
       playBreedHearts: playBreedHearts,
       playFuse: playFuse,
+      playTntFuse: playFuse,
       playExplosion: playExplosion,
       playCrystalBreak: playCrystalBreak,
       playEndPortalOpen: playEndPortalOpen,
       playDragonRoar: playDragonRoar,
       playDragonWing: playDragonWing,
       playDragonDeath: playDragonDeath,
+      playBowDraw: playBowDraw,
       playBow: playBow,
       playBowRelease: playBowRelease,
       playBowShoot: playBowRelease,
       playXpOrb: playXpOrb,
       playLevelUp: playLevelUp,
       playDoor: playDoor,
+      playDoorOpen: playDoorOpen,
+      playDoorClose: playDoorClose,
+      playTrapdoor: playTrapdoor,
+      playFenceGate: playFenceGate,
+      playBucket: playBucket,
+      playBucketFill: playBucketFill,
+      playBucketEmpty: playBucketEmpty,
       playFizz: playFizz,
+      playFireExtinguish: playFireExtinguish,
       playPortal: playPortal,
       playFlint: playFlint,
       playFlintSteel: playFlint,
+      playFireIgnite: playFireIgnite,
       playSleep: playSleep,
       playAnvilUse: playAnvilUse,
+      playAnvilClang: playAnvilUse,
       playBrewFinish: playBrewFinish,
       playDrink: playDrink,
       playPiston: playPiston,
@@ -3342,6 +3666,7 @@
       playFishingSplash: playFishingSplash,
       playFishingReel: playFishingReel,
       playCampfireCrackle: playCampfireCrackle,
+      playFireCrackle: playFireCrackle,
       playAdvancement: playAdvancement,
       playTotem: playTotem,
       playToastAdvancement: playToastAdvancement,

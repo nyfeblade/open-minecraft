@@ -1738,28 +1738,54 @@
     var c0 = escapeHtml(cols[0]);
     var c1 = escapeHtml(cols[1] || cols[0]);
     var c2 = escapeHtml(cols[2] || cols[0]);
-    var px =
-      pxRect(3, 12, 2, 2, c0) +
-      pxRect(5, 10, 2, 2, c1) +
-      pxRect(7, 11, 1, 1, c2) +
-      pxRect(8, 8, 2, 2, c0) +
-      pxRect(11, 9, 2, 2, c1) +
-      pxRect(12, 6, 2, 2, c2) +
-      pxRect(14, 4, 3, 3, c0) +
-      pxRect(15, 5, 1, 1, '#ffffff') +
-      pxRect(10, 4, 1, 1, c2) +
-      pxRect(6, 7, 1, 1, c1);
-    if (item.style === 'music_note') {
-      px +=
-        pxRect(6, 6, 1, 5, c1) + pxRect(7, 6, 2, 1, c1) +
-        pxRect(13, 3, 1, 5, c2) + pxRect(14, 3, 2, 1, c2);
-    } else if (item.style === 'sparkle' || item.style === 'snowflake') {
-      px +=
-        pxRect(15, 3, 1, 5, '#ffffff') + pxRect(13, 5, 5, 1, '#ffffff') +
-        pxRect(9, 7, 1, 3, c2) + pxRect(8, 8, 3, 1, c2);
+    var st = item.style || 'sparkle';
+    var px = '';
+    if (st === 'ember') {
+      // Rising blocky molten blaze flames & glowing cinder sparks
+      px =
+        pxRect(3, 12, 3, 3, c0) + pxRect(4, 11, 1, 2, c2) +
+        pxRect(8, 9, 4, 5, c0) + pxRect(9, 7, 2, 4, c1) + pxRect(9, 10, 2, 2, c2) +
+        pxRect(13, 5, 4, 6, c0) + pxRect(14, 3, 2, 5, c1) + pxRect(14, 6, 2, 3, c2) + pxRect(15, 7, 1, 1, '#ffffff') +
+        pxRect(6, 6, 1, 1, c1) + pxRect(12, 2, 1, 1, c2) + pxRect(17, 4, 1, 1, c1);
+    } else if (st === 'petal') {
+      // Drifting 3x3 cherry blossom pixel clusters
+      px =
+        pxRect(3, 11, 3, 1, c0) + pxRect(4, 10, 1, 3, c1) + pxRect(4, 11, 1, 1, c2) +
+        pxRect(8, 8, 3, 1, c1) + pxRect(9, 7, 1, 3, c0) + pxRect(9, 8, 1, 1, '#ffffff') +
+        pxRect(13, 4, 3, 1, c0) + pxRect(14, 3, 1, 3, c0) + pxRect(14, 4, 1, 1, '#ffffff') +
+        pxRect(12, 10, 2, 2, c1) + pxRect(6, 5, 2, 1, c2) + pxRect(16, 8, 2, 1, c0);
+    } else if (st === 'void_orb') {
+      // Swirling dark-core Ender portal violet motes
+      px =
+        pxRect(3, 11, 3, 3, c1) + pxRect(4, 12, 1, 1, c2) +
+        pxRect(7, 8, 4, 4, c0) + pxRect(8, 9, 2, 2, c2) +
+        pxRect(12, 4, 5, 5, c0) + pxRect(13, 5, 3, 3, c1) + pxRect(14, 6, 1, 1, '#ffffff') +
+        pxRect(11, 3, 1, 1, c1) + pxRect(17, 9, 1, 1, c0) + pxRect(6, 6, 1, 1, c1);
+    } else if (st === 'music_note') {
+      // Chromatic pixel eighth notes drifting upward
+      px =
+        pxRect(3, 11, 3, 2, c0) + pxRect(5, 7, 1, 5, c0) + pxRect(6, 7, 2, 1, c0) +
+        pxRect(8, 9, 3, 2, c1) + pxRect(10, 4, 1, 6, c1) + pxRect(11, 4, 3, 1, c1) + pxRect(13, 5, 1, 3, c1) +
+        pxRect(13, 8, 3, 2, c2) + pxRect(15, 3, 1, 6, c2) + pxRect(16, 3, 2, 1, c2) +
+        pxRect(4, 5, 1, 1, '#ffffff') + pxRect(12, 2, 1, 1, '#ffffff');
+    } else if (st === 'snowflake') {
+      // Crisp crystalline ice stars & frost motes
+      px =
+        pxRect(4, 10, 1, 5, c0) + pxRect(2, 12, 5, 1, c0) + pxRect(4, 12, 1, 1, '#ffffff') +
+        pxRect(9, 7, 1, 5, c1) + pxRect(7, 9, 5, 1, c1) + pxRect(8, 8, 3, 3, c0, 0.5) + pxRect(9, 9, 1, 1, '#ffffff') +
+        pxRect(15, 3, 1, 7, c0) + pxRect(12, 6, 7, 1, c0) +
+        pxRect(13, 4, 1, 1, c1) + pxRect(17, 4, 1, 1, c1) + pxRect(13, 8, 1, 1, c1) + pxRect(17, 8, 1, 1, c1) +
+        pxRect(15, 6, 1, 1, '#ffffff');
+    } else {
+      // Sparkle starfield bursts
+      px =
+        pxRect(4, 11, 1, 3, c0) + pxRect(3, 12, 3, 1, c0) +
+        pxRect(9, 7, 1, 5, c1) + pxRect(7, 9, 5, 1, c1) + pxRect(9, 9, 1, 1, '#ffffff') +
+        pxRect(15, 3, 1, 7, c0) + pxRect(12, 6, 7, 1, c0) + pxRect(14, 5, 3, 3, c1) + pxRect(15, 6, 1, 1, '#ffffff') +
+        pxRect(6, 5, 1, 1, c2) + pxRect(12, 11, 1, 1, c0) + pxRect(17, 10, 1, 1, c2);
     }
     return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' +
-      pxRect(4, 13, 1, 1, c0, 0.5) + pxRect(6, 11, 1, 1, c0, 0.5) + pxRect(9, 9, 1, 1, c1, 0.5) + pxRect(12, 7, 1, 1, c2, 0.5) +
+      pxRect(4, 13, 1, 1, c0, 0.45) + pxRect(7, 11, 1, 1, c1, 0.45) + pxRect(11, 8, 1, 1, c2, 0.45) +
       px +
       '</svg>';
   }
@@ -1769,20 +1795,59 @@
     var p = escapeHtml(col.primary);
     var a = escapeHtml(col.accent);
     var t = escapeHtml(col.trim);
+    var sid = item.skinId || '';
+    var detail = '';
+    if (sid === 'cyber_samurai') {
+      // Kabuto crest, glowing cyan visor & diagonal crimson sash
+      detail =
+        pxRect(6, 1, 2, 1, t) + pxRect(12, 1, 2, 1, t) + pxRect(9, 1, 2, 2, t) +
+        pxRect(7, 4, 6, 2, a) + pxRect(8, 4, 4, 1, '#ffffff') +
+        pxRect(6, 9, 2, 1, t) + pxRect(8, 10, 2, 1, t) + pxRect(10, 11, 2, 1, t) + pxRect(12, 12, 2, 1, t) +
+        pxRect(4, 8, 2, 2, t) + pxRect(14, 8, 2, 2, t);
+    } else if (sid === 'warden_armor') {
+      // Deep Dark sculk horns & glowing cyan ribcage core
+      detail =
+        pxRect(5, 2, 2, 3, a) + pxRect(13, 2, 2, 3, a) + pxRect(5, 1, 1, 2, '#55ffff') + pxRect(14, 1, 1, 2, '#55ffff') +
+        pxRect(7, 3, 6, 4, p) + pxRect(8, 5, 4, 1, '#081b24') +
+        pxRect(7, 9, 6, 1, t) + pxRect(7, 11, 6, 1, t) + pxRect(7, 13, 6, 1, t) +
+        pxRect(9, 9, 2, 4, a) + pxRect(9, 10, 2, 2, '#b8ffff');
+    } else if (sid === 'crystal_golem') {
+      // Faceted amethyst crystal crown & glowing crystal chest clusters
+      detail =
+        pxRect(8, 1, 1, 2, a) + pxRect(10, 0, 2, 3, t) + pxRect(12, 1, 1, 2, a) +
+        pxRect(8, 4, 1, 1, '#ffffff') + pxRect(11, 4, 1, 1, '#ffffff') +
+        pxRect(4, 7, 2, 2, a) + pxRect(14, 7, 2, 2, a) +
+        pxRect(8, 9, 4, 4, a) + pxRect(9, 10, 2, 2, '#ffffff');
+    } else if (sid === 'shadow_phantom') {
+      // Deep midnight cowl & glowing violet eyes + tattered shadow cloak
+      detail =
+        pxRect(6, 1, 8, 2, p) + pxRect(7, 3, 6, 4, '#05070e') +
+        pxRect(8, 4, 1, 1, a) + pxRect(11, 4, 1, 1, a) +
+        pxRect(6, 8, 8, 1, t) + pxRect(7, 10, 6, 1, a) +
+        pxRect(6, 14, 2, 2, p) + pxRect(9, 14, 2, 2, p) + pxRect(12, 14, 2, 2, p);
+    } else if (sid === 'solar_knight') {
+      // Plumed golden sun helm, T-visor & scarlet tabard emblem
+      detail =
+        pxRect(9, 0, 2, 2, a) + pxRect(7, 2, 6, 1, t) +
+        pxRect(7, 4, 6, 1, '#1e293b') + pxRect(9, 4, 2, 3, '#1e293b') +
+        pxRect(8, 8, 4, 7, a) + pxRect(9, 9, 2, 3, t) + pxRect(8, 10, 4, 1, t) +
+        pxRect(4, 8, 2, 2, t) + pxRect(14, 8, 2, 2, t);
+    } else {
+      detail =
+        pxRect(8, 2, 4, 1, t) +
+        pxRect(8, 4, 1, 1, a) + pxRect(11, 4, 1, 1, a) +
+        pxRect(9, 6, 2, 1, t) +
+        pxRect(9, 10, 2, 3, a) + pxRect(8, 11, 4, 1, a);
+    }
     return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' +
       pxRect(7, 2, 6, 6, p) +
-      pxRect(8, 2, 4, 1, t) +
-      pxRect(8, 4, 1, 1, a) +
-      pxRect(11, 4, 1, 1, a) +
-      pxRect(9, 6, 2, 1, t) +
       pxRect(6, 8, 8, 7, p) +
       pxRect(4, 8, 2, 6, p) +
       pxRect(14, 8, 2, 6, p) +
       pxRect(4, 13, 2, 1, a) +
       pxRect(14, 13, 2, 1, a) +
-      pxRect(9, 10, 2, 3, a) +
-      pxRect(8, 11, 4, 1, a) +
       pxRect(6, 14, 8, 1, t) +
+      detail +
       '</svg>';
   }
 
@@ -1792,34 +1857,51 @@
     var pose = '';
     if (item.emoteId === 'backflip') {
       pose =
-        pxRect(4, 5, 2, 1, a) + pxRect(3, 6, 1, 4, a) + pxRect(4, 10, 2, 1, a) +
-        pxRect(14, 5, 2, 1, a) + pxRect(16, 6, 1, 4, a) + pxRect(15, 4, 1, 1, '#ffffff') +
-        pxRect(8, 4, 4, 4, p) +
+        pxRect(3, 5, 2, 1, a) + pxRect(2, 6, 1, 4, a) + pxRect(3, 10, 2, 1, a) +
+        pxRect(15, 5, 2, 1, a) + pxRect(17, 6, 1, 4, a) + pxRect(16, 4, 1, 1, '#ffffff') +
+        pxRect(8, 4, 4, 4, p) + pxRect(9, 5, 1, 1, '#ffffff') +
         pxRect(7, 8, 6, 4, a) +
-        pxRect(8, 12, 2, 2, p) + pxRect(10, 12, 2, 2, p);
+        pxRect(7, 12, 2, 2, p) + pxRect(11, 12, 2, 2, p);
     } else if (item.emoteId === 'sit') {
       pose =
-        pxRect(7, 3, 4, 4, p) +
+        pxRect(7, 3, 4, 4, p) + pxRect(9, 4, 1, 1, '#ffffff') +
         pxRect(7, 7, 4, 5, a) +
-        pxRect(9, 11, 6, 2, p) +
-        pxRect(5, 13, 10, 2, '#475569');
+        pxRect(9, 10, 6, 2, p) +
+        pxRect(4, 12, 12, 3, '#555555') + pxRect(4, 12, 12, 1, '#8b8b8b');
     } else if (item.emoteId === 'dance') {
       pose =
-        pxRect(8, 2, 4, 4, p) +
-        pxRect(7, 6, 6, 5, p) +
-        pxRect(8, 7, 4, 3, a) +
-        pxRect(4, 5, 3, 2, a) +
-        pxRect(13, 8, 3, 2, a) +
-        pxRect(7, 11, 2, 4, p) +
-        pxRect(11, 11, 2, 4, p);
-    } else {
+        pxRect(8, 2, 4, 4, p) + pxRect(9, 3, 1, 1, '#ffffff') + pxRect(11, 3, 1, 1, '#ffffff') +
+        pxRect(7, 6, 6, 5, p) + pxRect(8, 7, 4, 3, a) +
+        pxRect(4, 4, 3, 2, a) + pxRect(13, 8, 3, 2, a) +
+        pxRect(6, 11, 3, 4, p) + pxRect(11, 11, 3, 4, p) +
+        pxRect(3, 2, 1, 2, '#ffff55') + pxRect(4, 2, 1, 1, '#ffff55') +
+        pxRect(16, 4, 1, 2, '#55ffff') + pxRect(17, 4, 1, 1, '#55ffff');
+    } else if (item.emoteId === 'cheer') {
+      // Both arms raised high in victory with gold pixel sparkles
       pose =
-        pxRect(8, 2, 4, 4, p) +
+        pxRect(8, 3, 4, 4, p) + pxRect(9, 4, 1, 1, '#ffffff') + pxRect(11, 4, 1, 1, '#ffffff') +
+        pxRect(7, 7, 6, 4, p) + pxRect(8, 8, 4, 2, a) +
+        pxRect(5, 2, 2, 6, a) + pxRect(13, 2, 2, 6, a) +
+        pxRect(7, 11, 2, 4, p) + pxRect(11, 11, 2, 4, p) +
+        pxRect(3, 1, 1, 3, '#ffff55') + pxRect(2, 2, 3, 1, '#ffff55') +
+        pxRect(16, 1, 1, 3, '#ffff55') + pxRect(15, 2, 3, 1, '#ffff55');
+    } else if (item.emoteId === 'salute') {
+      // Crisp guild salute: right hand bent to brow, gold shoulder epaulettes
+      pose =
+        pxRect(8, 2, 4, 4, p) + pxRect(8, 2, 4, 1, a) +
+        pxRect(7, 6, 6, 5, p) + pxRect(6, 6, 2, 1, '#fbbf24') + pxRect(12, 6, 2, 1, '#fbbf24') +
+        pxRect(5, 7, 2, 4, p) +
+        pxRect(13, 4, 2, 4, a) + pxRect(11, 3, 3, 2, a) +
+        pxRect(7, 11, 2, 4, p) + pxRect(11, 11, 2, 4, p);
+    } else {
+      // Friendly wave with motion arcs
+      pose =
+        pxRect(8, 2, 4, 4, p) + pxRect(9, 3, 1, 1, '#ffffff') + pxRect(11, 3, 1, 1, '#ffffff') +
         pxRect(7, 6, 6, 5, p) +
         pxRect(5, 7, 2, 4, a) +
         pxRect(13, 3, 2, 5, a) +
-        pxRect(7, 11, 2, 4, p) +
-        pxRect(11, 11, 2, 4, p);
+        pxRect(16, 2, 1, 2, '#ffffff') + pxRect(17, 4, 1, 2, a) +
+        pxRect(7, 11, 2, 4, p) + pxRect(11, 11, 2, 4, p);
     }
     return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' + pose + '</svg>';
   }
@@ -1827,17 +1909,85 @@
   function renderBlueprintSvg(item) {
     var p = escapeHtml(item.primaryColor || '#64748b');
     var a = escapeHtml(item.accentColor || '#38bdf8');
+    var bpId = item.blueprintId || '';
+    var art = '';
+    if (bpId === 'sky_villa') {
+      // Floating cloud island + modern glass villa + cherry blossom tree + waterfall
+      art =
+        pxRect(4, 10, 12, 2, '#e2e8f0') + pxRect(6, 12, 8, 1, '#94a3b8') +
+        pxRect(5, 9, 10, 1, '#4cb848') +
+        pxRect(7, 6, 6, 3, '#f8fafc') + pxRect(8, 7, 4, 2, a) + pxRect(6, 5, 8, 1, '#ffffff') +
+        pxRect(13, 7, 1, 2, '#6b4423') + pxRect(12, 5, 3, 2, '#f9a8d4') +
+        pxRect(5, 10, 2, 4, '#38bdf8');
+    } else if (bpId === 'redstone_tower') {
+      // Tall stone/iron spire + glowing redstone lamp band + crystal beacon dome
+      art =
+        pxRect(7, 11, 6, 3, '#475569') +
+        pxRect(8, 5, 4, 6, '#94a3b8') +
+        pxRect(7, 7, 6, 1, p) + pxRect(8, 7, 4, 1, a) +
+        pxRect(8, 4, 4, 1, '#38bdf8') + pxRect(9, 3, 2, 1, '#e0f2fe') +
+        pxRect(9, 9, 2, 2, '#ef4444') + pxRect(9, 12, 2, 2, '#0f172a');
+    } else {
+      // Grand Castle Keep: twin crenellated towers + crimson banners + portcullis
+      art =
+        pxRect(4, 7, 3, 6, p) + pxRect(13, 7, 3, 6, p) + pxRect(7, 8, 6, 5, p) +
+        pxRect(4, 6, 1, 1, a) + pxRect(6, 6, 1, 1, a) +
+        pxRect(13, 6, 1, 1, a) + pxRect(15, 6, 1, 1, a) +
+        pxRect(5, 4, 1, 2, '#dc2626') + pxRect(14, 4, 1, 2, '#dc2626') +
+        pxRect(9, 10, 2, 3, '#0f172a') + pxRect(8, 7, 4, 1, a);
+    }
     return '<svg viewBox="0 0 20 17" width="96" height="80" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated">' +
       pxRect(2, 2, 16, 13, '#0f2942') +
       pxRect(2, 2, 16, 1, '#55ffff') + pxRect(2, 14, 16, 1, '#55ffff') +
       pxRect(2, 2, 1, 13, '#55ffff') + pxRect(17, 2, 1, 13, '#55ffff') +
       pxRect(3, 6, 14, 1, '#38bdf8', 0.22) + pxRect(3, 10, 14, 1, '#38bdf8', 0.22) +
       pxRect(7, 3, 1, 11, '#38bdf8', 0.22) + pxRect(12, 3, 1, 11, '#38bdf8', 0.22) +
-      pxRect(4, 7, 3, 6, p) + pxRect(13, 7, 3, 6, p) + pxRect(7, 8, 6, 5, p) +
-      pxRect(4, 6, 3, 1, a) + pxRect(5, 5, 1, 1, a) +
-      pxRect(13, 6, 3, 1, a) + pxRect(14, 5, 1, 1, a) +
-      pxRect(9, 10, 2, 3, '#0f172a') +
+      art +
       '</svg>';
+  }
+
+  function renderQuestIconSvg(iconName, size) {
+    var s = size || 20;
+    var px = '';
+    if (iconName === 'pickaxe') {
+      px =
+        pxRect(3, 2, 8, 2, '#38bdf8') + pxRect(9, 4, 3, 2, '#38bdf8') + pxRect(11, 5, 2, 3, '#0284c7') +
+        pxRect(8, 5, 2, 2, '#8b5a2b') + pxRect(6, 7, 2, 2, '#8b5a2b') + pxRect(4, 9, 2, 2, '#6b4423') + pxRect(2, 11, 2, 2, '#6b4423');
+    } else if (iconName === 'sword') {
+      px =
+        pxRect(11, 2, 3, 3, '#7dd3fc') + pxRect(9, 4, 3, 3, '#38bdf8') + pxRect(7, 6, 3, 3, '#38bdf8') +
+        pxRect(5, 7, 2, 2, '#fbbf24') + pxRect(7, 9, 2, 2, '#fbbf24') +
+        pxRect(4, 10, 2, 2, '#8b5a2b') + pxRect(2, 12, 2, 2, '#6b4423');
+    } else if (iconName === 'craft') {
+      px =
+        pxRect(2, 2, 12, 12, '#784c24') + pxRect(3, 3, 10, 10, '#c69355') +
+        pxRect(3, 6, 10, 1, '#5c3818') + pxRect(3, 9, 10, 1, '#5c3818') +
+        pxRect(6, 3, 1, 10, '#5c3818') + pxRect(9, 3, 1, 10, '#5c3818');
+    } else if (iconName === 'emerald') {
+      px =
+        pxRect(5, 2, 6, 2, '#22c55e') + pxRect(4, 4, 8, 8, '#16a34a') + pxRect(5, 12, 6, 2, '#15803d') +
+        pxRect(5, 4, 3, 4, '#86efac') + pxRect(6, 5, 1, 2, '#ffffff');
+    } else if (iconName === 'globe') {
+      px =
+        pxRect(4, 2, 8, 12, '#2563eb') + pxRect(2, 4, 12, 8, '#2563eb') +
+        pxRect(4, 4, 4, 3, '#22c55e') + pxRect(9, 6, 4, 4, '#22c55e') + pxRect(5, 9, 3, 3, '#4ade80') +
+        pxRect(5, 3, 2, 1, '#93c5fd');
+    } else if (iconName === 'trophy') {
+      px =
+        pxRect(4, 2, 8, 6, '#f59e0b') + pxRect(5, 3, 6, 4, '#fde047') +
+        pxRect(2, 3, 2, 3, '#d97706') + pxRect(12, 3, 2, 3, '#d97706') +
+        pxRect(7, 8, 2, 3, '#d97706') + pxRect(4, 11, 8, 2, '#92400e');
+    } else if (iconName === 'blueprint') {
+      px =
+        pxRect(2, 3, 12, 10, '#0f2942') + pxRect(2, 3, 12, 1, '#55ffff') + pxRect(2, 12, 12, 1, '#55ffff') +
+        pxRect(5, 6, 6, 4, '#e2e8f0') + pxRect(7, 8, 2, 2, '#0f172a');
+    } else {
+      // star
+      px =
+        pxRect(7, 2, 2, 12, '#fde047') + pxRect(2, 7, 12, 2, '#fde047') +
+        pxRect(5, 5, 6, 6, '#f59e0b') + pxRect(7, 7, 2, 2, '#ffffff');
+    }
+    return '<svg viewBox="0 0 16 16" width="' + s + '" height="' + s + '" shape-rendering="crispEdges" aria-hidden="true" style="image-rendering:pixelated;flex-shrink:0">' + px + '</svg>';
   }
 
   function renderItemArtworkSvg(item) {
@@ -1890,7 +2040,8 @@
       '.ov-shop-body{padding:14px 16px 18px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:14px;background:#c6c6c6;}' +
       '.ov-deal-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:#8b8b8b;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;color:#ffffff;text-shadow:2px 2px 0 #3f3f3f;}' +
       '.ov-deal-left{display:flex;align-items:center;gap:12px;}' +
-      '.ov-deal-art{width:80px;height:70px;display:flex;align-items:center;justify-content:center;background:#1a1a1a;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;flex-shrink:0;}' +
+      '.ov-deal-art{width:80px;height:70px;display:flex;align-items:center;justify-content:center;background:#1a1a1a;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;flex-shrink:0;cursor:pointer;}' +
+      '.ov-deal-art:hover{outline:2px solid #ffff55;outline-offset:-2px;}' +
       '.ov-deal-tag{display:inline-block;padding:2px 7px;font-size:11px;background:#212121;border:2px solid #000000;color:#ffaa00;margin-bottom:4px;}' +
       '.ov-deal-name{font-size:16px;font-weight:normal;color:#ffffff;margin:0 0 3px;}' +
       '.ov-deal-desc{font-size:12px;color:#e0e0e0;margin:0;}' +
@@ -1911,7 +2062,10 @@
       '.ov-shop-main .ov-shop-body{flex:1;min-width:0;max-height:100%;overflow-y:auto;}' +
       '.ov-shop-tryon{width:176px;flex-shrink:0;padding:10px;background:#8b8b8b;border:2px solid #000000;box-shadow:inset 2px 2px 0 #373737,inset -2px -2px 0 #ffffff;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;}' +
       '.ov-tryon-hdr{font-size:11px;letter-spacing:0.6px;color:#ffff55;text-shadow:1px 1px 0 #000000;font-weight:bold;}' +
-      '.ov-tryon-canvas{width:150px;height:184px;background:#1a1a1a;border:2px solid #000000;image-rendering:pixelated;display:block;}' +
+      '.ov-tryon-canvas{width:150px;height:184px;background:#1a1a1a;border:2px solid #000000;image-rendering:pixelated;display:block;cursor:grab;}' +
+      '.ov-tryon-canvas:active{cursor:grabbing;}' +
+      '.ov-card-voxel-canvas{width:96px;height:80px;image-rendering:pixelated;display:block;}' +
+      '.ov-quest-head{display:flex;align-items:flex-start;gap:8px;}' +
       '.ov-tryon-label{font-size:12px;color:#ffffff;text-shadow:1px 1px 0 #3f3f3f;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
       '.ov-tryon-sub{font-size:10px;color:#e0e0e0;text-shadow:1px 1px 0 #3f3f3f;}' +
       '@media (max-width:820px){.ov-shop-main{flex-direction:column;}.ov-shop-tryon{width:100%;}}' +
@@ -2056,7 +2210,7 @@
 
       return '<div class="ov-deal-banner">' +
         '<div class="ov-deal-left">' +
-          '<div class="ov-deal-art">' + renderItemArtworkSvg(item) + '</div>' +
+          '<div class="ov-deal-art" data-shop-action="preview-item" data-item-id="' + escapeHtml(item.id) + '" title="Click to preview on 3D avatar">' + renderItemArtworkSvg(item) + '</div>' +
           '<div>' +
             '<span class="ov-deal-tag">DAILY FEATURED DEAL - 50% OFF</span>' +
             '<h3 class="ov-deal-name">' + escapeHtml(item.name) + '</h3>' +
@@ -2103,8 +2257,8 @@
         }
         questsHtml += '<div class="ov-quest-card' + (quest.completed && !quest.claimed ? ' ready' : '') + '">' +
           '<div class="ov-quest-top">' +
-            '<div><h4 class="ov-quest-title">' + escapeHtml(quest.title) + '</h4>' +
-            '<p class="ov-quest-desc">' + escapeHtml(quest.description) + '</p></div>' +
+            '<div class="ov-quest-head">' + renderQuestIconSvg(quest.icon, 22) + '<div><h4 class="ov-quest-title">' + escapeHtml(quest.title) + '</h4>' +
+            '<p class="ov-quest-desc">' + escapeHtml(quest.description) + '</p></div></div>' +
             '<span class="ov-quest-reward">+' + formatCoins(quest.reward) + ' VC</span>' +
           '</div>' +
           '<div class="ov-bar-wrap"><div class="ov-bar-fill" style="width:' + pct + '%"></div></div>' +
@@ -2221,10 +2375,36 @@
         '</div>';
 
       renderTryOnPreview();
+      renderCardVoxelPreviews();
     }
 
     var previewItem = null;
     var previewYaw = -0.42;
+    var previewPitch = 0.14;
+    var previewAnimTime = 0.4;
+    var tryonDragging = false;
+    var tryonLastX = 0;
+    var tryonLastY = 0;
+    var tryonRafId = 0;
+    var tryonLastTs = 0;
+
+    function resolvePreviewSkinPixels(item) {
+      if (!MC.SkinStudio) return null;
+      if (item && item.category === 'skin') {
+        if (typeof MC.SkinStudio.getShopSkinPixels === 'function') {
+          var sp = MC.SkinStudio.getShopSkinPixels(item.id);
+          if (sp) return sp;
+        }
+        if (item.skinId && typeof MC.SkinStudio.getPresetPixels === 'function') {
+          var pp = MC.SkinStudio.getPresetPixels(item.skinId);
+          if (pp) return pp;
+        }
+      }
+      var activeSkin = typeof MC.SkinStudio.getActiveSkin === 'function' ? MC.SkinStudio.getActiveSkin() : null;
+      if (activeSkin && activeSkin.pixels) return activeSkin.pixels;
+      if (typeof MC.SkinStudio.getActivePixels === 'function') return MC.SkinStudio.getActivePixels();
+      return null;
+    }
 
     function renderTryOnPreview() {
       if (unmounted || typeof containerEl.querySelector !== 'function') return;
@@ -2232,34 +2412,122 @@
       if (!canvas || !MC.SkinStudio || typeof MC.SkinStudio.render3DPreview !== 'function') return;
       try {
         var activeSkin = typeof MC.SkinStudio.getActiveSkin === 'function' ? MC.SkinStudio.getActiveSkin() : null;
-        var pixels = activeSkin && activeSkin.pixels ? activeSkin.pixels : (typeof MC.SkinStudio.getActivePixels === 'function' ? MC.SkinStudio.getActivePixels() : null);
+        var pixels = resolvePreviewSkinPixels(previewItem);
         var armModel = activeSkin && activeSkin.armModel ? activeSkin.armModel : 'classic';
         var eq = getEquipped();
+        var eqSpecs = (eq && eq.specs) ? eq.specs : {};
         var cos = {
-          cape: eq.cape || null,
-          hat: eq.hat || null,
-          trail: eq.trail || null
+          cape: eqSpecs.cape || null,
+          hat: eqSpecs.hat || null,
+          trail: eqSpecs.trail || null
         };
+        var emoteId = null;
+        var animMode = 'idle';
         if (previewItem) {
           if (previewItem.category === 'cape') cos.cape = previewItem;
           else if (previewItem.category === 'hat') cos.hat = previewItem;
-          else if (previewItem.category === 'trail') cos.trail = previewItem;
-          else if (previewItem.category === 'skin' && typeof MC.SkinStudio.getShopSkinPixels === 'function') {
-            var sp = MC.SkinStudio.getShopSkinPixels(previewItem.id);
-            if (sp) pixels = sp;
-          }
+          else if (previewItem.category === 'trail') { cos.trail = previewItem; animMode = 'walk'; }
+          else if (previewItem.category === 'emote') { emoteId = previewItem.emoteId || null; animMode = 'idle'; }
+        } else if (cos.trail) {
+          animMode = 'walk';
         }
         if (pixels) {
           MC.SkinStudio.render3DPreview(canvas, pixels, {
             yaw: previewYaw,
-            pitch: 0.14,
-            walkPhase: 0.4,
+            pitch: previewPitch,
+            animTime: previewAnimTime,
+            animMode: animMode,
             armModel: armModel,
             showOverlay: true,
-            cosmetics: cos
+            cosmetics: cos,
+            emote: emoteId
+          });
+        }
+        if (!canvas._ovOrbitBound && typeof canvas.addEventListener === 'function') {
+          canvas._ovOrbitBound = true;
+          canvas.addEventListener('mousedown', function (ev) {
+            tryonDragging = true;
+            tryonLastX = ev.clientX || 0;
+            tryonLastY = ev.clientY || 0;
           });
         }
       } catch (_) {}
+    }
+
+    function renderCardVoxelPreviews() {
+      if (unmounted || typeof document === 'undefined' || typeof containerEl.querySelectorAll !== 'function') return;
+      if (!MC.SkinStudio || typeof MC.SkinStudio.render3DPreview !== 'function') return;
+      var basePixels = resolvePreviewSkinPixels(null);
+      if (!basePixels) return;
+      var nodes = containerEl.querySelectorAll('.ov-card-art[data-item-id]');
+      if (!nodes || !nodes.length) return;
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        var id = el.getAttribute && el.getAttribute('data-item-id');
+        var item = id && CATALOG_MAP[id];
+        if (!item || (item.category !== 'skin' && item.category !== 'cape' && item.category !== 'hat')) continue;
+        try {
+          var cv = document.createElement('canvas');
+          cv.width = 96;
+          cv.height = 80;
+          cv.className = 'ov-card-voxel-canvas';
+          var ctx = cv.getContext && cv.getContext('2d');
+          if (!ctx) continue;
+          if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = false;
+          var px = item.category === 'skin' ? resolvePreviewSkinPixels(item) : basePixels;
+          if (!px) continue;
+          var cos = {};
+          if (item.category === 'cape') cos.cape = item;
+          else if (item.category === 'hat') cos.hat = item;
+          MC.SkinStudio.render3DPreview(cv, px, {
+            yaw: item.category === 'cape' ? (Math.PI - 0.36) : -0.44,
+            pitch: item.category === 'hat' ? 0.24 : 0.14,
+            zoom: item.category === 'hat' ? 1.25 : 1.0,
+            animTime: 0.35,
+            animMode: 'idle',
+            showOverlay: true,
+            cosmetics: cos
+          });
+          el.innerHTML = '';
+          el.appendChild(cv);
+        } catch (_) {}
+      }
+    }
+
+    function onWindowMouseMove(ev) {
+      if (!tryonDragging || unmounted) return;
+      var cx = ev.clientX || 0;
+      var cy = ev.clientY || 0;
+      previewYaw += (cx - tryonLastX) * 0.014;
+      previewPitch = Math.max(-0.9, Math.min(0.9, previewPitch + (cy - tryonLastY) * 0.01));
+      tryonLastX = cx;
+      tryonLastY = cy;
+      renderTryOnPreview();
+    }
+
+    function onWindowMouseUp() {
+      tryonDragging = false;
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('mousemove', onWindowMouseMove);
+      window.addEventListener('mouseup', onWindowMouseUp);
+      if (typeof window.requestAnimationFrame === 'function') {
+        var tickTryOn = function (ts) {
+          if (unmounted) return;
+          if (tryonLastTs > 0) {
+            var dt = Math.min(0.1, (ts - tryonLastTs) * 0.001);
+            previewAnimTime += dt;
+            if (!tryonDragging) previewYaw += dt * 0.35;
+            if (previewItem && (previewItem.category === 'emote' || previewItem.category === 'trail')) {
+              renderTryOnPreview();
+            }
+          }
+          tryonLastTs = ts;
+          tryonRafId = window.requestAnimationFrame(tickTryOn);
+        };
+        tryonRafId = window.requestAnimationFrame(tickTryOn);
+      }
     }
 
     function onClick(e) {
@@ -2403,6 +2671,14 @@
         if (unmounted) return;
         unmounted = true;
         if (toastTimer) clearTimeout(toastTimer);
+        if (tryonRafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(tryonRafId);
+          tryonRafId = 0;
+        }
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('mousemove', onWindowMouseMove);
+          window.removeEventListener('mouseup', onWindowMouseUp);
+        }
         containerEl.removeEventListener('click', onClick);
         if (unsubExternal) unsubExternal();
         var idx = _mountedHandles.indexOf(handle);
@@ -2619,6 +2895,7 @@
     getEffectivePrice: getEffectivePrice,
     getVisualSpec: getVisualSpec,
     renderItemArtworkSvg: renderItemArtworkSvg,
+    renderQuestIconSvg: renderQuestIconSvg,
 
     // Inventory & Equipping
     isOwned: isOwned,

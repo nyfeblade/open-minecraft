@@ -2118,24 +2118,26 @@
       this.lavaTimer = 0;
     }
 
-    // Fire & lingering burn damage (1 HP every 0.7s; 100% immune with fire_resistance; extinguished by water)
-    if (this.inWater || this.hasEffect('fire_resistance')) {
-      this.burnTimer = 0;
-      this.fireTimer = 0;
-    } else if (this.inLava || this.inFire) {
-      this.burnTimer = Math.max(this.burnTimer || 0, this.inLava ? 5.0 : 4.0);
-    } else if (this.burnTimer > 0) {
-      this.burnTimer = Math.max(0, this.burnTimer - dt);
-    }
-
-    if ((this.inFire || this.burnTimer > 0) && !this.inLava && !this.inWater && !this.hasEffect('fire_resistance')) {
-      this.fireTimer += dt;
-      if (this.fireTimer >= 0.7) {
-        this.fireTimer -= 0.7;
-        this.damage(1, 'fire', audio);
+    // Fire & lingering burn damage (delegated to MC.Fire.tickPlayer when loaded)
+    if (!MC.Fire || typeof MC.Fire.tickPlayer !== 'function') {
+      if (this.inWater || this.hasEffect('fire_resistance')) {
+        this.burnTimer = 0;
+        this.fireTimer = 0;
+      } else if (this.inLava || this.inFire) {
+        this.burnTimer = Math.max(this.burnTimer || 0, this.inLava ? 5.0 : 4.0);
+      } else if (this.burnTimer > 0) {
+        this.burnTimer = Math.max(0, this.burnTimer - dt);
       }
-    } else {
-      this.fireTimer = 0;
+
+      if ((this.inFire || this.burnTimer > 0) && !this.inLava && !this.inWater && !this.hasEffect('fire_resistance')) {
+        this.fireTimer += dt;
+        if (this.fireTimer >= 0.7) {
+          this.fireTimer -= 0.7;
+          this.damage(1, 'fire', audio);
+        }
+      } else {
+        this.fireTimer = 0;
+      }
     }
 
     // Drowning
@@ -2551,6 +2553,25 @@
     }
 
     var hasSilkTouch = getEnchantLevel(held, 'silk_touch') > 0;
+    if ((blockId === B.FIRE || (B.SOUL_FIRE !== undefined && blockId === B.SOUL_FIRE)) && MC.Fire && typeof MC.Fire.extinguishAt === 'function') {
+      var fireDim = (world && world.dimension) ? world.dimension : 'overworld';
+      MC.Fire.extinguishAt(world, {
+        player: this,
+        entities: entities,
+        audio: audio,
+        onBlockChange: function (bx2, by2, bz2, newId, meta) {
+          if (MC.Multiplayer && typeof MC.Multiplayer.sendBlockChange === 'function') {
+            try { MC.Multiplayer.sendBlockChange(fireDim, bx2, by2, bz2, newId, meta || 0); } catch (_) {}
+          }
+        }
+      }, bx, by, bz);
+      this.miningBlock = null;
+      this.miningTarget = null;
+      this.miningProgress = 0;
+      this.crackStage = -1;
+      this.mineCooldown = 0.15;
+      return;
+    }
     if (blockId === (B.ICE || 10) && MC.Fluids && typeof MC.Fluids.onIceBroken === 'function') {
       MC.Fluids.onIceBroken(world, bx, by, bz, {
         hasSilkTouch: hasSilkTouch,
@@ -3842,6 +3863,24 @@
       }
 
       if (hit.blockId === B.TNT && heldId === I.FLINT_AND_STEEL) {
+        if (MC.Fire && typeof MC.Fire.useFlintAndSteel === 'function') {
+          var tntDim = (world && world.dimension) ? world.dimension : 'overworld';
+          var fsTnt = MC.Fire.useFlintAndSteel(world, {
+            player: this,
+            entities: entities,
+            audio: audio,
+            onBlockChange: function (bx, by, bz, newId, meta) {
+              if (MC.Multiplayer && typeof MC.Multiplayer.sendBlockChange === 'function') {
+                try { MC.Multiplayer.sendBlockChange(tntDim, bx, by, bz, newId, meta || 0); } catch (_) {}
+              }
+            }
+          }, hit, { x: hit.nx || 0, y: hit.ny || 0, z: hit.nz || 0 }, { skipDurability: !shouldConsumeDurability(held) });
+          if (fsTnt && fsTnt.ok) {
+            this.startSwing();
+            this.placeCooldown = 0.25;
+            return { action: fsTnt.action, pos: fsTnt.pos, blockId: fsTnt.blockId };
+          }
+        }
         setBlockWithMeta(world, hit.x, hit.y, hit.z, B.AIR, 0);
         if (entities) {
           if (typeof entities.spawnTNT === 'function') {
@@ -3984,6 +4023,24 @@
         }
 
         if (!cfLit && heldId === I.FLINT_AND_STEEL) {
+          if (MC.Fire && typeof MC.Fire.useFlintAndSteel === 'function') {
+            var cfDim = (world && world.dimension) ? world.dimension : 'overworld';
+            var fsCf = MC.Fire.useFlintAndSteel(world, {
+              player: this,
+              entities: entities,
+              audio: audio,
+              onBlockChange: function (bx, by, bz, newId, meta) {
+                if (MC.Multiplayer && typeof MC.Multiplayer.sendBlockChange === 'function') {
+                  try { MC.Multiplayer.sendBlockChange(cfDim, bx, by, bz, newId, meta || 0); } catch (_) {}
+                }
+              }
+            }, hit, { x: hit.nx || 0, y: hit.ny || 0, z: hit.nz || 0 }, { skipDurability: !shouldConsumeDurability(held) });
+            if (fsCf && fsCf.ok) {
+              this.startSwing();
+              this.placeCooldown = 0.25;
+              return { action: fsCf.action, pos: fsCf.pos, blockId: fsCf.blockId };
+            }
+          }
           setBlockWithMeta(world, hit.x, hit.y, hit.z, B.CAMPFIRE, cfMeta | 4);
           if (this.gameMode === 'survival' && this.inventory && shouldConsumeDurability(held)) {
             var flRes = this.inventory.damageSelectedTool(1);
@@ -4297,6 +4354,25 @@
 
     // 4. Flint & Steel: ignite TNT, activate Nether Portal on Obsidian, relight Campfire, or place Fire
     if (held.id === I.FLINT_AND_STEEL && hit && world) {
+      if (MC.Fire && typeof MC.Fire.useFlintAndSteel === 'function') {
+        var fsDim = (world && world.dimension) ? world.dimension : 'overworld';
+        var fsFireRes = MC.Fire.useFlintAndSteel(world, {
+          player: this,
+          entities: entities,
+          audio: audio,
+          onBlockChange: function (bx, by, bz, newId, meta) {
+            if (MC.Multiplayer && typeof MC.Multiplayer.sendBlockChange === 'function') {
+              try { MC.Multiplayer.sendBlockChange(fsDim, bx, by, bz, newId, meta || 0); } catch (_) {}
+            }
+          }
+        }, hit, { x: hit.nx || 0, y: hit.ny || 0, z: hit.nz || 0 }, { skipDurability: !shouldConsumeDurability(held) });
+        if (fsFireRes && fsFireRes.ok) {
+          this.startSwing();
+          this.placeCooldown = 0.25;
+          return { action: fsFireRes.action, pos: fsFireRes.pos, blockId: fsFireRes.blockId };
+        }
+        return null;
+      }
       if (MC.BlockPhysics && typeof MC.BlockPhysics.igniteWithFlintAndSteel === 'function') {
         var fsRes = MC.BlockPhysics.igniteWithFlintAndSteel(world, hit, { entities: entities, audio: audio });
         if (fsRes && fsRes.ok) {

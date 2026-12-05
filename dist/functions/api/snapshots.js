@@ -68,12 +68,15 @@ function buildCorsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, payload, status = 200) {
+const MAX_VISIT_LINKS_PER_WORLD = 50;
+
+function jsonResponse(request, payload, status = 200, extraHeaders = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(request)
+      ...buildCorsHeaders(request),
+      ...(extraHeaders || {})
     }
   });
 }
@@ -490,7 +493,9 @@ async function ensureSchema(db) {
       created_at BIGINT NOT NULL,
       PRIMARY KEY (token),
       INDEX idx_ov_vlink_world (world_id, created_at),
-      INDEX idx_ov_vlink_owner (owner_id)
+      INDEX idx_ov_vlink_owner (owner_id),
+      INDEX idx_ov_vlink_snapshot (snapshot_id),
+      INDEX idx_ov_vlink_expires (expires_at)
     )`
   ).run();
 
@@ -1085,6 +1090,9 @@ export async function POST(request, context) {
       } else {
         worldDataStr = worldRow.world_data;
       }
+      if (!worldDataStr || typeof worldDataStr !== 'string') {
+        return jsonResponse(request, { ok: false, error: 'World has no saved data to snapshot' }, 400);
+      }
 
       const rawKind = cleanText(body.kind, 16, 'manual').toLowerCase();
       const kind = rawKind === 'auto' ? 'auto' : 'manual';
@@ -1327,6 +1335,21 @@ export async function POST(request, context) {
         }
       }
 
+      const activeLinksRes = await db.prepare(
+        'SELECT token, expires_at FROM ov_visit_links WHERE world_id = ? AND owner_id = ? AND revoked = 0'
+      ).bind(worldId, me.id).all();
+      const activeRows = Array.isArray(activeLinksRes && activeLinksRes.results)
+        ? activeLinksRes.results
+        : (Array.isArray(activeLinksRes) ? activeLinksRes : []);
+      const activeLinks = activeRows.filter((l) => !Number(l.expires_at) || Number(l.expires_at) > now);
+      if (activeLinks.length >= MAX_VISIT_LINKS_PER_WORLD) {
+        return jsonResponse(request, {
+          ok: false,
+          code: 'QUOTA_EXCEEDED',
+          error: `Maximum ${MAX_VISIT_LINKS_PER_WORLD} active visit links per world reached`
+        }, 403);
+      }
+
       const token = randomVisitToken();
       const allowFly = (body.allowFly !== false && body.allow_fly !== false) ? 1 : 0;
       const expiresAt = resolveTtlExpiresAt(body, now);
@@ -1418,7 +1441,7 @@ export async function PUT(request) {
   return jsonResponse(request, {
     ok: false,
     error: 'Use POST /api/snapshots with an action (create_snapshot, rollback, create_visit_link, revoke_visit_link)'
-  }, 405);
+  }, 405, { Allow: 'GET, POST, DELETE, OPTIONS' });
 }
 
 export async function DELETE(request, context) {
@@ -1438,6 +1461,13 @@ export async function DELETE(request, context) {
     }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
     const me = await resolveAuthenticatedUser(request, db, now);
@@ -1445,12 +1475,11 @@ export async function DELETE(request, context) {
       return jsonResponse(request, { ok: false, error: 'Authentication required' }, 401);
     }
 
-    const url = new URL(request.url);
     let snapshotId = cleanText(url.searchParams.get('snapshotId'), 64, '');
     if (!snapshotId) {
       try {
         const text = await request.text();
-        if (text && text.length <= 4096 && text.trim()) {
+        if (text && utf8ByteLength(text) <= 4096 && text.trim()) {
           const parsed = safeJsonParse(text);
           if (parsed && (parsed.snapshotId || parsed.snapshot_id)) {
             snapshotId = cleanText(parsed.snapshotId || parsed.snapshot_id, 64, '');

@@ -601,19 +601,22 @@
   function parseSeedValue(raw) {
     var s = String(raw == null ? '' : raw).trim();
     if (!s) return Math.floor(Math.random() * 2147483646) + 1;
+    if (MC.Noise && typeof MC.Noise.normalizeSeed === 'function') {
+      return MC.Noise.normalizeSeed(s);
+    }
     if (MC.Noise && typeof MC.Noise.stringToSeed === 'function') {
       return MC.Noise.stringToSeed(s);
     }
     if (/^-?\d+$/.test(s)) {
-      var n = parseInt(s, 10);
-      if (isFinite(n)) return (n | 0) || 1337;
+      var n = Number(s);
+      if (isFinite(n)) return n | 0;
     }
-    var h = 2166136261;
+    var h = 0x811c9dc5;
     for (var i = 0; i < s.length; i++) {
       h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619);
+      h = Math.imul(h, 0x01000193);
     }
-    return (h >>> 0) % 2147483647 || 1337;
+    return h | 0;
   }
 
   // ==================== CRAFTING RECIPE MATCHER ====================
@@ -3282,6 +3285,10 @@
     }
     if (isPause) {
       this.showPauseSubView('main');
+      var mpNow = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
+      if (typeof this.updatePauseMultiplayerStrip === 'function') {
+        this.updatePauseMultiplayerStrip(mpNow);
+      }
     }
     if (isTitle) {
       this.refreshAccountBadge();
@@ -7696,6 +7703,19 @@
             self.cb.onHostOnlineRoom(opts);
           }
         },
+        onCloseRoom: function (code) {
+          if (self.cb && typeof self.cb.onCloseRoom === 'function') {
+            return self.cb.onCloseRoom(code);
+          }
+          if (MC.Multiplayer && typeof MC.Multiplayer.closeRoom === 'function') {
+            return MC.Multiplayer.closeRoom(code);
+          }
+          return Promise.resolve({ ok: false });
+        },
+        hasActiveWorld: function () {
+          var ctx = self._getGameCtx();
+          return Boolean(ctx && ctx.world && !ctx.isPreview);
+        },
         onQuickMatch: function (roomInfo) {
           self._v4ModalActive = null;
           if (self.cb && typeof self.cb.onJoinOnlineRoom === 'function' && roomInfo && roomInfo.code) {
@@ -8127,7 +8147,90 @@
     body.appendChild(grid);
   };
 
+  UI.prototype._bindPauseMultiplayerStrip = function () {
+    if (this._pauseMpBound || typeof document === 'undefined') return;
+    var strip = document.getElementById('pause-mp-strip');
+    if (!strip) return;
+    this._pauseMpBound = true;
+    var self = this;
+    var copyCodeBtn = document.getElementById('pause-mp-copy-code');
+    var copyLinkBtn = document.getElementById('pause-mp-copy-link');
+    var leaveBtn = document.getElementById('pause-mp-leave');
+    var closeBtn = document.getElementById('pause-mp-close');
+
+    if (copyCodeBtn) {
+      copyCodeBtn.addEventListener('click', function () {
+        self._playClick();
+        var st = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
+        var code = (st && (st.roomCode || st.code)) || '';
+        if (!code) return;
+        copyTextToClipboard(code).then(function (ok) {
+          self.showToast(ok ? ('Copied room code: ' + code) : ('Room code: ' + code));
+        });
+      });
+    }
+    if (copyLinkBtn) {
+      copyLinkBtn.addEventListener('click', function () {
+        self._playClick();
+        var st = (MC.Multiplayer && typeof MC.Multiplayer.getStatus === 'function') ? MC.Multiplayer.getStatus() : null;
+        var code = (st && (st.roomCode || st.code)) || '';
+        if (!code) return;
+        var shareUrl = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+          ? (location.origin + '/?room=' + encodeURIComponent(code))
+          : ('?room=' + encodeURIComponent(code));
+        copyTextToClipboard(shareUrl).then(function (ok) {
+          self.showToast(ok ? ('Copied invite link for ' + code + '!') : ('Link: ' + shareUrl));
+        });
+      });
+    }
+    if (leaveBtn) {
+      leaveBtn.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onQuitToTitle === 'function') {
+          self.cb.onQuitToTitle();
+        } else if (self.cb && typeof self.cb.onLeaveRoom === 'function') {
+          self.cb.onLeaveRoom();
+        }
+      });
+    }
+    if (closeBtn) {
+      closeBtn.addEventListener('click', function () {
+        self._playClick();
+        if (self.cb && typeof self.cb.onCloseRoom === 'function') {
+          self.cb.onCloseRoom();
+        } else if (MC.Multiplayer && typeof MC.Multiplayer.closeRoom === 'function') {
+          MC.Multiplayer.closeRoom();
+        }
+      });
+    }
+  };
+
+  UI.prototype.updatePauseMultiplayerStrip = function (mpStatus) {
+    if (typeof document === 'undefined') return;
+    this._bindPauseMultiplayerStrip();
+    var strip = document.getElementById('pause-mp-strip');
+    if (!strip) return;
+    var connected = !!(mpStatus && mpStatus.connected && (mpStatus.roomCode || mpStatus.code));
+    strip.classList.toggle('hidden', !connected);
+    if (!connected) return;
+    var codeEl = document.getElementById('pause-mp-code');
+    var playersEl = document.getElementById('pause-mp-players');
+    var ownerNote = document.getElementById('pause-mp-owner-note');
+    var closeBtn = document.getElementById('pause-mp-close');
+    var code = mpStatus.roomCode || mpStatus.code || 'ROOM';
+    var pCount = mpStatus.playerCount || ((mpStatus.peerCount || 0) + 1);
+    var maxP = mpStatus.maxPlayers || 8;
+    var isOwnerOrHost = Boolean(mpStatus.isOwner || mpStatus.isHost);
+    if (codeEl) codeEl.textContent = String(code);
+    if (playersEl) playersEl.textContent = pCount + '/' + maxP + ' players';
+    if (ownerNote) ownerNote.classList.toggle('hidden', !isOwnerOrHost);
+    if (closeBtn) closeBtn.classList.toggle('hidden', !isOwnerOrHost);
+  };
+
   UI.prototype.updateRoomHud = function (mpStatus, voiceState) {
+    if (typeof this.updatePauseMultiplayerStrip === 'function') {
+      this.updatePauseMultiplayerStrip(mpStatus);
+    }
     if (!this.el.roomHudPill) return;
     var connected = !!(mpStatus && mpStatus.connected && (mpStatus.roomCode || mpStatus.room));
     this.el.roomHudPill.classList.toggle('hidden', !connected);

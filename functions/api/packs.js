@@ -203,12 +203,15 @@ function buildCorsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, payload, status = 200) {
+const AUTHOR_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+function jsonResponse(request, payload, status = 200, extraHeaders = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(request)
+      ...buildCorsHeaders(request),
+      ...(extraHeaders || {})
     }
   });
 }
@@ -775,7 +778,8 @@ async function ensureSchema(db) {
       pack_id VARCHAR(64) NOT NULL,
       user_id VARCHAR(64) NOT NULL,
       created_at BIGINT NOT NULL,
-      PRIMARY KEY (pack_id, user_id)
+      PRIMARY KEY (pack_id, user_id),
+      INDEX idx_ov_pack_likes_user (user_id)
     )`
   ).run();
 
@@ -830,10 +834,16 @@ export async function GET(request, context) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
 
-    const url = new URL(request.url);
     const id = cleanText(url.searchParams.get('id'), 64, '');
 
     // Single pack/schematic fetch with full payload + downloads increment
@@ -916,6 +926,9 @@ export async function GET(request, context) {
 
     if (remixesOf && !PACK_ID_RE.test(remixesOf)) {
       return jsonResponse(request, { ok: false, error: 'Invalid remixesOf id' }, 400);
+    }
+    if (authorId && !AUTHOR_ID_RE.test(authorId)) {
+      return jsonResponse(request, { ok: false, error: 'Invalid authorId' }, 400);
     }
 
     const limitRaw = Number(url.searchParams.get('limit') || 24);
@@ -1271,7 +1284,9 @@ export async function POST(request, context) {
 }
 
 export async function PUT(request) {
-  return jsonResponse(request, { ok: false, error: 'Use POST /api/packs to publish, remix, or like items' }, 405);
+  return jsonResponse(request, { ok: false, error: 'Use POST /api/packs to publish, remix, or like items' }, 405, {
+    Allow: 'GET, POST, DELETE, OPTIONS'
+  });
 }
 
 export async function DELETE(request, context) {
@@ -1286,6 +1301,13 @@ export async function DELETE(request, context) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
     const user = await resolveAuthenticatedUser(request, db, now);
@@ -1293,12 +1315,11 @@ export async function DELETE(request, context) {
       return jsonResponse(request, { ok: false, error: 'Authentication required' }, 401);
     }
 
-    const url = new URL(request.url);
     let id = cleanText(url.searchParams.get('id'), 64, '');
     if (!id) {
       try {
         const text = await request.text();
-        if (text && text.length <= 4096 && text.trim()) {
+        if (text && utf8ByteLength(text) <= 4096 && text.trim()) {
           const parsed = safeParseJson(text);
           if (parsed && parsed.id) id = cleanText(parsed.id, 64, '');
         }
@@ -1320,7 +1341,7 @@ export async function DELETE(request, context) {
     }
 
     await db.prepare('DELETE FROM ov_pack_likes WHERE pack_id = ?').bind(id).run();
-    await db.prepare('DELETE FROM ov_packs WHERE id = ?').bind(id).run();
+    await db.prepare('DELETE FROM ov_packs WHERE id = ? AND author_id = ?').bind(id, user.id).run();
     if (existing.parent_id) {
       try {
         await db.prepare(

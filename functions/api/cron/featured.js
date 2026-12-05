@@ -96,7 +96,7 @@ function authorizeCronRequest(request, context) {
   const cronHeader = request.headers.get('x-spacefast-cron') || request.headers.get('X-Spacefast-Cron');
   if (typeof cronHeader === 'string') {
     const normalized = cronHeader.trim().toLowerCase();
-    if (normalized.length > 0 && normalized !== '0' && normalized !== 'false') {
+    if (normalized.length > 0 && normalized !== '0' && normalized !== 'false' && normalized !== 'no' && normalized !== 'off' && normalized !== 'null') {
       return { ok: true, mode: 'spacefast_header' };
     }
   }
@@ -147,11 +147,13 @@ function extractRows(res) {
   return [];
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function safeJsonParse(raw, fallback) {
   if (raw == null || raw === '') return fallback;
   if (typeof raw !== 'string') return raw;
   try {
-    return JSON.parse(raw);
+    return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
   } catch (_) {
     return fallback;
   }

@@ -89,12 +89,52 @@ function buildCorsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, payload, status = 200) {
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const LB_RATE_WINDOW_MS = 5 * 60 * 1000;
+const LB_MAX_GUEST_WRITES_PER_WINDOW = 30;
+const LB_MAX_USER_WRITES_PER_WINDOW = 60;
+const LB_MAX_RATE_BUCKETS = 2048;
+const lbRateBuckets = new Map();
+
+function getClientIpKey(request) {
+  if (!request || !request.headers) return 'unknown';
+  const raw = request.headers.get('CF-Connecting-IP')
+    || request.headers.get('X-Forwarded-For')
+    || request.headers.get('X-Real-IP')
+    || 'unknown';
+  return String(raw).split(',')[0].trim().slice(0, 64) || 'unknown';
+}
+
+function checkLeaderboardRateLimit(key, maxHits, now) {
+  if (lbRateBuckets.size > LB_MAX_RATE_BUCKETS) {
+    const cutoffAll = now - LB_RATE_WINDOW_MS;
+    for (const [k, list] of lbRateBuckets.entries()) {
+      if (!list.length || list[list.length - 1] < cutoffAll) lbRateBuckets.delete(k);
+    }
+    if (lbRateBuckets.size > LB_MAX_RATE_BUCKETS) {
+      const oldest = lbRateBuckets.keys().next().value;
+      if (oldest !== undefined) lbRateBuckets.delete(oldest);
+    }
+  }
+  let arr = lbRateBuckets.get(key);
+  if (!arr) {
+    arr = [];
+    lbRateBuckets.set(key, arr);
+  }
+  const cutoff = now - LB_RATE_WINDOW_MS;
+  while (arr.length > 0 && arr[0] < cutoff) arr.shift();
+  if (arr.length >= maxHits) return false;
+  arr.push(now);
+  return true;
+}
+
+function jsonResponse(request, payload, status = 200, extraHeaders = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(request)
+      ...buildCorsHeaders(request),
+      ...(extraHeaders || {})
     }
   });
 }
@@ -104,7 +144,7 @@ function getDb(context) {
 }
 
 function parseCookies(headerValue) {
-  const map = {};
+  const map = Object.create(null);
   if (!headerValue || typeof headerValue !== 'string') return map;
   const pairs = headerValue.split(';');
   for (let i = 0; i < pairs.length; i++) {
@@ -114,7 +154,7 @@ function parseCookies(headerValue) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) {
+    if (key && !FORBIDDEN_JSON_KEYS.has(key)) {
       try {
         map[key] = decodeURIComponent(val);
       } catch (_) {
@@ -284,6 +324,9 @@ async function ensureSchema(db) {
       advancements INT NOT NULL DEFAULT 0,
       updated_at BIGINT NOT NULL,
       PRIMARY KEY (player_key),
+      INDEX idx_ov_lb_xp (xp),
+      INDEX idx_ov_lb_username (username),
+      INDEX idx_ov_lb_user (user_id),
       INDEX idx_ov_lb_blocks (blocks_mined),
       INDEX idx_ov_lb_mobs (mobs_slain),
       INDEX idx_ov_lb_bosses (bosses_defeated),
@@ -352,10 +395,16 @@ export async function GET(request, context) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
 
-    const url = new URL(request.url);
     const metricRaw = cleanText(url.searchParams.get('metric'), 32, 'blocksMined');
     const metric = Object.prototype.hasOwnProperty.call(METRIC_COLUMNS, metricRaw)
       ? metricRaw
@@ -533,10 +582,17 @@ async function handleLeaderboardUpsert(request, context) {
     let username;
 
     if (authUser) {
+      if (!checkLeaderboardRateLimit(`u:${authUser.id}`, LB_MAX_USER_WRITES_PER_WINDOW, now)) {
+        return jsonResponse(request, { ok: false, error: 'Too many leaderboard updates. Please wait a moment.' }, 429);
+      }
       playerKey = `u:${authUser.id}`;
       userId = authUser.id;
       username = authUser.username;
     } else {
+      const ipKey = getClientIpKey(request);
+      if (!checkLeaderboardRateLimit(`g:${ipKey}`, LB_MAX_GUEST_WRITES_PER_WINDOW, now)) {
+        return jsonResponse(request, { ok: false, error: 'Too many guest leaderboard submissions. Please wait a moment.' }, 429);
+      }
       username = cleanText(body.username || body.name, 32, '');
       if (username.length < 2) {
         return jsonResponse(request, {
@@ -696,5 +752,7 @@ export async function PUT(request, context) {
 }
 
 export async function DELETE(request) {
-  return jsonResponse(request, { ok: false, error: 'Deleting leaderboard records is not supported' }, 405);
+  return jsonResponse(request, { ok: false, error: 'Deleting leaderboard records is not supported' }, 405, {
+    Allow: 'GET, POST, PUT, OPTIONS'
+  });
 }

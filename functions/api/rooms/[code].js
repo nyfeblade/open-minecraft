@@ -1,17 +1,21 @@
 // Spacefast Function: /api/rooms/:code
-// Handles room lookup, WebRTC signaling exchange, HTTP relay fallback events, heartbeats, and leave/close.
+// Multiplayer V2 — Server-Authoritative Room Join, 1-RTT Sync, Block Ledger, Host Migration, Leave & Close.
 
 const ROOM_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
-const SIGNAL_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const RELAY_TTL_MS = 5 * 60 * 1000; // 5 minutes
-const PEER_STALE_MS = 5 * 60 * 1000; // 5 minutes (safe across background-tab timer throttling)
+const PLAYER_STALE_MS = 25 * 1000; // 25 seconds stale timeout
 const DEFAULT_MAX_PLAYERS = 8;
 const MAX_ALLOWED_PLAYERS = 32;
-const MAX_ROOM_BLOCK_DIFFS = 500;
+const MAX_BODY_BYTES = 262144; // 256 KB
+const MAX_BLOCK_EDITS_PER_SYNC = 64;
+const MAX_EVENTS_PER_SYNC = 20;
+const MAX_EVENT_PAYLOAD_BYTES = 4096;
+const MAX_EVENTS_KEPT_PER_ROOM = 200;
+const BLOCKS_PAGE_LIMIT = 5000;
 const SESSION_COOKIE_NAME = 'ov_session';
 const VALID_VISIBILITIES = new Set(['public', 'friends', 'private']);
 const VALID_DIMENSIONS = new Set(['overworld', 'nether', 'end']);
-const VALID_MODES = new Set([
+const VALID_EVENT_TYPES = new Set(['chat', 'combat', 'sound', 'emote', 'dm', 'minigame', 'block_entity']);
+const VALID_GAME_MODES = new Set([
   'survival',
   'creative',
   'spleef',
@@ -21,11 +25,6 @@ const VALID_MODES = new Set([
   'spectator',
   'hardcore'
 ]);
-const VALID_SIGNAL_TYPES = new Set(['offer', 'answer', 'ice', 'peer_join', 'peer_leave', 'renegotiate']);
-const MAX_RELAY_BATCH = 40;
-const MAX_RELAY_EVENT_BYTES = 16384; // 16 KB per event
-const MAX_SIGNAL_PAYLOAD_BYTES = 65536; // 64 KB per signal
-const MAX_BODY_BYTES = 262144; // 256 KB request body cap
 
 const PRODUCTION_ALLOWED_ORIGINS = new Set([
   'https://openvoxel.space.fast'
@@ -40,7 +39,6 @@ const SECURITY_HEADERS = {
 };
 
 const initializedDbs = new WeakSet();
-let lastRelayId = 0;
 
 function isAllowedOrigin(origin, request) {
   if (!origin || typeof origin !== 'string') return false;
@@ -58,9 +56,7 @@ function isAllowedOrigin(origin, request) {
 function validateCsrfOrigin(request) {
   if (!request || !request.headers) return true;
   const origin = request.headers.get('Origin');
-  if (origin) {
-    return isAllowedOrigin(origin, request);
-  }
+  if (origin) return isAllowedOrigin(origin, request);
   const secFetchSite = (request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
   if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
     return false;
@@ -130,8 +126,51 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
-function generateRoomToken() {
-  return `rt_${bytesToHex(randomBytes(32))}`;
+function normalizeSeedInt(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw | 0;
+  if (raw === null || raw === undefined) return 1337;
+  const str = String(raw).trim();
+  if (str.length === 0) return 1337;
+  if (/^-?\d+$/.test(str)) {
+    const parsed = Number(str);
+    if (Number.isFinite(parsed)) return parsed | 0;
+  }
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h | 0;
+}
+
+function cleanString(value, fallback, maxLen) {
+  const s = String(value == null ? '' : value)
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+  return s || fallback;
+}
+
+function normalizeCode(raw) {
+  return String(raw == null ? '' : raw).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+}
+
+function extractRoomCode(request, context) {
+  if (context && context.params && context.params.code) {
+    return normalizeCode(context.params.code);
+  }
+  try {
+    const url = new URL(request.url);
+    const parts = url.pathname.split('/').filter(Boolean);
+    const idx = parts.lastIndexOf('rooms');
+    if (idx !== -1 && parts[idx + 1]) return normalizeCode(parts[idx + 1]);
+  } catch (_) {}
+  return '';
 }
 
 function extractRoomToken(request, body, url) {
@@ -150,38 +189,6 @@ function extractRoomToken(request, body, url) {
   return '';
 }
 
-async function verifyPeerToken(players, peerId, rawToken) {
-  if (!peerId || !rawToken) return false;
-  const entry = players.find((p) => p && p.peerId === peerId);
-  if (!entry || typeof entry.tokenHash !== 'string' || !entry.tokenHash) return false;
-  const providedHash = await sha256Hex(rawToken);
-  return constantTimeEqual(entry.tokenHash, providedHash);
-}
-
-function extractRoomCode(request, context) {
-  let raw = context && context.params && context.params.code ? context.params.code : '';
-  if (!raw) {
-    try {
-      const url = new URL(request.url);
-      const parts = url.pathname.split('/').filter(Boolean);
-      raw = parts[parts.length - 1] || '';
-    } catch (_) {
-      raw = '';
-    }
-  }
-  const code = String(raw).trim().toUpperCase();
-  if (!/^[A-Z0-9]{4,8}$/.test(code)) return null;
-  return code;
-}
-
-function cleanString(value, fallback, maxLen) {
-  const s = String(value == null ? '' : value)
-    .replace(/[\r\n\t]+/g, ' ')
-    .trim()
-    .slice(0, maxLen);
-  return s || fallback;
-}
-
 function normalizeDimension(dim) {
   const d = String(dim == null ? 'overworld' : dim).trim().toLowerCase();
   return VALID_DIMENSIONS.has(d) ? d : 'overworld';
@@ -189,23 +196,20 @@ function normalizeDimension(dim) {
 
 function normalizeGameMode(mode) {
   const m = String(mode == null ? 'survival' : mode).trim().toLowerCase().replace(/[\s-]+/g, '_');
-  return VALID_MODES.has(m) ? m : 'survival';
+  return VALID_GAME_MODES.has(m) ? m : 'survival';
 }
 
-function normalizeWorldMode(mode, fallbackGameMode) {
-  if (mode == null || String(mode).trim() === '') {
-    return fallbackGameMode || 'survival';
-  }
+function normalizeWorldMode(mode, fallback) {
+  if (mode == null || String(mode).trim() === '') return fallback || 'default';
   const m = String(mode).trim().toLowerCase().replace(/[\s-]+/g, '_').replace(/[^a-z0-9_]/g, '').slice(0, 32);
-  return m || fallbackGameMode || 'survival';
+  return m || fallback || 'default';
 }
 
-function normalizeSkinId(skin) {
-  if (typeof skin !== 'string') return 'steve';
-  const trimmed = skin.trim();
-  if (!trimmed) return 'steve';
-  if (/^data:/i.test(trimmed)) return 'custom';
-  return trimmed.toLowerCase().slice(0, 32) || 'steve';
+function normalizeVisibility(rawVis, isPublicFallback) {
+  const s = String(rawVis == null ? '' : rawVis).trim().toLowerCase();
+  if (VALID_VISIBILITIES.has(s)) return s;
+  if (isPublicFallback !== undefined) return Boolean(isPublicFallback) ? 'public' : 'private';
+  return 'public';
 }
 
 function normalizeMaxPlayers(raw) {
@@ -214,310 +218,58 @@ function normalizeMaxPlayers(raw) {
   return Math.min(MAX_ALLOWED_PLAYERS, Math.floor(n));
 }
 
-function makeSignalId(now) {
-  return `sig_${now}_${bytesToHex(randomBytes(6))}`;
+function normalizeSkinId(skin) {
+  if (typeof skin !== 'string') return 'steve';
+  const trimmed = skin.trim();
+  if (!trimmed) return 'steve';
+  if (/^data:image\/svg/i.test(trimmed)) return 'steve';
+  if (/^data:/i.test(trimmed)) return 'custom';
+  return trimmed.toLowerCase().slice(0, 32) || 'steve';
 }
 
-function nextRelayEventId(now) {
-  // Strictly monotonic ID (no random jitter that could reorder concurrent events)
-  const base = now * 1000;
-  lastRelayId = base > lastRelayId ? base : lastRelayId + 1;
-  return lastRelayId;
+function sanitizeSkinPayload(rawSkin, rawCosmetics) {
+  const skinId = normalizeSkinId(typeof rawSkin === 'string' ? rawSkin : (rawSkin && rawSkin.skin));
+  const out = { skin: skinId };
+  const cos = rawCosmetics && typeof rawCosmetics === 'object'
+    ? rawCosmetics
+    : (rawSkin && typeof rawSkin === 'object' && rawSkin.cosmetics && typeof rawSkin.cosmetics === 'object' ? rawSkin.cosmetics : null);
+  if (cos) {
+    const cleanCos = {};
+    const allowedKeys = ['cape', 'hat', 'wings', 'aura', 'trail', 'color', 'badge', 'title'];
+    for (const k of allowedKeys) {
+      if (Object.prototype.hasOwnProperty.call(cos, k) && (typeof cos[k] === 'string' || typeof cos[k] === 'number' || typeof cos[k] === 'boolean')) {
+        cleanCos[k] = typeof cos[k] === 'string' ? cos[k].slice(0, 48) : cos[k];
+      }
+    }
+    if (Object.keys(cleanCos).length > 0) out.cosmetics = cleanCos;
+  }
+  return out;
 }
 
-function clampFinite(val, min, max, fallback = 0) {
+function sanitizePlayerId(raw) {
+  if (typeof raw !== 'string') return '';
+  const clean = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  return clean.length >= 3 ? clean : '';
+}
+
+function generatePlayerId() {
+  return `p_${bytesToHex(randomBytes(6))}`;
+}
+
+function generateRoomToken() {
+  return `rt_${bytesToHex(randomBytes(32))}`;
+}
+
+function clampCoord(val, fallback) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
-  return n < min ? min : (n > max ? max : n);
+  return Math.max(-30000000, Math.min(30000000, n));
 }
 
-function round3(n) {
-  return Math.round(n * 1000) / 1000;
-}
-
-function round4(n) {
-  return Math.round(n * 10000) / 10000;
-}
-
-function sanitizePlayerState(raw, now) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const x = clampFinite(raw.x, -30000000, 30000000, NaN);
-  const y = clampFinite(raw.y, -256, 512, NaN);
-  const z = clampFinite(raw.z, -30000000, 30000000, NaN);
-  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
-
-  const armor = [0, 0, 0, 0];
-  if (Array.isArray(raw.a)) {
-    for (let i = 0; i < 4; i++) {
-      const aid = Number(raw.a[i]);
-      armor[i] = Number.isFinite(aid) && aid > 0 ? Math.min(4095, Math.floor(aid)) : 0;
-    }
-  }
-
-  return {
-    x: round3(x),
-    y: round3(y),
-    z: round3(z),
-    vx: round3(clampFinite(raw.vx, -60, 60, 0)),
-    vy: round3(clampFinite(raw.vy, -80, 80, 0)),
-    vz: round3(clampFinite(raw.vz, -60, 60, 0)),
-    yaw: round4(clampFinite(raw.yaw, -100, 100, 0)),
-    pitch: round4(clampFinite(raw.pitch, -3.2, 3.2, 0)),
-    dim: normalizeDimension(raw.dim || raw.dimension),
-    wp: round3(clampFinite(raw.wp, -1e6, 1e6, 0)),
-    sw: round3(clampFinite(raw.sw, 0, 1, 0)),
-    sn: raw.sn ? 1 : 0,
-    sp: raw.sp ? 1 : 0,
-    og: raw.og === 0 || raw.og === false ? 0 : 1,
-    gl: raw.gl ? 1 : 0,
-    fl: raw.fl ? 1 : 0,
-    iw: raw.iw ? 1 : 0,
-    h: Math.max(0, Math.min(4095, Math.floor(clampFinite(raw.h, 0, 4095, 0)))),
-    hg: raw.hg ? 1 : 0,
-    a: armor,
-    ag: Math.floor(clampFinite(raw.ag, 0, 15, 0)) & 15,
-    seq: Math.max(0, Math.floor(clampFinite(raw.seq, 0, 2147483647, 0))),
-    ts: Number.isFinite(Number(raw.ts)) ? Math.floor(Number(raw.ts)) : now,
-    updatedAt: now
-  };
-}
-
-function sanitizeCosmeticsObj(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const out = {};
-  const keys = Object.keys(raw);
-  const cap = Math.min(keys.length, 24);
-  for (let i = 0; i < cap; i++) {
-    const k = keys[i];
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    const v = raw[k];
-    if (typeof v === 'string') out[k.slice(0, 48)] = v.slice(0, 256);
-    else if (typeof v === 'number' && Number.isFinite(v)) out[k.slice(0, 48)] = v;
-    else if (typeof v === 'boolean') out[k.slice(0, 48)] = v;
-  }
-  const str = JSON.stringify(out);
-  return str.length <= 2048 ? out : null;
-}
-
-function ensureRoomWorldOnHost(players, hostId) {
-  let hostEntry = players.find((p) => p && (p.peerId === hostId || p.role === 'host')) || players[0];
-  if (!hostEntry) return null;
-  if (!hostEntry._roomWorld || typeof hostEntry._roomWorld !== 'object') {
-    hostEntry._roomWorld = {
-      dayTime: 0.14,
-      dayCount: 1,
-      weather: 'clear',
-      diffSeq: 0,
-      blockDiffs: []
-    };
-  }
-  if (!Array.isArray(hostEntry._roomWorld.blockDiffs)) {
-    hostEntry._roomWorld.blockDiffs = [];
-  }
-  if (!Number.isFinite(Number(hostEntry._roomWorld.diffSeq))) {
-    hostEntry._roomWorld.diffSeq = hostEntry._roomWorld.blockDiffs.length;
-  }
-  return hostEntry._roomWorld;
-}
-
-function recordRoomBlockDiff(players, hostId, rawBlock, peerId, now) {
-  if (!rawBlock || typeof rawBlock !== 'object') return null;
-  const x = Number(rawBlock.x);
-  const y = Number(rawBlock.y);
-  const z = Number(rawBlock.z);
-  const id = Number(rawBlock.id);
-  if (
-    !Number.isInteger(x) || Math.abs(x) > 30000000 ||
-    !Number.isInteger(y) || y < 0 || y >= 128 ||
-    !Number.isInteger(z) || Math.abs(z) > 30000000 ||
-    !Number.isInteger(id) || id < 0 || id > 255
-  ) {
-    return null;
-  }
-  const rw = ensureRoomWorldOnHost(players, hostId);
-  if (!rw) return null;
-  const dim = normalizeDimension(rawBlock.dim || rawBlock.dimension);
-  const meta = Number.isFinite(Number(rawBlock.meta)) ? (Math.floor(Number(rawBlock.meta)) & 255) : 0;
-  rw.diffSeq = (Number(rw.diffSeq) || 0) + 1;
-  const entry = {
-    seq: rw.diffSeq,
-    dim,
-    x,
-    y,
-    z,
-    id,
-    meta,
-    peerId: peerId || '',
-    ts: now
-  };
-  // Coalesce repeated edits at the same block coordinate so room diff stays compact
-  const existingIdx = rw.blockDiffs.findIndex(
-    (d) => d && d.dim === dim && d.x === x && d.y === y && d.z === z
-  );
-  if (existingIdx >= 0) {
-    rw.blockDiffs.splice(existingIdx, 1);
-  }
-  rw.blockDiffs.push(entry);
-  if (rw.blockDiffs.length > MAX_ROOM_BLOCK_DIFFS) {
-    rw.blockDiffs = rw.blockDiffs.slice(-MAX_ROOM_BLOCK_DIFFS);
-  }
-  return entry;
-}
-
-function updateRoomWorldMeta(players, hostId, worldMeta) {
-  if (!worldMeta || typeof worldMeta !== 'object') return false;
-  const rw = ensureRoomWorldOnHost(players, hostId);
-  if (!rw) return false;
-  let changed = false;
-  if (typeof worldMeta.dayTime === 'number' && Number.isFinite(worldMeta.dayTime)) {
-    rw.dayTime = ((worldMeta.dayTime % 1) + 1) % 1;
-    changed = true;
-  }
-  if (typeof worldMeta.dayCount === 'number' && Number.isFinite(worldMeta.dayCount) && worldMeta.dayCount >= 1) {
-    rw.dayCount = Math.min(1000000, Math.floor(worldMeta.dayCount));
-    changed = true;
-  }
-  if (worldMeta.weather === 'clear' || worldMeta.weather === 'rain' || worldMeta.weather === 'snow') {
-    rw.weather = worldMeta.weather;
-    changed = true;
-  }
-  return changed;
-}
-
-function extractRoomWorldState(row, players, includeDiffs) {
-  const hostEntry = players.find((p) => p && (p.peerId === row.host_id || p.role === 'host')) || null;
-  const rw = (hostEntry && hostEntry._roomWorld && typeof hostEntry._roomWorld === 'object')
-    ? hostEntry._roomWorld
-    : null;
-  const gameMode = row.game_mode || normalizeGameMode(row.world_mode);
-  const worldMode = row.world_mode || gameMode;
-  const out = {
-    seed: row.seed,
-    worldMode,
-    gameMode,
-    dimension: row.dimension || 'overworld',
-    dayTime: rw && typeof rw.dayTime === 'number' ? rw.dayTime : 0.14,
-    dayCount: rw && typeof rw.dayCount === 'number' ? rw.dayCount : 1,
-    weather: rw && typeof rw.weather === 'string' ? rw.weather : 'clear',
-    diffSeq: rw && Number.isFinite(Number(rw.diffSeq)) ? Number(rw.diffSeq) : 0
-  };
-  if (includeDiffs) {
-    out.blockDiffs = rw && Array.isArray(rw.blockDiffs) ? rw.blockDiffs : [];
-  }
-  return out;
-}
-
-function extractPlayerStates(players, excludePeerId) {
-  const out = [];
-  for (let i = 0; i < players.length; i++) {
-    const p = players[i];
-    if (!p || !p.peerId || p.peerId === excludePeerId) continue;
-    if (!p.state && !p.cosmetics) continue;
-    const item = {
-      peerId: p.peerId,
-      name: p.name,
-      skin: p.skin || 'steve',
-      role: p.role || 'guest',
-      dimension: p.dimension || 'overworld',
-      joinedAt: p.joinedAt
-    };
-    if (p.state) item.state = p.state;
-    if (p.cosmetics) item.cosmetics = p.cosmetics;
-    out.push(item);
-  }
-  return out;
-}
-
-function safeJsonParse(raw, fallback) {
-  if (raw == null) return fallback;
-  if (typeof raw !== 'string') return raw;
-  try {
-    return JSON.parse(raw);
-  } catch (_) {
-    return fallback;
-  }
-}
-
-function parsePlayersWithStats(rawJson, now) {
-  const parsed = safeJsonParse(rawJson, []);
-  if (!Array.isArray(parsed)) return { players: [], stalePruned: 0 };
-  const cutoff = now - PEER_STALE_MS;
-  const active = parsed.filter((p) => {
-    if (!p || typeof p.peerId !== 'string') return false;
-    if (p.role === 'host') return true;
-    const seen = typeof p.lastSeenAt === 'number' ? p.lastSeenAt : 0;
-    return seen >= cutoff;
-  });
-  return { players: active, stalePruned: Math.max(0, parsed.length - active.length) };
-}
-
-function parsePlayers(rawJson, now) {
-  return parsePlayersWithStats(rawJson, now).players;
-}
-
-function computePlayerCount(row, players, stalePruned) {
-  const stored = Number(row && row.player_count);
-  if (Number.isFinite(stored) && stored > 0) {
-    return Math.max(1, stored - stalePruned);
-  }
-  return Math.max(1, players.length);
-}
-
-function upsertPlayer(players, entry, now) {
-  const out = players.slice();
-  const idx = out.findIndex((p) => p.peerId === entry.peerId);
-  if (idx >= 0) {
-    const prev = out[idx];
-    const next = {
-      peerId: prev.peerId,
-      name: entry.name || prev.name,
-      skin: entry.skin || prev.skin || 'steve',
-      role: entry.role || prev.role || 'guest',
-      dimension: entry.dimension || prev.dimension || 'overworld',
-      joinedAt: prev.joinedAt || entry.joinedAt || now,
-      lastSeenAt: now,
-      tokenHash: entry.tokenHash || prev.tokenHash || ''
-    };
-    if (entry.state !== undefined) next.state = entry.state;
-    else if (prev.state) next.state = prev.state;
-    if (entry.cosmetics !== undefined) next.cosmetics = entry.cosmetics;
-    else if (prev.cosmetics) next.cosmetics = prev.cosmetics;
-    if (prev._roomWorld) next._roomWorld = prev._roomWorld;
-    out[idx] = next;
-  } else {
-    const created = {
-      peerId: entry.peerId,
-      name: entry.name || 'Player',
-      skin: entry.skin || 'steve',
-      role: entry.role || 'guest',
-      dimension: entry.dimension || 'overworld',
-      joinedAt: entry.joinedAt || now,
-      lastSeenAt: now,
-      tokenHash: entry.tokenHash || ''
-    };
-    if (entry.state) created.state = entry.state;
-    if (entry.cosmetics) created.cosmetics = entry.cosmetics;
-    out.push(created);
-  }
-  return out;
-}
-
-function sanitizePlayersList(players) {
-  return players.map((p) => ({
-    peerId: p.peerId,
-    name: p.name,
-    skin: p.skin,
-    role: p.role,
-    dimension: p.dimension || 'overworld',
-    joinedAt: p.joinedAt
-  }));
-}
-
-function normalizeVisibility(rawVis, isPublicFallback) {
-  const s = String(rawVis == null ? '' : rawVis).trim().toLowerCase();
-  if (VALID_VISIBILITIES.has(s)) return s;
-  if (isPublicFallback !== undefined) return Boolean(isPublicFallback) ? 'public' : 'private';
-  return 'public';
+function clampVel(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-100, Math.min(100, n));
 }
 
 function parseCookies(request) {
@@ -539,9 +291,7 @@ function parseCookies(request) {
 function extractSessionToken(request) {
   if (!request || !request.headers) return '';
   const auth = request.headers.get('Authorization') || request.headers.get('authorization') || '';
-  if (auth.toLowerCase().startsWith('bearer ')) {
-    return auth.slice(7).trim();
-  }
+  if (auth.toLowerCase().startsWith('bearer ')) return auth.slice(7).trim();
   const cookies = parseCookies(request);
   return cookies[SESSION_COOKIE_NAME] || '';
 }
@@ -563,241 +313,445 @@ async function resolveAuthenticatedUser(request, db, now) {
   }
 }
 
-async function isAcceptedMutualFriend(db, userA, userB) {
+async function areMutualFriends(db, userA, userB) {
+  if (!userA || !userB || userA === userB) return false;
   try {
-    const ab = await db.prepare(
+    const r1 = await db.prepare(
       'SELECT status FROM ov_friends WHERE user_id = ? AND friend_id = ?'
     ).bind(userA, userB).first();
-    if (!ab || (ab.status && ab.status !== 'accepted')) return false;
-    const ba = await db.prepare(
+    if (!r1 || (r1.status && r1.status !== 'accepted')) return false;
+    const r2 = await db.prepare(
       'SELECT status FROM ov_friends WHERE user_id = ? AND friend_id = ?'
     ).bind(userB, userA).first();
-    return Boolean(ba && (!ba.status || ba.status === 'accepted'));
+    return Boolean(r2 && (!r2.status || r2.status === 'accepted'));
   } catch (_) {
     return false;
   }
 }
 
-async function hasValidRoomInvite(db, userId, code, now) {
+async function hasRoomInvite(db, userId, code, now) {
+  if (!userId || !code) return false;
   try {
-    const inv = await db.prepare(
-      `SELECT id, status, expires_at
-       FROM ov_world_invites
-       WHERE to_user_id = ? AND join_type = 'room' AND join_target = ? AND expires_at > ?`
-    ).bind(userId, code, now).first();
-    return Boolean(inv && (inv.status === 'pending' || inv.status === 'accepted'));
+    const res = await db.prepare(
+      'SELECT id, join_target, room_code, status, expires_at FROM ov_world_invites WHERE to_user_id = ?'
+    ).bind(userId).all();
+    const rows = Array.isArray(res && res.results) ? res.results : (Array.isArray(res) ? res : []);
+    for (const inv of rows) {
+      if (!inv) continue;
+      const target = normalizeCode(inv.join_target || inv.room_code || '');
+      if (target !== code) continue;
+      if (inv.status === 'declined' || inv.status === 'expired') continue;
+      if (inv.expires_at && Number(inv.expires_at) < now) continue;
+      return true;
+    }
+    return false;
   } catch (_) {
     return false;
   }
-}
-
-async function checkRoomVisibilityAccess(db, row, request, now, peerId, players, rawToken) {
-  const vis = normalizeVisibility(row.visibility, Number(row.is_public) === 1);
-  if (vis !== 'friends' || !row.host_user_id) {
-    return { allowed: true, me: null };
-  }
-  if (peerId && rawToken) {
-    const authedPeer = await verifyPeerToken(players, peerId, rawToken);
-    if (authedPeer) return { allowed: true, me: null };
-  }
-  const me = await resolveAuthenticatedUser(request, db, now);
-  if (!me) {
-    return {
-      allowed: false,
-      me: null,
-      status: 403,
-      error: 'This room is Friends Only. Sign in as a friend of the host or accept an invite to join.'
-    };
-  }
-  if (me.id === row.host_user_id) {
-    return { allowed: true, me };
-  }
-  if (await isAcceptedMutualFriend(db, me.id, row.host_user_id)) {
-    return { allowed: true, me };
-  }
-  if (await hasValidRoomInvite(db, me.id, row.code, now)) {
-    return { allowed: true, me };
-  }
-  return {
-    allowed: false,
-    me,
-    status: 403,
-    error: 'This room is Friends Only. Add the host as a friend or accept an invite to join.'
-  };
 }
 
 async function ensureSchema(db) {
   if (initializedDbs.has(db)) return;
+
   await db.prepare(
     `CREATE TABLE IF NOT EXISTS ov_rooms (
       code VARCHAR(8) NOT NULL,
-      host_id VARCHAR(64) NOT NULL,
-      host_name VARCHAR(64) NOT NULL,
-      seed VARCHAR(64) NOT NULL,
-      world_mode VARCHAR(32) NOT NULL DEFAULT 'survival',
+      owner_user_id VARCHAR(64) NOT NULL DEFAULT '',
+      host_id VARCHAR(64) NOT NULL DEFAULT '',
+      host_name VARCHAR(64) NOT NULL DEFAULT 'Host',
+      host_user_id VARCHAR(64) NOT NULL DEFAULT '',
+      host_token_hash VARCHAR(128) NOT NULL DEFAULT '',
+      visibility VARCHAR(16) NOT NULL DEFAULT 'public',
+      is_public TINYINT NOT NULL DEFAULT 1,
+      seed_int INT NOT NULL DEFAULT 1337,
+      seed VARCHAR(64) NOT NULL DEFAULT '1337',
+      world_mode VARCHAR(32) NOT NULL DEFAULT 'default',
       game_mode VARCHAR(32) NOT NULL DEFAULT 'survival',
       dimension VARCHAR(32) NOT NULL DEFAULT 'overworld',
       world_name VARCHAR(96) NOT NULL DEFAULT 'OpenVoxel World',
-      is_public TINYINT NOT NULL DEFAULT 0,
+      world_options_json LONGTEXT NOT NULL,
+      spawn_x DOUBLE NOT NULL DEFAULT 0,
+      spawn_y DOUBLE NOT NULL DEFAULT 72,
+      spawn_z DOUBLE NOT NULL DEFAULT 0,
+      world_fingerprint VARCHAR(64) NOT NULL DEFAULT '',
+      world_time DOUBLE NOT NULL DEFAULT 0.14,
+      day_count INT NOT NULL DEFAULT 1,
+      weather VARCHAR(16) NOT NULL DEFAULT 'clear',
+      seq BIGINT NOT NULL DEFAULT 0,
+      status VARCHAR(16) NOT NULL DEFAULT 'open',
       player_count INT NOT NULL DEFAULT 1,
       max_players INT NOT NULL DEFAULT 8,
       players_json LONGTEXT NOT NULL,
       created_at BIGINT NOT NULL,
       updated_at BIGINT NOT NULL,
-      visibility VARCHAR(16) NOT NULL DEFAULT 'public',
-      host_user_id VARCHAR(64) NOT NULL DEFAULT '',
       PRIMARY KEY (code),
       INDEX idx_ov_rooms_updated (updated_at),
       INDEX idx_ov_rooms_public (is_public, updated_at),
-      INDEX idx_ov_rooms_visibility (visibility, updated_at)
+      INDEX idx_ov_rooms_visibility (visibility, updated_at),
+      INDEX idx_ov_rooms_owner (owner_user_id, status, updated_at)
     )`
   ).run();
 
-  try {
-    await db.prepare("ALTER TABLE ov_rooms ADD COLUMN visibility VARCHAR(16) NOT NULL DEFAULT 'public'").run();
-  } catch (_) {}
-  try {
-    await db.prepare("ALTER TABLE ov_rooms ADD COLUMN host_user_id VARCHAR(64) NOT NULL DEFAULT ''").run();
-  } catch (_) {}
+  const migrations = [
+    "ALTER TABLE ov_rooms ADD COLUMN owner_user_id VARCHAR(64) NOT NULL DEFAULT ''",
+    "ALTER TABLE ov_rooms ADD COLUMN host_user_id VARCHAR(64) NOT NULL DEFAULT ''",
+    "ALTER TABLE ov_rooms ADD COLUMN host_token_hash VARCHAR(128) NOT NULL DEFAULT ''",
+    "ALTER TABLE ov_rooms ADD COLUMN visibility VARCHAR(16) NOT NULL DEFAULT 'public'",
+    'ALTER TABLE ov_rooms ADD COLUMN seed_int INT NOT NULL DEFAULT 1337',
+    'ALTER TABLE ov_rooms ADD COLUMN world_options_json LONGTEXT',
+    'ALTER TABLE ov_rooms ADD COLUMN spawn_x DOUBLE NOT NULL DEFAULT 0',
+    'ALTER TABLE ov_rooms ADD COLUMN spawn_y DOUBLE NOT NULL DEFAULT 72',
+    'ALTER TABLE ov_rooms ADD COLUMN spawn_z DOUBLE NOT NULL DEFAULT 0',
+    "ALTER TABLE ov_rooms ADD COLUMN world_fingerprint VARCHAR(64) NOT NULL DEFAULT ''",
+    'ALTER TABLE ov_rooms ADD COLUMN world_time DOUBLE NOT NULL DEFAULT 0.14',
+    'ALTER TABLE ov_rooms ADD COLUMN day_count INT NOT NULL DEFAULT 1',
+    "ALTER TABLE ov_rooms ADD COLUMN weather VARCHAR(16) NOT NULL DEFAULT 'clear'",
+    'ALTER TABLE ov_rooms ADD COLUMN seq BIGINT NOT NULL DEFAULT 0',
+    "ALTER TABLE ov_rooms ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'open'"
+  ];
+  for (const sql of migrations) {
+    try { await db.prepare(sql).run(); } catch (_) {}
+  }
 
   await db.prepare(
-    `CREATE TABLE IF NOT EXISTS ov_signals (
-      id VARCHAR(64) NOT NULL,
+    `CREATE TABLE IF NOT EXISTS ov_room_players (
       room_code VARCHAR(8) NOT NULL,
-      from_peer VARCHAR(64) NOT NULL,
-      to_peer VARCHAR(64) NOT NULL,
-      sig_type VARCHAR(24) NOT NULL,
-      payload LONGTEXT NOT NULL,
-      created_at BIGINT NOT NULL,
-      PRIMARY KEY (id),
-      INDEX idx_ov_signals_target (room_code, to_peer, created_at),
-      INDEX idx_ov_signals_created (created_at)
+      player_id VARCHAR(64) NOT NULL,
+      user_id VARCHAR(64) NOT NULL DEFAULT '',
+      token_hash VARCHAR(128) NOT NULL DEFAULT '',
+      name VARCHAR(64) NOT NULL,
+      dimension VARCHAR(32) NOT NULL DEFAULT 'overworld',
+      x DOUBLE NOT NULL DEFAULT 0,
+      y DOUBLE NOT NULL DEFAULT 72,
+      z DOUBLE NOT NULL DEFAULT 0,
+      yaw DOUBLE NOT NULL DEFAULT 0,
+      pitch DOUBLE NOT NULL DEFAULT 0,
+      vx DOUBLE NOT NULL DEFAULT 0,
+      vy DOUBLE NOT NULL DEFAULT 0,
+      vz DOUBLE NOT NULL DEFAULT 0,
+      anim VARCHAR(32) NOT NULL DEFAULT 'idle',
+      held_item VARCHAR(64) NOT NULL DEFAULT '',
+      swinging TINYINT NOT NULL DEFAULT 0,
+      sneaking TINYINT NOT NULL DEFAULT 0,
+      skin_json LONGTEXT NOT NULL,
+      joined_at BIGINT NOT NULL,
+      last_seen BIGINT NOT NULL,
+      PRIMARY KEY (room_code, player_id),
+      INDEX idx_ov_room_players_room_seen (room_code, last_seen),
+      INDEX idx_ov_room_players_user (room_code, user_id)
     )`
   ).run();
 
   await db.prepare(
-    `CREATE TABLE IF NOT EXISTS ov_relay_events (
-      id BIGINT NOT NULL,
+    `CREATE TABLE IF NOT EXISTS ov_room_blocks (
       room_code VARCHAR(8) NOT NULL,
-      from_peer VARCHAR(64) NOT NULL,
-      to_peer VARCHAR(64) NOT NULL DEFAULT '',
-      evt_type VARCHAR(32) NOT NULL,
-      payload LONGTEXT NOT NULL,
+      dim VARCHAR(16) NOT NULL DEFAULT 'overworld',
+      x INT NOT NULL,
+      y INT NOT NULL,
+      z INT NOT NULL,
+      block_id INT NOT NULL,
+      meta INT NOT NULL DEFAULT 0,
+      seq BIGINT NOT NULL,
+      updated_by VARCHAR(64) NOT NULL DEFAULT '',
+      updated_at BIGINT NOT NULL,
+      PRIMARY KEY (room_code, dim, x, y, z),
+      INDEX idx_ov_room_blocks_seq (room_code, seq)
+    )`
+  ).run();
+
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS ov_room_events (
+      id BIGINT NOT NULL AUTO_INCREMENT,
+      room_code VARCHAR(8) NOT NULL,
+      seq BIGINT NOT NULL,
+      type VARCHAR(32) NOT NULL,
+      sender_id VARCHAR(64) NOT NULL DEFAULT '',
+      sender_name VARCHAR(64) NOT NULL DEFAULT '',
+      target_id VARCHAR(64) NOT NULL DEFAULT '',
+      payload_json LONGTEXT NOT NULL,
       created_at BIGINT NOT NULL,
       PRIMARY KEY (id),
-      INDEX idx_ov_relay_room_id (room_code, id),
-      INDEX idx_ov_relay_created (created_at)
+      INDEX idx_ov_room_events_room_seq (room_code, seq)
     )`
   ).run();
 
   initializedDbs.add(db);
 }
 
-async function cleanupExpired(db, now) {
-  const roomCutoff = now - ROOM_TTL_MS;
-  const signalCutoff = now - SIGNAL_TTL_MS;
-  const relayCutoff = now - RELAY_TTL_MS;
-
-  await db.prepare('DELETE FROM ov_rooms WHERE updated_at < ?').bind(roomCutoff).run();
-  await db.prepare('DELETE FROM ov_signals WHERE created_at < ?').bind(signalCutoff).run();
-  await db.prepare('DELETE FROM ov_relay_events WHERE created_at < ?').bind(relayCutoff).run();
-}
-
-async function loadActiveRoom(db, code, now) {
-  const row = await db.prepare(
-    `SELECT code, host_id, host_name, seed, world_mode, game_mode, dimension, world_name, is_public, player_count, max_players, players_json, created_at, updated_at, visibility, host_user_id
-     FROM ov_rooms
-     WHERE code = ?`
-  ).bind(code).first();
-
-  if (!row) return null;
-  if (Number(row.updated_at) < now - ROOM_TTL_MS) {
-    await db.prepare('DELETE FROM ov_rooms WHERE code = ?').bind(code).run();
-    await db.prepare('DELETE FROM ov_signals WHERE room_code = ?').bind(code).run();
-    await db.prepare('DELETE FROM ov_relay_events WHERE room_code = ?').bind(code).run();
-    return null;
+function parseSkinJson(raw) {
+  if (typeof raw === 'string' && raw) {
+    try {
+      const p = JSON.parse(raw);
+      if (p && typeof p === 'object') return p;
+    } catch (_) {}
   }
-  return row;
+  return { skin: 'steve' };
 }
 
-function serializeRoom(row, players, explicitCount) {
-  const maxPlayers = normalizeMaxPlayers(row.max_players);
-  const gameMode = row.game_mode || normalizeGameMode(row.world_mode);
-  const worldMode = row.world_mode || gameMode;
-  const visibility = normalizeVisibility(row.visibility, Number(row.is_public) === 1);
-  const playerCount = explicitCount !== undefined ? explicitCount : players.length;
+function parseWorldOptionsJson(raw, worldMode) {
+  if (typeof raw === 'string' && raw) {
+    try {
+      const p = JSON.parse(raw);
+      if (p && typeof p === 'object' && !Array.isArray(p)) return p;
+    } catch (_) {}
+  }
+  return { worldType: worldMode || 'default' };
+}
+
+function formatPlayerRow(p, hostId) {
+  const skinObj = parseSkinJson(p.skin_json);
   return {
-    code: row.code,
-    seed: row.seed,
-    worldMode,
-    gameMode,
-    dimension: row.dimension,
-    worldName: row.world_name,
-    hostId: row.host_id,
-    hostName: row.host_name,
-    visibility,
-    isPublic: visibility === 'public',
-    playerCount,
-    maxPlayers,
-    players: sanitizePlayersList(players),
-    createdAt: Number(row.created_at),
-    updatedAt: Number(row.updated_at)
+    playerId: p.player_id,
+    peerId: p.player_id,
+    userId: p.user_id || '',
+    name: p.name,
+    role: p.player_id === hostId ? 'host' : 'guest',
+    dimension: p.dimension || 'overworld',
+    skin: skinObj.skin || 'steve',
+    cosmetics: skinObj.cosmetics || null,
+    x: Number(p.x) || 0,
+    y: Number(p.y) || 72,
+    z: Number(p.z) || 0,
+    yaw: Number(p.yaw) || 0,
+    pitch: Number(p.pitch) || 0,
+    vx: Number(p.vx) || 0,
+    vy: Number(p.vy) || 0,
+    vz: Number(p.vz) || 0,
+    anim: p.anim || 'idle',
+    heldItem: p.held_item || '',
+    swinging: Boolean(Number(p.swinging)),
+    sneaking: Boolean(Number(p.sneaking)),
+    joinedAt: Number(p.joined_at) || 0,
+    lastSeen: Number(p.last_seen) || 0
   };
 }
 
-async function performGuestLeave(db, row, code, peerId, now) {
-  const currentPlayers = parsePlayers(row.players_json, now);
-  const departing = currentPlayers.find((p) => p.peerId === peerId) || null;
-  const remaining = currentPlayers.filter((p) => p.peerId !== peerId);
+function formatRoomObject(row, activePlayers, isOwner) {
+  const seedInt = row.seed_int !== undefined && row.seed_int !== null
+    ? (Number(row.seed_int) | 0)
+    : normalizeSeedInt(row.seed);
+  const worldMode = normalizeWorldMode(row.world_mode, 'default');
+  const gameMode = normalizeGameMode(row.game_mode || row.world_mode);
+  const visibility = normalizeVisibility(row.visibility, Number(row.is_public) === 1);
+  const maxPlayers = normalizeMaxPlayers(row.max_players);
+  const worldOptions = parseWorldOptionsJson(row.world_options_json, worldMode);
+  const status = row.status === 'closed' ? 'closed' : 'open';
+  const ownerUserId = row.owner_user_id || row.host_user_id || '';
 
-  await db.prepare(
-    'UPDATE ov_rooms SET player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
-  ).bind(remaining.length, JSON.stringify(remaining), now, code).run();
-
-  await db.prepare(
-    'DELETE FROM ov_signals WHERE room_code = ? AND to_peer = ?'
-  ).bind(code, peerId).run();
-
-  const leaveSigId = makeSignalId(now);
-  await db.prepare(
-    `INSERT INTO ov_signals (id, room_code, from_peer, to_peer, sig_type, payload, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).bind(
-    leaveSigId,
-    code,
-    peerId,
-    row.host_id,
-    'peer_leave',
-    JSON.stringify({ peerId, name: departing ? departing.name : 'Player' }),
-    now
-  ).run();
-
-  const leaveRelayId = nextRelayEventId(now);
-  await db.prepare(
-    `INSERT INTO ov_relay_events (id, room_code, from_peer, to_peer, evt_type, payload, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).bind(
-    leaveRelayId,
-    code,
-    peerId,
-    '',
-    'leave',
-    JSON.stringify({
-      type: 'leave',
-      from: peerId,
-      name: departing ? departing.name : 'Player',
-      role: 'guest'
-    }),
-    now
-  ).run();
-
-  return { departing, remaining };
+  return {
+    code: row.code,
+    ownerUserId,
+    hostId: row.host_id || '',
+    hostName: row.host_name || 'Host',
+    seedInt,
+    seed: String(seedInt),
+    worldMode,
+    gameMode,
+    dimension: normalizeDimension(row.dimension),
+    worldName: row.world_name || 'OpenVoxel World',
+    name: row.world_name || 'OpenVoxel World',
+    worldOptions,
+    spawn: {
+      x: Number.isFinite(Number(row.spawn_x)) ? Number(row.spawn_x) : 0,
+      y: Number.isFinite(Number(row.spawn_y)) ? Number(row.spawn_y) : 72,
+      z: Number.isFinite(Number(row.spawn_z)) ? Number(row.spawn_z) : 0
+    },
+    worldFingerprint: row.world_fingerprint || '',
+    worldTime: Number.isFinite(Number(row.world_time)) ? Number(row.world_time) : 0.14,
+    dayTime: Number.isFinite(Number(row.world_time)) ? Number(row.world_time) : 0.14,
+    dayCount: Number.isFinite(Number(row.day_count)) ? Number(row.day_count) : 1,
+    weather: row.weather || 'clear',
+    seq: Number(row.seq) || 0,
+    status,
+    visibility,
+    isPublic: visibility === 'public',
+    isOwner: Boolean(isOwner),
+    playerCount: activePlayers.length,
+    maxPlayers,
+    createdAt: Number(row.created_at) || 0,
+    updatedAt: Number(row.updated_at) || 0
+  };
 }
 
-async function closeRoomAndCleanup(db, code) {
-  await db.prepare('DELETE FROM ov_rooms WHERE code = ?').bind(code).run();
-  await db.prepare('DELETE FROM ov_signals WHERE room_code = ?').bind(code).run();
-  await db.prepare('DELETE FROM ov_relay_events WHERE room_code = ?').bind(code).run();
+function formatEventRow(ev) {
+  let payload = {};
+  if (typeof ev.payload_json === 'string' && ev.payload_json) {
+    try { payload = JSON.parse(ev.payload_json); } catch (_) { payload = {}; }
+  }
+  return {
+    id: Number(ev.id) || 0,
+    seq: Number(ev.seq) || 0,
+    type: ev.type,
+    senderId: ev.sender_id || '',
+    senderName: ev.sender_name || '',
+    targetId: ev.target_id || '',
+    payload,
+    createdAt: Number(ev.created_at) || 0
+  };
+}
+
+async function fetchRoom(db, code) {
+  return await db.prepare(
+    `SELECT code, owner_user_id, host_id, host_name, host_user_id, host_token_hash,
+            visibility, is_public, seed_int, seed, world_mode, game_mode, dimension,
+            world_name, world_options_json, spawn_x, spawn_y, spawn_z, world_fingerprint,
+            world_time, day_count, weather, seq, status, player_count, max_players,
+            players_json, created_at, updated_at
+     FROM ov_rooms WHERE code = ?`
+  ).bind(code).first();
+}
+
+async function fetchActivePlayersRaw(db, code, now) {
+  const cutoff = now - PLAYER_STALE_MS;
+  try {
+    await db.prepare(
+      'DELETE FROM ov_room_players WHERE room_code = ? AND last_seen < ?'
+    ).bind(code, cutoff).run();
+  } catch (_) {}
+  const res = await db.prepare(
+    `SELECT room_code, player_id, user_id, token_hash, name, dimension,
+            x, y, z, yaw, pitch, vx, vy, vz, anim, held_item, swinging, sneaking,
+            skin_json, joined_at, last_seen
+     FROM ov_room_players WHERE room_code = ? ORDER BY joined_at ASC`
+  ).bind(code).all();
+  return Array.isArray(res && res.results) ? res.results : (Array.isArray(res) ? res : []);
+}
+
+async function appendEvent(db, code, seq, type, senderId, senderName, payload, now, targetId = '') {
+  await db.prepare(
+    `INSERT INTO ov_room_events (room_code, seq, type, sender_id, sender_name, target_id, payload_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    code,
+    seq,
+    type,
+    senderId || '',
+    senderName || '',
+    targetId || '',
+    JSON.stringify(payload || {}),
+    now
+  ).run();
+}
+
+async function pruneOldEvents(db, code, currentSeq) {
+  // Keep latest MAX_EVENTS_KEPT_PER_ROOM events per room via sequence window
+  const cutoffSeq = Math.max(0, currentSeq - MAX_EVENTS_KEPT_PER_ROOM * 3);
+  if (cutoffSeq > 0) {
+    try {
+      await db.prepare(
+        'DELETE FROM ov_room_events WHERE room_code = ? AND seq < ?'
+      ).bind(code, cutoffSeq).run();
+    } catch (_) {}
+  }
+}
+
+async function ensureHostConsistency(db, row, pRows, seqRef, now) {
+  let hostId = row.host_id || '';
+  let hostName = row.host_name || 'Host';
+  let hostUserId = row.host_user_id || '';
+  let migrated = false;
+
+  if (pRows.length > 0) {
+    const stillActive = pRows.some((p) => p.player_id === hostId);
+    if (!stillActive) {
+      hostId = pRows[0].player_id;
+      hostName = pRows[0].name || 'Host';
+      hostUserId = pRows[0].user_id || '';
+      migrated = true;
+      seqRef.val += 1;
+      await appendEvent(db, row.code, seqRef.val, 'host_migrated', hostId, hostName, {
+        newHostId: hostId,
+        newHostName: hostName
+      }, now);
+    }
+  } else if (hostId) {
+    hostId = '';
+    migrated = true;
+  }
+
+  row.host_id = hostId;
+  row.host_name = hostName;
+  row.host_user_id = hostUserId;
+  return migrated;
+}
+
+async function checkIsOwner(row, me, providedToken) {
+  const ownerUid = row.owner_user_id || row.host_user_id || '';
+  if (me && ownerUid && String(me.id) === String(ownerUid)) {
+    return true;
+  }
+  if (providedToken && row.host_token_hash) {
+    const h = await sha256Hex(providedToken);
+    if (constantTimeEqual(h, row.host_token_hash)) return true;
+  }
+  return false;
+}
+
+async function checkRoomAccess(db, row, me, isOwner, activePlayersRaw, now) {
+  if (isOwner) return { allowed: true };
+  const visibility = normalizeVisibility(row.visibility, Number(row.is_public) === 1);
+  if (visibility === 'public' || visibility === 'private') {
+    // Public: anyone; Private: anyone who knows the exact room code
+    return { allowed: true };
+  }
+  // Friends-only room
+  if (!me) {
+    return { allowed: false, status: 403, error: 'Sign in required to join a Friends-Only room.' };
+  }
+  if (activePlayersRaw.some((p) => p.user_id && String(p.user_id) === String(me.id))) {
+    return { allowed: true };
+  }
+  const ownerUid = row.owner_user_id || row.host_user_id || '';
+  if (ownerUid && await areMutualFriends(db, me.id, ownerUid)) {
+    return { allowed: true };
+  }
+  if (await hasRoomInvite(db, me.id, row.code, now)) {
+    return { allowed: true };
+  }
+  return { allowed: false, status: 403, error: 'This room is Friends Only. Become friends with the host or receive an invite to join.' };
+}
+
+async function handleCloseRoom(request, db, row, me, providedToken, body, now) {
+  const pRows = await fetchActivePlayersRaw(db, row.code, now);
+  const isOwner = await checkIsOwner(row, me, providedToken);
+
+  // Also allow current active host with valid token if room is unauthenticated (no owner_user_id)
+  let canClose = isOwner;
+  if (!canClose && !row.owner_user_id && providedToken && row.host_id) {
+    const hostRow = pRows.find((p) => p.player_id === row.host_id);
+    if (hostRow && hostRow.token_hash) {
+      const h = await sha256Hex(providedToken);
+      if (constantTimeEqual(h, hostRow.token_hash)) canClose = true;
+    }
+  }
+
+  if (!canClose) {
+    return jsonResponse(request, { ok: false, error: 'Only the room owner can close this room.' }, 403);
+  }
+
+  const nextSeq = (Number(row.seq) || 0) + 1;
+  await appendEvent(db, row.code, nextSeq, 'room_closed', (body && (body.playerId || body.peerId)) || row.host_id || '', (me && me.username) || row.host_name || 'Host', {
+    reason: 'owner_closed'
+  }, now);
+
+  await db.prepare(
+    "UPDATE ov_rooms SET status = 'closed', seq = ?, player_count = 0, players_json = '[]', updated_at = ? WHERE code = ?"
+  ).bind(nextSeq, now, row.code).run();
+
+  await db.prepare('DELETE FROM ov_room_players WHERE room_code = ?').bind(row.code).run();
+
+  try {
+    await db.prepare("UPDATE ov_users SET current_room = '' WHERE current_room = ?").bind(row.code).run();
+  } catch (_) {}
+
+  return jsonResponse(request, {
+    ok: true,
+    version: 2,
+    closed: true,
+    code: row.code,
+    seq: nextSeq,
+    serverTime: now
+  });
 }
 
 export async function OPTIONS(request) {
@@ -809,160 +763,74 @@ export async function GET(request, context) {
   if (!db) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
-
   const code = extractRoomCode(request, context);
-  if (!code) {
+  if (!code || code.length < 3) {
     return jsonResponse(request, { ok: false, error: 'Invalid room code' }, 400);
   }
 
-  const now = Date.now();
   try {
+    const now = Date.now();
     await ensureSchema(db);
-    await cleanupExpired(db, now);
-
-    const row = await loadActiveRoom(db, code, now);
-    if (!row) {
-      return jsonResponse(request, { ok: false, error: 'Room not found or expired', code }, 404);
+    const row = await fetchRoom(db, code);
+    if (!row || Number(row.updated_at) < now - ROOM_TTL_MS) {
+      return jsonResponse(request, { ok: false, error: 'Room not found or expired' }, 404);
     }
 
     const url = new URL(request.url);
-    const peerId = cleanString(url.searchParams.get('peerId'), '', 64);
-    const sinceRaw = Number(url.searchParams.get('since') || 0);
-    const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : 0;
-    const consumeSignals = url.searchParams.get('consume') !== '0';
-    const rawToken = extractRoomToken(request, null, url);
+    const providedToken = extractRoomToken(request, null, url);
+    const me = await resolveAuthenticatedUser(request, db, now);
+    const pRows = await fetchActivePlayersRaw(db, code, now);
+    const seqRef = { val: Number(row.seq) || 0 };
+    const migrated = await ensureHostConsistency(db, row, pRows, seqRef, now);
+    if (migrated) {
+      row.seq = seqRef.val;
+      await db.prepare(
+        'UPDATE ov_rooms SET host_id = ?, host_name = ?, host_user_id = ?, seq = ?, player_count = ? WHERE code = ?'
+      ).bind(row.host_id, row.host_name, row.host_user_id, row.seq, pRows.length, code).run();
+    }
 
-    const { players, stalePruned } = parsePlayersWithStats(row.players_json, now);
-    const effectiveCount = computePlayerCount(row, players, stalePruned);
-
-    const access = await checkRoomVisibilityAccess(db, row, request, now, peerId, players, rawToken);
+    const isOwner = await checkIsOwner(row, me, providedToken);
+    const access = await checkRoomAccess(db, row, me, isOwner, pRows, now);
     if (!access.allowed) {
-      return jsonResponse(request, {
-        ok: false,
-        code,
-        visibility: 'friends',
-        error: access.error
-      }, access.status || 403);
+      return jsonResponse(request, { ok: false, error: access.error }, access.status || 403);
     }
 
-    // If peerId is provided, verify its room token before reading/consuming signals or relay events
-    const signals = [];
-    const relayEvents = [];
-    let latestEventId = since >= 1e14 ? since : 0;
-    let playerStates = null;
-    let worldState = null;
+    const players = pRows.map((p) => formatPlayerRow(p, row.host_id));
+    const room = formatRoomObject(row, players, isOwner);
+    const canJoin = room.status === 'open' && (isOwner || players.length < room.maxPlayers);
 
-    if (peerId) {
-      const authed = await verifyPeerToken(players, peerId, rawToken);
-      if (!authed) {
-        return jsonResponse(request, {
-          ok: false,
-          error: 'Valid room token required to poll signals or relay events',
-          code
-        }, 401);
-      }
-
-      // Keep active pollers alive so background tabs / relay guests are never stale-pruned
-      const peerIdx = players.findIndex((p) => p && p.peerId === peerId);
-      if (peerIdx >= 0 && (now - (Number(players[peerIdx].lastSeenAt) || 0) > 15000)) {
-        players[peerIdx].lastSeenAt = now;
-        await db.prepare(
-          'UPDATE ov_rooms SET player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
-        ).bind(players.length, JSON.stringify(players), now, code).run();
-      }
-
-      const sigRes = await db.prepare(
-        `SELECT id, from_peer, to_peer, sig_type, payload, created_at
-         FROM ov_signals
-         WHERE room_code = ? AND to_peer = ?
-         ORDER BY created_at ASC
-         LIMIT 64`
-      ).bind(code, peerId).all();
-
-      const sigRows = Array.isArray(sigRes && sigRes.results) ? sigRes.results : (Array.isArray(sigRes) ? sigRes : []);
-      for (const s of sigRows) {
-        signals.push({
-          id: s.id,
-          fromPeerId: s.from_peer,
-          toPeerId: s.to_peer,
-          type: s.sig_type,
-          payload: safeJsonParse(s.payload, null),
-          createdAt: Number(s.created_at)
-        });
-        if (consumeSignals) {
-          await db.prepare('DELETE FROM ov_signals WHERE id = ?').bind(s.id).run();
-        }
-      }
-
-      let relayRes;
-      if (since > 0 && since < 1e14) {
-        relayRes = await db.prepare(
-          `SELECT id, from_peer, to_peer, evt_type, payload, created_at
-           FROM ov_relay_events
-           WHERE room_code = ? AND created_at > ?
-           ORDER BY id ASC
-           LIMIT 100`
-        ).bind(code, since).all();
-      } else if (since >= 1e14) {
-        relayRes = await db.prepare(
-          `SELECT id, from_peer, to_peer, evt_type, payload, created_at
-           FROM ov_relay_events
-           WHERE room_code = ? AND id > ?
-           ORDER BY id ASC
-           LIMIT 100`
-        ).bind(code, since).all();
-      } else {
-        relayRes = await db.prepare(
-          `SELECT id, from_peer, to_peer, evt_type, payload, created_at
-           FROM ov_relay_events
-           WHERE room_code = ?
-           ORDER BY id ASC
-           LIMIT 100`
-        ).bind(code).all();
-      }
-
-      const relayRows = Array.isArray(relayRes && relayRes.results)
-        ? relayRes.results
-        : (Array.isArray(relayRes) ? relayRes : []);
-
-      for (const r of relayRows) {
-        const idNum = Number(r.id);
-        if (idNum > latestEventId) latestEventId = idNum;
-        if (r.from_peer === peerId) continue;
-        if (r.to_peer && r.to_peer !== peerId) continue;
-        relayEvents.push({
-          id: idNum,
-          fromPeerId: r.from_peer,
-          toPeerId: r.to_peer || '',
-          type: r.evt_type,
-          payload: safeJsonParse(r.payload, null),
-          createdAt: Number(r.created_at)
-        });
-      }
-
-      const includeDiffs = url.searchParams.get('includeDiffs') === '1' || since === 0;
-      playerStates = extractPlayerStates(players, peerId);
-      worldState = extractRoomWorldState(row, players, includeDiffs);
-    }
-
-    const roomMeta = serializeRoom(row, players, effectiveCount);
-    const resp = {
+    return jsonResponse(request, {
       ok: true,
-      ...roomMeta,
-      signals,
-      relayEvents,
-      latestEventId,
+      version: 2,
+      code: room.code,
+      hostId: room.hostId,
+      hostName: room.hostName,
+      seedInt: room.seedInt,
+      seed: room.seed,
+      worldMode: room.worldMode,
+      gameMode: room.gameMode,
+      dimension: room.dimension,
+      worldName: room.worldName,
+      visibility: room.visibility,
+      isPublic: room.isPublic,
+      worldFingerprint: room.worldFingerprint,
+      spawn: room.spawn,
+      worldTime: room.worldTime,
+      dayCount: room.dayCount,
+      weather: room.weather,
+      seq: room.seq,
+      status: room.status,
+      playerCount: room.playerCount,
+      maxPlayers: room.maxPlayers,
+      isOwner,
+      canJoin,
+      room,
+      players,
       serverTime: now
-    };
-    if (playerStates) resp.playerStates = playerStates;
-    if (worldState) resp.worldState = worldState;
-    return jsonResponse(request, resp);
+    });
   } catch (err) {
     console.error('[api/rooms/:code GET]', err && err.message ? err.message : err);
-    return jsonResponse(request, {
-      ok: false,
-      error: 'Internal server error'
-    }, 500);
+    return jsonResponse(request, { ok: false, error: 'Internal server error' }, 500);
   }
 }
 
@@ -974,9 +842,8 @@ export async function POST(request, context) {
   if (!db) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
-
   const code = extractRoomCode(request, context);
-  if (!code) {
+  if (!code || code.length < 3) {
     return jsonResponse(request, { ok: false, error: 'Invalid room code' }, 400);
   }
 
@@ -985,550 +852,591 @@ export async function POST(request, context) {
     return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
   }
 
-  let body;
+  let body = {};
   try {
-    const text = await request.text();
-    if (text && text.length > MAX_BODY_BYTES) {
+    const rawText = await request.text();
+    if (rawText && rawText.length > MAX_BODY_BYTES) {
       return jsonResponse(request, { ok: false, error: 'Request payload too large' }, 413);
     }
-    body = text && text.trim() ? JSON.parse(text) : null;
+    body = rawText ? JSON.parse(rawText) : {};
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
+    }
   } catch (_) {
     return jsonResponse(request, { ok: false, error: 'Invalid JSON request body' }, 400);
   }
 
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return jsonResponse(request, { ok: false, error: 'Request body must be a JSON object' }, 400);
-  }
-
-  const action = cleanString(body.action, '', 24).toLowerCase();
-  if (!action) {
-    return jsonResponse(request, { ok: false, error: 'Missing action field' }, 400);
-  }
-
-  const url = new URL(request.url);
-  const rawToken = extractRoomToken(request, body, url);
-  const now = Date.now();
   try {
+    const now = Date.now();
     await ensureSchema(db);
-    await cleanupExpired(db, now);
+    const row = await fetchRoom(db, code);
+    if (!row || Number(row.updated_at) < now - ROOM_TTL_MS) {
+      return jsonResponse(request, { ok: false, error: 'Room not found or expired' }, 404);
+    }
 
-    const row = await loadActiveRoom(db, code, now);
-    if (!row) {
-      return jsonResponse(request, { ok: false, error: 'Room not found or expired', code }, 404);
+    const url = new URL(request.url);
+    const action = String(body.action || 'sync').trim().toLowerCase();
+    const providedToken = extractRoomToken(request, body, url);
+    const me = await resolveAuthenticatedUser(request, db, now);
+    const isOwner = await checkIsOwner(row, me, providedToken);
+
+    // -------------------------------------------------------------------------
+    // ACTION: CLOSE
+    // -------------------------------------------------------------------------
+    if (action === 'close') {
+      return await handleCloseRoom(request, db, row, me, providedToken, body, now);
     }
 
     // -------------------------------------------------------------------------
-    // Action: join — guest registers and receives a secret peerToken
+    // ACTION: JOIN
     // -------------------------------------------------------------------------
     if (action === 'join') {
-      const peerId = cleanString(body.peerId || body.fromPeerId, '', 64);
-      if (!peerId) {
-        return jsonResponse(request, { ok: false, error: 'join requires peerId' }, 400);
+      if (row.status === 'closed') {
+        return jsonResponse(request, {
+          ok: false,
+          code: 'ROOM_CLOSED',
+          error: 'This room was closed by the host.'
+        }, 410);
       }
-      const name = cleanString(body.name || body.playerName, 'Player', 48);
-      const skin = normalizeSkinId(body.skin);
-      const dimension = normalizeDimension(body.dimension || row.dimension);
-      const maxPlayers = normalizeMaxPlayers(row.max_players);
 
-      const currentPlayers = parsePlayers(row.players_json, now);
-      const existingEntry = currentPlayers.find((p) => p.peerId === peerId) || null;
-
-      // Enforce Friends Only visibility on join (host, accepted mutual friends, or invited players)
-      const access = await checkRoomVisibilityAccess(db, row, request, now, peerId, currentPlayers, rawToken);
+      let pRows = await fetchActivePlayersRaw(db, code, now);
+      const access = await checkRoomAccess(db, row, me, isOwner, pRows, now);
       if (!access.allowed) {
-        return jsonResponse(request, {
-          ok: false,
-          code,
-          visibility: 'friends',
-          error: access.error
-        }, access.status || 403);
+        return jsonResponse(request, { ok: false, error: access.error }, access.status || 403);
       }
 
-      // Prevent hijacking the host or an already-connected peerId
-      if (peerId === row.host_id) {
-        const isValidHost = await verifyPeerToken(currentPlayers, row.host_id, rawToken);
-        if (!isValidHost) {
-          return jsonResponse(request, { ok: false, error: 'Cannot join with the host peerId without host token' }, 403);
-        }
-      } else if (existingEntry) {
-        const isSamePeer = await verifyPeerToken(currentPlayers, peerId, rawToken);
-        if (!isSamePeer) {
-          return jsonResponse(request, { ok: false, error: 'Peer ID is already in use in this room' }, 409);
-        }
+      const requestedPlayerId = sanitizePlayerId(body.playerId || body.peerId);
+      const playerId = requestedPlayerId || generatePlayerId();
+      const playerName = cleanString(body.name || body.playerName || (me && me.username), 'Player', 32);
+      const skinPayload = sanitizeSkinPayload(body.skin, body.cosmetics);
+      const dimension = normalizeDimension(body.dimension || row.dimension);
+      const userId = me ? String(me.id) : '';
+
+      // Automatically clear any stale or duplicate player rows for this user_id or player_id!
+      if (userId) {
+        await db.prepare(
+          'DELETE FROM ov_room_players WHERE room_code = ? AND user_id = ?'
+        ).bind(code, userId).run();
+        pRows = pRows.filter((p) => String(p.user_id || '') !== userId);
+      }
+      await db.prepare(
+        'DELETE FROM ov_room_players WHERE room_code = ? AND player_id = ?'
+      ).bind(code, playerId).run();
+      pRows = pRows.filter((p) => p.player_id !== playerId);
+
+      const maxPlayers = normalizeMaxPlayers(row.max_players);
+      if (!isOwner && pRows.length >= maxPlayers) {
+        return jsonResponse(request, { ok: false, error: 'Room is full' }, 409);
       }
 
-      if (!existingEntry && currentPlayers.length >= maxPlayers) {
-        return jsonResponse(request, {
-          ok: false,
-          error: 'Room is full',
-          full: true,
-          code,
-          playerCount: currentPlayers.length,
-          maxPlayers
-        }, 409);
-      }
-
-      const role = peerId === row.host_id ? 'host' : 'guest';
-      let issuedToken = rawToken;
-      let tokenHash = existingEntry ? existingEntry.tokenHash : '';
-      if (!existingEntry) {
-        issuedToken = generateRoomToken();
-        tokenHash = await sha256Hex(issuedToken);
-      }
-
-      const updatedPlayers = upsertPlayer(currentPlayers, {
-        peerId,
-        name,
-        skin,
-        role,
-        dimension,
-        joinedAt: now,
-        tokenHash
-      }, now);
+      const roomToken = generateRoomToken();
+      const tokenHash = await sha256Hex(roomToken);
+      const spawnX = Number.isFinite(Number(row.spawn_x)) ? Number(row.spawn_x) : 0;
+      const spawnY = Number.isFinite(Number(row.spawn_y)) ? Number(row.spawn_y) : 72;
+      const spawnZ = Number.isFinite(Number(row.spawn_z)) ? Number(row.spawn_z) : 0;
 
       await db.prepare(
-        'UPDATE ov_rooms SET player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
-      ).bind(updatedPlayers.length, JSON.stringify(updatedPlayers), now, code).run();
+        `INSERT INTO ov_room_players (
+          room_code, player_id, user_id, token_hash, name, dimension,
+          x, y, z, yaw, pitch, vx, vy, vz, anim, held_item, swinging, sneaking,
+          skin_json, joined_at, last_seen
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+          user_id = VALUES(user_id), token_hash = VALUES(token_hash), name = VALUES(name),
+          dimension = VALUES(dimension), x = VALUES(x), y = VALUES(y), z = VALUES(z),
+          skin_json = VALUES(skin_json), joined_at = VALUES(joined_at), last_seen = VALUES(last_seen)`
+      ).bind(
+        code, playerId, userId, tokenHash, playerName, dimension,
+        spawnX, spawnY, spawnZ, 0, 0, 0, 0, 0,
+        'idle', '', 0, 0, JSON.stringify(skinPayload), now, now
+      ).run();
 
-      const authedJoiner = access.me || await resolveAuthenticatedUser(request, db, now);
-      if (authedJoiner) {
+      // Re-read active players
+      const freshPlayersRaw = await fetchActivePlayersRaw(db, code, now);
+      let nextSeq = (Number(row.seq) || 0) + 1;
+
+      // Host promotion / owner reclamation:
+      // - If owner rejoins, owner reclaims display/time-tick host cleanly
+      // - If no current active host exists (room was empty or old host timed out), promote joiner
+      const activeHostExists = freshPlayersRaw.some((p) => p.player_id === row.host_id);
+      if (isOwner || !activeHostExists) {
+        row.host_id = playerId;
+        row.host_name = playerName;
+        if (userId) row.host_user_id = userId;
+      }
+
+      await appendEvent(db, code, nextSeq, 'join', playerId, playerName, {
+        playerId,
+        name: playerName,
+        skin: skinPayload.skin,
+        isOwner,
+        isHost: row.host_id === playerId
+      }, now);
+      await pruneOldEvents(db, code, nextSeq);
+
+      const players = freshPlayersRaw.map((p) => formatPlayerRow(p, row.host_id));
+      row.seq = nextSeq;
+      row.player_count = players.length;
+      row.updated_at = now;
+
+      await db.prepare(
+        'UPDATE ov_rooms SET host_id = ?, host_name = ?, host_user_id = ?, seq = ?, player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
+      ).bind(
+        row.host_id,
+        row.host_name,
+        row.host_user_id || '',
+        nextSeq,
+        players.length,
+        JSON.stringify(players.map((p) => ({ peerId: p.playerId, name: p.name, skin: p.skin, role: p.role, dimension: p.dimension, joinedAt: p.joinedAt }))),
+        now,
+        code
+      ).run();
+
+      if (me) {
         try {
-          await db.prepare('UPDATE ov_users SET last_seen_at = ?, current_room = ? WHERE id = ?')
-            .bind(now, code, authedJoiner.id).run();
+          await db.prepare('UPDATE ov_users SET current_room = ? WHERE id = ?').bind(code, me.id).run();
         } catch (_) {}
       }
 
-      // Notify host via signaling table so host automatically opens an RTCPeerConnection offer
-      let joinSignalId = null;
-      if (peerId !== row.host_id) {
-        joinSignalId = makeSignalId(now);
-        const signalPayload = JSON.stringify({
-          peerId,
-          name,
-          skin,
-          dimension,
-          joinedAt: now
-        });
-        await db.prepare(
-          `INSERT INTO ov_signals (id, room_code, from_peer, to_peer, sig_type, payload, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        ).bind(joinSignalId, code, peerId, row.host_id, 'peer_join', signalPayload, now).run();
-      }
+      // Fetch authoritative block ledger (first page up to 5000 blocks)
+      const bRes = await db.prepare(
+        `SELECT dim, x, y, z, block_id, meta, seq FROM ov_room_blocks WHERE room_code = ? ORDER BY seq ASC LIMIT ${BLOCKS_PAGE_LIMIT + 1}`
+      ).bind(code).all();
+      const bRows = Array.isArray(bRes && bRes.results) ? bRes.results : (Array.isArray(bRes) ? bRes : []);
+      const hasMoreBlocks = bRows.length > BLOCKS_PAGE_LIMIT;
+      const sliceBlocks = hasMoreBlocks ? bRows.slice(0, BLOCKS_PAGE_LIMIT) : bRows;
+      const blocks = sliceBlocks.map((b) => ({
+        dim: b.dim || 'overworld',
+        x: Number(b.x),
+        y: Number(b.y),
+        z: Number(b.z),
+        id: Number(b.block_id),
+        meta: Number(b.meta) || 0,
+        seq: Number(b.seq) || 0
+      }));
+      const nextBlockSeq = hasMoreBlocks && blocks.length > 0 ? blocks[blocks.length - 1].seq : 0;
 
-      const roomMeta = serializeRoom(row, updatedPlayers);
+      // Fetch recent events (latest 50)
+      const eRes = await db.prepare(
+        'SELECT id, seq, type, sender_id, sender_name, target_id, payload_json, created_at FROM ov_room_events WHERE room_code = ? ORDER BY seq DESC LIMIT 50'
+      ).bind(code).all();
+      const eRows = (Array.isArray(eRes && eRes.results) ? eRes.results : (Array.isArray(eRes) ? eRes : [])).reverse();
+      const events = eRows
+        .filter((ev) => !ev.target_id || ev.target_id === playerId || ev.sender_id === playerId)
+        .map(formatEventRow);
+
+      const room = formatRoomObject(row, players, isOwner);
+      const isHost = row.host_id === playerId;
+
       return jsonResponse(request, {
         ok: true,
-        action: 'join',
-        peerToken: issuedToken,
-        signalId: joinSignalId,
-        ...roomMeta,
-        worldState: extractRoomWorldState(row, updatedPlayers, true),
-        playerStates: extractPlayerStates(updatedPlayers, peerId),
+        version: 2,
+        code,
+        playerId,
+        peerId: playerId,
+        roomToken,
+        peerToken: roomToken,
+        isHost,
+        isOwner,
+        seq: nextSeq,
+        visibility: room.visibility,
+        seedInt: room.seedInt,
+        seed: room.seed,
+        worldMode: room.worldMode,
+        gameMode: room.gameMode,
+        worldName: room.worldName,
+        dimension: room.dimension,
+        room,
+        players,
+        blocks,
+        hasMoreBlocks,
+        nextBlockSeq,
+        events,
         serverTime: now
       });
     }
 
     // -------------------------------------------------------------------------
-    // Action: signal — store WebRTC offer/answer/ice signaling payload
+    // ACTION: BLOCKS_PAGE (Pagination for worlds with >5,000 modified blocks)
     // -------------------------------------------------------------------------
-    if (action === 'signal') {
-      const fromPeerId = cleanString(body.fromPeerId || body.peerId, '', 64);
-      const toPeerId = cleanString(body.toPeerId, '', 64);
-      const sigType = cleanString(body.type || body.sigType, '', 24).toLowerCase();
-
-      if (!fromPeerId || !toPeerId || !sigType) {
-        return jsonResponse(request, { ok: false, error: 'signal requires fromPeerId, toPeerId, and type' }, 400);
-      }
-      if (!VALID_SIGNAL_TYPES.has(sigType)) {
-        return jsonResponse(request, { ok: false, error: `Unsupported signal type: ${sigType}` }, 400);
-      }
-
-      const currentPlayers = parsePlayers(row.players_json, now);
-      const authed = await verifyPeerToken(currentPlayers, fromPeerId, rawToken);
-      if (!authed) {
-        return jsonResponse(request, { ok: false, error: 'Valid room token required to send signals' }, 403);
-      }
-
-      const payloadStr = JSON.stringify(body.payload !== undefined ? body.payload : null);
-      if (payloadStr.length > MAX_SIGNAL_PAYLOAD_BYTES) {
-        return jsonResponse(request, { ok: false, error: 'Signal payload exceeds size limit' }, 413);
-      }
-
-      const id = makeSignalId(now);
-      await db.prepare(
-        `INSERT INTO ov_signals (id, room_code, from_peer, to_peer, sig_type, payload, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).bind(id, code, fromPeerId, toPeerId, sigType, payloadStr, now).run();
-
-      const senderIdx = currentPlayers.findIndex((p) => p && p.peerId === fromPeerId);
-      if (senderIdx >= 0) {
-        currentPlayers[senderIdx].lastSeenAt = now;
-        await db.prepare(
-          'UPDATE ov_rooms SET player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
-        ).bind(currentPlayers.length, JSON.stringify(currentPlayers), now, code).run();
-      } else {
-        await db.prepare('UPDATE ov_rooms SET updated_at = ? WHERE code = ?').bind(now, code).run();
-      }
-
+    if (action === 'blocks_page') {
+      const afterSeq = Math.max(0, Math.floor(Number(body.afterSeq) || 0));
+      const bRes = await db.prepare(
+        `SELECT dim, x, y, z, block_id, meta, seq FROM ov_room_blocks WHERE room_code = ? AND seq > ? ORDER BY seq ASC LIMIT ${BLOCKS_PAGE_LIMIT + 1}`
+      ).bind(code, afterSeq).all();
+      const bRows = Array.isArray(bRes && bRes.results) ? bRes.results : (Array.isArray(bRes) ? bRes : []);
+      const hasMoreBlocks = bRows.length > BLOCKS_PAGE_LIMIT;
+      const sliceBlocks = hasMoreBlocks ? bRows.slice(0, BLOCKS_PAGE_LIMIT) : bRows;
+      const blocks = sliceBlocks.map((b) => ({
+        dim: b.dim || 'overworld',
+        x: Number(b.x),
+        y: Number(b.y),
+        z: Number(b.z),
+        id: Number(b.block_id),
+        meta: Number(b.meta) || 0,
+        seq: Number(b.seq) || 0
+      }));
+      const nextBlockSeq = hasMoreBlocks && blocks.length > 0 ? blocks[blocks.length - 1].seq : 0;
       return jsonResponse(request, {
         ok: true,
-        action: 'signal',
-        id,
+        version: 2,
         code,
-        fromPeerId,
-        toPeerId,
-        type: sigType,
+        blocks,
+        hasMoreBlocks,
+        nextBlockSeq,
         serverTime: now
       });
     }
 
     // -------------------------------------------------------------------------
-    // Action: relay / sync — 1-RTT live state + reliable event relay + diff sync
-    // -------------------------------------------------------------------------
-    if (action === 'relay' || action === 'sync') {
-      const fromPeerId = cleanString(body.fromPeerId || body.peerId, '', 64);
-      if (!fromPeerId) {
-        return jsonResponse(request, { ok: false, error: `${action} requires fromPeerId` }, 400);
-      }
-
-      const currentPlayers = parsePlayers(row.players_json, now);
-      const authed = await verifyPeerToken(currentPlayers, fromPeerId, rawToken);
-      if (!authed) {
-        return jsonResponse(request, { ok: false, error: 'Valid room token required to relay events' }, 403);
-      }
-
-      let playersDirty = false;
-      const senderIdx = currentPlayers.findIndex((p) => p && p.peerId === fromPeerId);
-      if (senderIdx >= 0) {
-        currentPlayers[senderIdx].lastSeenAt = now;
-        playersDirty = true;
-        if (body.state && typeof body.state === 'object') {
-          const cleanState = sanitizePlayerState(body.state, now);
-          if (cleanState) {
-            currentPlayers[senderIdx].state = cleanState;
-            currentPlayers[senderIdx].dimension = cleanState.dim;
-          }
-        }
-        if (body.cosmetics && typeof body.cosmetics === 'object') {
-          const cleanCos = sanitizeCosmeticsObj(body.cosmetics);
-          if (cleanCos) currentPlayers[senderIdx].cosmetics = cleanCos;
-        }
-        if (body.skin) {
-          currentPlayers[senderIdx].skin = normalizeSkinId(body.skin);
-        }
-      }
-
-      const isHostSender = fromPeerId === row.host_id;
-      if (isHostSender && body.worldMeta && typeof body.worldMeta === 'object') {
-        if (updateRoomWorldMeta(currentPlayers, row.host_id, body.worldMeta)) {
-          playersDirty = true;
-        }
-      }
-      if (isHostSender && Array.isArray(body.blockDiffs)) {
-        const cap = Math.min(body.blockDiffs.length, 64);
-        for (let i = 0; i < cap; i++) {
-          if (recordRoomBlockDiff(currentPlayers, row.host_id, body.blockDiffs[i], fromPeerId, now)) {
-            playersDirty = true;
-          }
-        }
-      }
-
-      let incoming = [];
-      if (Array.isArray(body.events)) {
-        incoming = body.events.slice(0, MAX_RELAY_BATCH);
-      } else if (body.type || body.eventType || body.payload !== undefined) {
-        incoming = [{
-          type: body.type || body.eventType || 'event',
-          toPeerId: body.toPeerId || '',
-          payload: body.payload !== undefined ? body.payload : null
-        }];
-      }
-
-      const ids = [];
-      let latestEventId = 0;
-
-      for (const item of incoming) {
-        if (!item || typeof item !== 'object') continue;
-        const evtType = cleanString(item.type || item.eventType, 'event', 32);
-        const toPeer = cleanString(item.toPeerId || item.to, '', 64);
-        const payloadObj = item.payload !== undefined ? item.payload : null;
-        const payloadStr = JSON.stringify(payloadObj);
-        if (payloadStr.length > MAX_RELAY_EVENT_BYTES) {
-          continue;
-        }
-
-        // Mirror live state, cosmetics, and block diffs into room snapshot for instant catch-up
-        if (payloadObj && typeof payloadObj === 'object') {
-          const innerType = payloadObj.type || evtType;
-          if (innerType === 'block') {
-            if (recordRoomBlockDiff(currentPlayers, row.host_id, payloadObj, fromPeerId, now)) {
-              playersDirty = true;
-            }
-          } else if (innerType === 'state' && senderIdx >= 0) {
-            const cleanState = sanitizePlayerState(payloadObj, now);
-            if (cleanState) {
-              currentPlayers[senderIdx].state = cleanState;
-              currentPlayers[senderIdx].dimension = cleanState.dim;
-              playersDirty = true;
-            }
-          } else if (innerType === 'cosmetics' && senderIdx >= 0 && payloadObj.cosmetics) {
-            const cleanCos = sanitizeCosmeticsObj(payloadObj.cosmetics);
-            if (cleanCos) {
-              currentPlayers[senderIdx].cosmetics = cleanCos;
-              playersDirty = true;
-            }
-          } else if (innerType === 'world_time' && isHostSender) {
-            if (updateRoomWorldMeta(currentPlayers, row.host_id, payloadObj)) {
-              playersDirty = true;
-            }
-          }
-        }
-
-        const eventId = nextRelayEventId(now);
-        await db.prepare(
-          `INSERT INTO ov_relay_events (id, room_code, from_peer, to_peer, evt_type, payload, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        ).bind(eventId, code, fromPeerId, toPeer, evtType, payloadStr, now).run();
-        ids.push(eventId);
-        if (eventId > latestEventId) latestEventId = eventId;
-      }
-
-      if (playersDirty) {
-        await db.prepare(
-          'UPDATE ov_rooms SET player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
-        ).bind(currentPlayers.length, JSON.stringify(currentPlayers), now, code).run();
-      } else {
-        await db.prepare('UPDATE ov_rooms SET updated_at = ? WHERE code = ?').bind(now, code).run();
-      }
-
-      const wantUpdates = action === 'sync' || body.since !== undefined || body.includeUpdates === true;
-      const resp = {
-        ok: true,
-        action,
-        code,
-        ids,
-        count: ids.length,
-        relayed: ids.length,
-        latestEventId,
-        serverTime: now
-      };
-
-      if (wantUpdates) {
-        const sinceRaw = Number(body.since || 0);
-        const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : 0;
-        let readLatestId = Math.max(latestEventId, since >= 1e14 ? since : 0);
-        let relayRes;
-        if (since > 0 && since < 1e14) {
-          relayRes = await db.prepare(
-            `SELECT id, from_peer, to_peer, evt_type, payload, created_at
-             FROM ov_relay_events
-             WHERE room_code = ? AND created_at > ?
-             ORDER BY id ASC
-             LIMIT 100`
-          ).bind(code, since).all();
-        } else if (since >= 1e14) {
-          relayRes = await db.prepare(
-            `SELECT id, from_peer, to_peer, evt_type, payload, created_at
-             FROM ov_relay_events
-             WHERE room_code = ? AND id > ?
-             ORDER BY id ASC
-             LIMIT 100`
-          ).bind(code, since).all();
-        } else {
-          relayRes = await db.prepare(
-            `SELECT id, from_peer, to_peer, evt_type, payload, created_at
-             FROM ov_relay_events
-             WHERE room_code = ?
-             ORDER BY id ASC
-             LIMIT 100`
-          ).bind(code).all();
-        }
-
-        const relayRows = Array.isArray(relayRes && relayRes.results)
-          ? relayRes.results
-          : (Array.isArray(relayRes) ? relayRes : []);
-        const relayEvents = [];
-        for (const r of relayRows) {
-          const idNum = Number(r.id);
-          if (idNum > readLatestId) readLatestId = idNum;
-          if (r.from_peer === fromPeerId) continue;
-          if (r.to_peer && r.to_peer !== fromPeerId) continue;
-          relayEvents.push({
-            id: idNum,
-            fromPeerId: r.from_peer,
-            toPeerId: r.to_peer || '',
-            type: r.evt_type,
-            payload: safeJsonParse(r.payload, null),
-            createdAt: Number(r.created_at)
-          });
-        }
-
-        const signals = [];
-        if (body.includeSignals) {
-          const sigRes = await db.prepare(
-            `SELECT id, from_peer, to_peer, sig_type, payload, created_at
-             FROM ov_signals
-             WHERE room_code = ? AND to_peer = ?
-             ORDER BY created_at ASC
-             LIMIT 64`
-          ).bind(code, fromPeerId).all();
-          const sigRows = Array.isArray(sigRes && sigRes.results) ? sigRes.results : (Array.isArray(sigRes) ? sigRes : []);
-          for (const s of sigRows) {
-            signals.push({
-              id: s.id,
-              fromPeerId: s.from_peer,
-              toPeerId: s.to_peer,
-              type: s.sig_type,
-              payload: safeJsonParse(s.payload, null),
-              createdAt: Number(s.created_at)
-            });
-            await db.prepare('DELETE FROM ov_signals WHERE id = ?').bind(s.id).run();
-          }
-        }
-
-        resp.latestEventId = readLatestId;
-        resp.players = sanitizePlayersList(currentPlayers);
-        resp.playerCount = currentPlayers.length;
-        resp.playerStates = extractPlayerStates(currentPlayers, fromPeerId);
-        resp.worldState = extractRoomWorldState(row, currentPlayers, Boolean(body.includeDiffs));
-        resp.relayEvents = relayEvents;
-        if (body.includeSignals) resp.signals = signals;
-      }
-
-      return jsonResponse(request, resp);
-    }
-
-    // -------------------------------------------------------------------------
-    // Action: leave — guest departs or host closes room
+    // ACTION: LEAVE (Never closes room; migrates host cleanly if needed)
     // -------------------------------------------------------------------------
     if (action === 'leave') {
-      const peerId = cleanString(body.peerId || body.fromPeerId || body.hostId, '', 64);
-      if (!peerId) {
-        return jsonResponse(request, { ok: false, error: 'leave requires peerId' }, 400);
+      const playerId = sanitizePlayerId(body.playerId || body.peerId);
+      const pRowsBefore = await fetchActivePlayersRaw(db, code, now);
+      const callerRow = pRowsBefore.find((p) => p.player_id === playerId)
+        || (me ? pRowsBefore.find((p) => p.user_id && String(p.user_id) === String(me.id)) : null);
+
+      if (callerRow && callerRow.token_hash) {
+        let leaveAuthed = false;
+        if (providedToken) {
+          const h = await sha256Hex(providedToken);
+          if (constantTimeEqual(h, callerRow.token_hash)) leaveAuthed = true;
+        }
+        if (!leaveAuthed && me && callerRow.user_id && String(callerRow.user_id) === String(me.id)) {
+          leaveAuthed = true;
+        }
+        if (!leaveAuthed) {
+          return jsonResponse(request, { ok: false, error: 'Invalid or missing room token' }, 403);
+        }
       }
 
-      const currentPlayers = parsePlayers(row.players_json, now);
+      const targetId = callerRow ? callerRow.player_id : playerId;
+      const targetName = callerRow ? callerRow.name : cleanString(body.name, 'Player', 32);
 
-      if (peerId === row.host_id) {
-        const isHost = await verifyPeerToken(currentPlayers, row.host_id, rawToken);
-        if (!isHost) {
-          return jsonResponse(request, { ok: false, error: 'Only the authenticated host can close this room' }, 403);
-        }
-        await closeRoomAndCleanup(db, code);
+      if (targetId) {
+        await db.prepare(
+          'DELETE FROM ov_room_players WHERE room_code = ? AND player_id = ?'
+        ).bind(code, targetId).run();
+      }
+      if (me) {
+        try {
+          await db.prepare("UPDATE ov_users SET current_room = '' WHERE id = ? AND current_room = ?").bind(me.id, code).run();
+        } catch (_) {}
+      }
+
+      const remainingRaw = await fetchActivePlayersRaw(db, code, now);
+      const seqRef = { val: (Number(row.seq) || 0) + 1 };
+
+      if (targetId) {
+        await appendEvent(db, code, seqRef.val, 'leave', targetId, targetName, {
+          playerId: targetId,
+          name: targetName
+        }, now);
+      }
+
+      // Immediately migrate host_id to earliest-joined remaining player while keeping owner_user_id intact!
+      await ensureHostConsistency(db, row, remainingRaw, seqRef, now);
+      await pruneOldEvents(db, code, seqRef.val);
+
+      const remainingPlayers = remainingRaw.map((p) => formatPlayerRow(p, row.host_id));
+      await db.prepare(
+        'UPDATE ov_rooms SET host_id = ?, host_name = ?, host_user_id = ?, seq = ?, player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
+      ).bind(
+        row.host_id,
+        row.host_name,
+        row.host_user_id || '',
+        seqRef.val,
+        remainingPlayers.length,
+        JSON.stringify(remainingPlayers.map((p) => ({ peerId: p.playerId, name: p.name, skin: p.skin, role: p.role, dimension: p.dimension, joinedAt: p.joinedAt }))),
+        now,
+        code
+      ).run();
+
+      return jsonResponse(request, {
+        ok: true,
+        version: 2,
+        left: true,
+        closed: false,
+        code,
+        playerCount: remainingPlayers.length,
+        newHostId: row.host_id,
+        newHostName: row.host_name,
+        seq: seqRef.val,
+        serverTime: now
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // ACTION: SYNC (Unified 1-RTT Realtime Sync Tick)
+    // -------------------------------------------------------------------------
+    if (action === 'sync') {
+      const playerId = sanitizePlayerId(body.playerId || body.peerId);
+      if (!playerId) {
+        return jsonResponse(request, { ok: false, error: 'Missing playerId' }, 400);
+      }
+
+      // Room closed notification path — let polling clients exit gracefully!
+      if (row.status === 'closed') {
+        const closedRoom = formatRoomObject(row, [], isOwner);
         return jsonResponse(request, {
           ok: true,
-          action: 'leave',
+          version: 2,
           closed: true,
-          hostLeft: true,
-          code,
+          status: 'closed',
+          seq: Number(row.seq) || 0,
+          room: closedRoom,
+          players: [],
+          blockEdits: [],
+          events: [{
+            seq: Number(row.seq) || 0,
+            type: 'room_closed',
+            senderId: '',
+            senderName: row.host_name || 'Host',
+            payload: { reason: 'owner_closed' },
+            createdAt: Number(row.updated_at) || now
+          }],
+          isHost: false,
+          isOwner,
           serverTime: now
         });
       }
 
-      const isSelf = await verifyPeerToken(currentPlayers, peerId, rawToken);
-      const isHost = !isSelf && await verifyPeerToken(currentPlayers, row.host_id, rawToken);
-      if (!isSelf && !isHost) {
-        return jsonResponse(request, { ok: false, error: 'Valid room token required to leave or remove a peer' }, 403);
-      }
+      const pRowsInitial = await fetchActivePlayersRaw(db, code, now);
+      let callerRow = pRowsInitial.find((p) => p.player_id === playerId);
 
-      const { departing, remaining } = await performGuestLeave(db, row, code, peerId, now);
-      return jsonResponse(request, {
-        ok: true,
-        action: 'leave',
-        closed: false,
-        removed: Boolean(departing),
-        peerId,
-        playerCount: remaining.length,
-        maxPlayers: normalizeMaxPlayers(row.max_players),
-        players: sanitizePlayersList(remaining),
-        code,
-        serverTime: now
-      });
-    }
-
-    // -------------------------------------------------------------------------
-    // Action: heartbeat — keep room and peer alive
-    // -------------------------------------------------------------------------
-    if (action === 'heartbeat') {
-      const peerId = cleanString(body.peerId || body.fromPeerId, '', 64);
-      if (!peerId) {
-        return jsonResponse(request, { ok: false, error: 'heartbeat requires peerId' }, 400);
-      }
-
-      const maxPlayers = normalizeMaxPlayers(row.max_players);
-      let players = parsePlayers(row.players_json, now);
-
-      const authed = await verifyPeerToken(players, peerId, rawToken);
-      if (!authed) {
-        return jsonResponse(request, { ok: false, error: 'Valid room token required for heartbeat' }, 403);
-      }
-
-      const existing = players.find((p) => p.peerId === peerId);
-      const cleanState = body.state && typeof body.state === 'object' ? sanitizePlayerState(body.state, now) : undefined;
-      const cleanCos = body.cosmetics && typeof body.cosmetics === 'object' ? sanitizeCosmeticsObj(body.cosmetics) : undefined;
-      players = upsertPlayer(players, {
-        peerId,
-        name: body.name ? cleanString(body.name, existing ? existing.name : 'Player', 48) : (existing ? existing.name : 'Player'),
-        skin: body.skin ? normalizeSkinId(body.skin) : (existing ? existing.skin : 'steve'),
-        role: peerId === row.host_id ? 'host' : 'guest',
-        dimension: body.dimension ? normalizeDimension(body.dimension) : (cleanState ? cleanState.dim : (existing ? existing.dimension : row.dimension)),
-        state: cleanState,
-        cosmetics: cleanCos
-      }, now);
-
-      const isHost = peerId === row.host_id;
-      if (isHost && body.worldMeta && typeof body.worldMeta === 'object') {
-        updateRoomWorldMeta(players, row.host_id, body.worldMeta);
-      }
-      if (isHost && Array.isArray(body.blockDiffs)) {
-        const cap = Math.min(body.blockDiffs.length, 64);
-        for (let i = 0; i < cap; i++) {
-          recordRoomBlockDiff(players, row.host_id, body.blockDiffs[i], peerId, now);
+      // Verify caller identity via roomToken or authenticated user_id
+      if (callerRow) {
+        let authed = false;
+        if (providedToken && callerRow.token_hash) {
+          const h = await sha256Hex(providedToken);
+          if (constantTimeEqual(h, callerRow.token_hash)) authed = true;
         }
+        if (!authed && me && callerRow.user_id && String(callerRow.user_id) === String(me.id)) {
+          authed = true;
+        }
+        if (!authed) {
+          return jsonResponse(request, { ok: false, error: 'Invalid or missing room token' }, 403);
+        }
+      } else {
+        // Player row expired briefly (e.g. background tab sleep >25s) — seamlessly re-attach if authorized!
+        const access = await checkRoomAccess(db, row, me, isOwner, pRowsInitial, now);
+        if (!access.allowed || (!providedToken && !me)) {
+          return jsonResponse(request, { ok: false, code: 'REJOIN_REQUIRED', error: 'Player session expired; please rejoin.' }, 401);
+        }
+        const newHash = providedToken ? await sha256Hex(providedToken) : '';
+        const fallbackName = cleanString(body.name || (me && me.username), 'Player', 32);
+        const fallbackSkin = sanitizeSkinPayload(body.skin, body.cosmetics);
+        await db.prepare(
+          `INSERT INTO ov_room_players (
+            room_code, player_id, user_id, token_hash, name, dimension,
+            x, y, z, yaw, pitch, vx, vy, vz, anim, held_item, swinging, sneaking,
+            skin_json, joined_at, last_seen
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE last_seen = VALUES(last_seen), token_hash = VALUES(token_hash)`
+        ).bind(
+          code, playerId, me ? String(me.id) : '', newHash, fallbackName,
+          normalizeDimension(body.dimension || row.dimension),
+          Number(row.spawn_x) || 0, Number(row.spawn_y) || 72, Number(row.spawn_z) || 0,
+          0, 0, 0, 0, 0, 'idle', '', 0, 0, JSON.stringify(fallbackSkin), now, now
+        ).run();
+        callerRow = {
+          room_code: code,
+          player_id: playerId,
+          user_id: me ? String(me.id) : '',
+          token_hash: newHash,
+          name: fallbackName,
+          dimension: normalizeDimension(body.dimension || row.dimension),
+          x: Number(row.spawn_x) || 0,
+          y: Number(row.spawn_y) || 72,
+          z: Number(row.spawn_z) || 0,
+          yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0,
+          anim: 'idle', held_item: '', swinging: 0, sneaking: 0,
+          skin_json: JSON.stringify(fallbackSkin),
+          joined_at: now, last_seen: now
+        };
       }
-      const nextDim = (isHost && body.dimension)
-        ? normalizeDimension(body.dimension)
-        : row.dimension;
-      const currentGameMode = row.game_mode || normalizeGameMode(row.world_mode);
-      const nextGameMode = (isHost && body.gameMode)
-        ? normalizeGameMode(body.gameMode)
-        : currentGameMode;
-      const nextWorldMode = (isHost && body.worldMode)
-        ? normalizeWorldMode(body.worldMode, nextGameMode)
-        : row.world_mode;
 
-      let nextPlayerCount = players.length;
-      if (isHost && body.playerCount !== undefined && Number.isFinite(Number(body.playerCount))) {
-        nextPlayerCount = Math.min(maxPlayers, Math.max(1, Math.floor(Number(body.playerCount))));
-      }
+      // 1. Update caller's transform & state
+      const st = (body.state && typeof body.state === 'object') ? body.state : body;
+      const px = clampCoord(st.x, Number(callerRow.x) || 0);
+      const py = Math.max(-64, Math.min(320, Number.isFinite(Number(st.y)) ? Number(st.y) : (Number(callerRow.y) || 72)));
+      const pz = clampCoord(st.z, Number(callerRow.z) || 0);
+      const yaw = Number.isFinite(Number(st.yaw)) ? Number(st.yaw) : (Number(callerRow.yaw) || 0);
+      const pitch = Number.isFinite(Number(st.pitch)) ? Math.max(-Math.PI, Math.min(Math.PI, Number(st.pitch))) : (Number(callerRow.pitch) || 0);
+      const vx = clampVel(st.vx);
+      const vy = clampVel(st.vy);
+      const vz = clampVel(st.vz);
+      const anim = cleanString(st.anim, callerRow.anim || 'idle', 32);
+      const heldItem = cleanString(st.heldItem !== undefined ? st.heldItem : st.held_item, callerRow.held_item || '', 48);
+      const swinging = st.swinging ? 1 : 0;
+      const sneaking = st.sneaking ? 1 : 0;
+      const dim = normalizeDimension(st.dimension || callerRow.dimension);
+      const skinJson = (body.skin !== undefined || body.cosmetics !== undefined)
+        ? JSON.stringify(sanitizeSkinPayload(body.skin, body.cosmetics))
+        : (callerRow.skin_json || '{"skin":"steve"}');
 
       await db.prepare(
-        'UPDATE ov_rooms SET world_mode = ?, game_mode = ?, dimension = ?, player_count = ?, players_json = ?, updated_at = ? WHERE code = ?'
-      ).bind(nextWorldMode, nextGameMode, nextDim, nextPlayerCount, JSON.stringify(players), now, code).run();
+        `UPDATE ov_room_players
+         SET dimension = ?, x = ?, y = ?, z = ?, yaw = ?, pitch = ?,
+             vx = ?, vy = ?, vz = ?, anim = ?, held_item = ?,
+             swinging = ?, sneaking = ?, skin_json = ?, last_seen = ?
+         WHERE room_code = ? AND player_id = ?`
+      ).bind(
+        dim, px, py, pz, yaw, pitch, vx, vy, vz, anim, heldItem,
+        swinging, sneaking, skinJson, now, code, playerId
+      ).run();
+
+      const seqRef = { val: Number(row.seq) || 0 };
+
+      // 2. Apply incoming block edits atomically into ov_room_blocks
+      const incomingBlocks = Array.isArray(body.blockEdits) ? body.blockEdits.slice(0, MAX_BLOCK_EDITS_PER_SYNC) : [];
+      for (let i = 0; i < incomingBlocks.length; i++) {
+        const b = incomingBlocks[i];
+        if (!b || typeof b !== 'object') continue;
+        const bx = Number(b.x);
+        const by = Number(b.y);
+        const bz = Number(b.z);
+        const bid = Number(b.id !== undefined ? b.id : b.blockId);
+        if (
+          !Number.isInteger(bx) || Math.abs(bx) > 30000000 ||
+          !Number.isInteger(by) || by < 0 || by >= 128 ||
+          !Number.isInteger(bz) || Math.abs(bz) > 30000000 ||
+          !Number.isInteger(bid) || bid < 0 || bid > 255
+        ) {
+          continue;
+        }
+        const bDim = normalizeDimension(b.dim || b.dimension || dim);
+        const bMeta = Number.isFinite(Number(b.meta)) ? (Math.floor(Number(b.meta)) & 255) : 0;
+        seqRef.val += 1;
+        await db.prepare(
+          `INSERT INTO ov_room_blocks (room_code, dim, x, y, z, block_id, meta, seq, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             block_id = VALUES(block_id), meta = VALUES(meta), seq = VALUES(seq),
+             updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`
+        ).bind(code, bDim, bx, by, bz, bid, bMeta, seqRef.val, playerId, now).run();
+      }
+
+      // 3. Append incoming events (chat, combat, sound, emote, dm, minigame)
+      const incomingEvents = Array.isArray(body.events) ? body.events.slice(0, MAX_EVENTS_PER_SYNC) : [];
+      for (let i = 0; i < incomingEvents.length; i++) {
+        const ev = incomingEvents[i];
+        if (!ev || typeof ev !== 'object') continue;
+        const evType = String(ev.type || '').trim().toLowerCase();
+        if (!VALID_EVENT_TYPES.has(evType)) continue;
+        const payloadObj = (ev.payload && typeof ev.payload === 'object' && !Array.isArray(ev.payload)) ? ev.payload : {};
+        const serialized = JSON.stringify(payloadObj);
+        if (serialized.length > MAX_EVENT_PAYLOAD_BYTES) continue;
+        const targetId = evType === 'dm' ? sanitizePlayerId(ev.targetId || payloadObj.to) : '';
+        seqRef.val += 1;
+        await appendEvent(db, code, seqRef.val, evType, playerId, callerRow.name, payloadObj, now, targetId);
+      }
+
+      // 4. Refresh active players & auto-migrate host if timed out
+      const freshPlayersRaw = await fetchActivePlayersRaw(db, code, now);
+      await ensureHostConsistency(db, row, freshPlayersRaw, seqRef, now);
+
+      // 5. Update world clock / weather if caller is current host
+      const isHost = row.host_id === playerId;
+      let worldTime = Number.isFinite(Number(row.world_time)) ? Number(row.world_time) : 0.14;
+      let dayCount = Number.isFinite(Number(row.day_count)) ? Number(row.day_count) : 1;
+      let weather = row.weather || 'clear';
+      if (isHost) {
+        if (typeof body.worldTime === 'number' && Number.isFinite(body.worldTime)) {
+          worldTime = body.worldTime;
+        } else if (typeof body.dayTime === 'number' && Number.isFinite(body.dayTime)) {
+          worldTime = ((body.dayTime % 1) + 1) % 1;
+        }
+        if (typeof body.dayCount === 'number' && Number.isFinite(body.dayCount) && body.dayCount >= 1) {
+          dayCount = Math.min(1000000, Math.floor(body.dayCount));
+        }
+        if (body.weather === 'clear' || body.weather === 'rain' || body.weather === 'snow') {
+          weather = body.weather;
+        }
+      }
+
+      if (incomingEvents.length > 0) {
+        await pruneOldEvents(db, code, seqRef.val);
+      }
+
+      const players = freshPlayersRaw.map((p) => formatPlayerRow(p, row.host_id));
+      row.seq = seqRef.val;
+      row.world_time = worldTime;
+      row.day_count = dayCount;
+      row.weather = weather;
+      row.player_count = players.length;
+      row.updated_at = now;
+
+      await db.prepare(
+        `UPDATE ov_rooms
+         SET host_id = ?, host_name = ?, host_user_id = ?, world_time = ?, day_count = ?, weather = ?,
+             seq = ?, player_count = ?, players_json = ?, updated_at = ?
+         WHERE code = ?`
+      ).bind(
+        row.host_id,
+        row.host_name,
+        row.host_user_id || '',
+        worldTime,
+        dayCount,
+        weather,
+        seqRef.val,
+        players.length,
+        JSON.stringify(players.map((p) => ({ peerId: p.playerId, name: p.name, skin: p.skin, role: p.role, dimension: p.dimension, joinedAt: p.joinedAt }))),
+        now,
+        code
+      ).run();
+
+      // 6. Query delta blockEdits & events with seq > sinceSeq
+      const sinceSeq = Math.max(0, Math.floor(Number(body.sinceSeq) || 0));
+      let blockEdits = [];
+      let events = [];
+
+      if (seqRef.val > sinceSeq) {
+        const bRes = await db.prepare(
+          'SELECT dim, x, y, z, block_id, meta, seq, updated_by FROM ov_room_blocks WHERE room_code = ? AND seq > ? ORDER BY seq ASC LIMIT 500'
+        ).bind(code, sinceSeq).all();
+        const bRows = Array.isArray(bRes && bRes.results) ? bRes.results : (Array.isArray(bRes) ? bRes : []);
+        blockEdits = bRows.map((b) => ({
+          dim: b.dim || 'overworld',
+          x: Number(b.x),
+          y: Number(b.y),
+          z: Number(b.z),
+          id: Number(b.block_id),
+          meta: Number(b.meta) || 0,
+          seq: Number(b.seq) || 0,
+          updatedBy: b.updated_by || ''
+        }));
+
+        const eRes = await db.prepare(
+          'SELECT id, seq, type, sender_id, sender_name, target_id, payload_json, created_at FROM ov_room_events WHERE room_code = ? AND seq > ? ORDER BY seq ASC LIMIT 200'
+        ).bind(code, sinceSeq).all();
+        const eRows = Array.isArray(eRes && eRes.results) ? eRes.results : (Array.isArray(eRes) ? eRes : []);
+        events = eRows
+          .filter((ev) => !ev.target_id || ev.target_id === playerId || ev.sender_id === playerId)
+          .map(formatEventRow);
+      }
+
+      const room = formatRoomObject(row, players, isOwner);
 
       return jsonResponse(request, {
         ok: true,
-        action: 'heartbeat',
-        code,
-        worldMode: nextWorldMode,
-        gameMode: nextGameMode,
-        dimension: nextDim,
-        playerCount: nextPlayerCount,
-        maxPlayers,
-        updatedAt: now,
-        players: sanitizePlayersList(players),
-        worldState: extractRoomWorldState(row, players, false),
+        version: 2,
+        seq: seqRef.val,
+        room,
+        players,
+        blockEdits,
+        events,
+        isHost,
+        isOwner,
         serverTime: now
       });
     }
 
-    return jsonResponse(request, { ok: false, error: `Unknown action: ${action}` }, 400);
+    return jsonResponse(request, { ok: false, error: `Unsupported action: ${action}` }, 400);
   } catch (err) {
     console.error('[api/rooms/:code POST]', err && err.message ? err.message : err);
-    return jsonResponse(request, {
-      ok: false,
-      error: 'Internal server error'
-    }, 500);
+    return jsonResponse(request, { ok: false, error: 'Internal server error' }, 500);
   }
 }
 
@@ -1540,126 +1448,24 @@ export async function DELETE(request, context) {
   if (!db) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
-
   const code = extractRoomCode(request, context);
-  if (!code) {
+  if (!code || code.length < 3) {
     return jsonResponse(request, { ok: false, error: 'Invalid room code' }, 400);
   }
 
-  const url = new URL(request.url);
-  let peerId = cleanString(url.searchParams.get('peerId'), '', 64);
-  let hostId = cleanString(url.searchParams.get('hostId'), '', 64);
-  let body = null;
-
   try {
-    const text = await request.text();
-    if (text && text.length <= MAX_BODY_BYTES && text.trim()) {
-      body = JSON.parse(text);
-      if (body && typeof body === 'object') {
-        if (!peerId) peerId = cleanString(body.peerId || body.fromPeerId, '', 64);
-        if (!hostId) hostId = cleanString(body.hostId, '', 64);
-      }
-    }
-  } catch (_) {
-    // Ignore empty/non-JSON body on DELETE
-  }
-
-  const rawToken = extractRoomToken(request, body, url);
-  const now = Date.now();
-  try {
+    const now = Date.now();
     await ensureSchema(db);
-    await cleanupExpired(db, now);
-
-    const row = await loadActiveRoom(db, code, now);
+    const row = await fetchRoom(db, code);
     if (!row) {
-      return jsonResponse(request, { ok: true, closed: true, removed: false, code, serverTime: now });
+      return jsonResponse(request, { ok: false, error: 'Room not found' }, 404);
     }
-
-    const currentPlayers = parsePlayers(row.players_json, now);
-    const actorId = hostId || peerId;
-    if (!actorId) {
-      return jsonResponse(request, {
-        ok: false,
-        closed: false,
-        error: 'hostId or peerId is required to close or leave a room',
-        code
-      }, 403);
-    }
-
-    // Explicit hostId mismatch is always forbidden
-    if (hostId && hostId !== row.host_id) {
-      return jsonResponse(request, {
-        ok: false,
-        closed: false,
-        error: 'Only the host can close this room',
-        code
-      }, 403);
-    }
-
-    // Close the entire room when the host matches AND presents valid host token
-    if (actorId === row.host_id) {
-      const isHost = await verifyPeerToken(currentPlayers, row.host_id, rawToken);
-      if (!isHost) {
-        return jsonResponse(request, {
-          ok: false,
-          closed: false,
-          error: 'Valid host token required to close this room',
-          code
-        }, 403);
-      }
-      await closeRoomAndCleanup(db, code);
-      const authedClose = await resolveAuthenticatedUser(request, db, now);
-      if (authedClose) {
-        try {
-          await db.prepare("UPDATE ov_users SET current_room = '' WHERE id = ? AND current_room = ?")
-            .bind(authedClose.id, code).run();
-        } catch (_) {}
-      }
-      return jsonResponse(request, {
-        ok: true,
-        closed: true,
-        hostLeft: true,
-        code,
-        serverTime: now
-      });
-    }
-
-    // Guest leaving via DELETE: only allowed for an authenticated member (or host kicking)
-    const isSelf = await verifyPeerToken(currentPlayers, peerId, rawToken);
-    const isHost = !isSelf && await verifyPeerToken(currentPlayers, row.host_id, rawToken);
-    if (!isSelf && !isHost) {
-      return jsonResponse(request, {
-        ok: false,
-        closed: false,
-        error: 'Valid room token required to leave this room',
-        code
-      }, 403);
-    }
-
-    const { departing, remaining } = await performGuestLeave(db, row, code, peerId, now);
-    const authedLeave = await resolveAuthenticatedUser(request, db, now);
-    if (authedLeave) {
-      try {
-        await db.prepare("UPDATE ov_users SET current_room = '' WHERE id = ? AND current_room = ?")
-          .bind(authedLeave.id, code).run();
-      } catch (_) {}
-    }
-    return jsonResponse(request, {
-      ok: true,
-      closed: false,
-      removed: Boolean(departing),
-      peerId,
-      playerCount: remaining.length,
-      maxPlayers: normalizeMaxPlayers(row.max_players),
-      players: sanitizePlayersList(remaining),
-      code,
-      serverTime: now
-    });
+    const url = new URL(request.url);
+    const providedToken = extractRoomToken(request, null, url);
+    const me = await resolveAuthenticatedUser(request, db, now);
+    return await handleCloseRoom(request, db, row, me, providedToken, null, now);
   } catch (err) {
     console.error('[api/rooms/:code DELETE]', err && err.message ? err.message : err);
-    return jsonResponse(request, {
-      ok: false,
-      error: 'Internal server error'
-    }, 500);
+    return jsonResponse(request, { ok: false, error: 'Internal server error' }, 500);
   }
 }

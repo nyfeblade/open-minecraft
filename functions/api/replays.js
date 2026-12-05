@@ -70,12 +70,13 @@ function buildCorsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, payload, status = 200) {
+function jsonResponse(request, payload, status = 200, extraHeaders = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(request)
+      ...buildCorsHeaders(request),
+      ...(extraHeaders || {})
     }
   });
 }
@@ -442,6 +443,7 @@ async function ensureSchema(db) {
       PRIMARY KEY (id),
       INDEX idx_ov_replays_vis_created (visibility, created_at),
       INDEX idx_ov_replays_vis_likes (visibility, likes),
+      INDEX idx_ov_replays_vis_views (visibility, views),
       INDEX idx_ov_replays_owner_created (owner_id, created_at)
     )`
   ).run();
@@ -508,9 +510,15 @@ export async function GET(request, context) {
     }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
-    const url = new URL(request.url);
     const user = await resolveAuthenticatedUser(request, db, now);
     const viewerId = user ? user.id : null;
 
@@ -539,12 +547,6 @@ export async function GET(request, context) {
           error: 'Access denied: replay is private or requires a valid share token'
         }, 403);
       }
-
-      const nextViews = (Number(row.views) || 0) + 1;
-      await db.prepare(
-        'UPDATE ov_replays SET views = ? WHERE id = ?'
-      ).bind(nextViews, row.id).run();
-      row.views = nextViews;
 
       let likedByMe = false;
       if (user) {
@@ -576,6 +578,12 @@ export async function GET(request, context) {
       if (storedText === null) {
         return jsonResponse(request, { ok: false, error: 'Replay stream data is unavailable' }, 404);
       }
+
+      const nextViews = (Number(row.views) || 0) + 1;
+      await db.prepare(
+        'UPDATE ov_replays SET views = ? WHERE id = ?'
+      ).bind(nextViews, row.id).run();
+      row.views = nextViews;
 
       const unwrapped = unwrapStoredPayload(storedText);
       const meta = serializeReplayMeta(row, viewerId);
@@ -612,39 +620,53 @@ export async function GET(request, context) {
     const orderBy = sort === 'popular'
       ? 'likes DESC, views DESC, created_at DESC'
       : 'created_at DESC';
+    const omitThumbnails = url.searchParams.get('omitThumbnails') === '1'
+      || url.searchParams.get('fields') === 'meta';
+    const listCols = omitThumbnails
+      ? `id, owner_id, owner_name, title, description, world_seed, world_mode,
+         duration_ms, event_count, visibility, share_token, storage_id,
+         views, likes, created_at`
+      : `id, owner_id, owner_name, title, description, world_seed, world_mode,
+         duration_ms, event_count, visibility, share_token, storage_id,
+         thumb_data, views, likes, created_at`;
+    const fetchLimit = q ? 500 : Math.min(500, offset + limit + 1);
 
     const pubRes = await db.prepare(
-      `SELECT id, owner_id, owner_name, title, description, world_seed, world_mode,
-              duration_ms, event_count, visibility, share_token, storage_id,
-              thumb_data, views, likes, created_at
+      `SELECT ${listCols}
        FROM ov_replays
        WHERE visibility = ?
-       ORDER BY ${orderBy}`
+       ORDER BY ${orderBy}
+       LIMIT ${fetchLimit}`
     ).bind('public').all();
 
     const pubRows = Array.isArray(pubRes && pubRes.results) ? pubRes.results : (Array.isArray(pubRes) ? pubRes : []);
     let publicItems = pubRows.map((r) => serializeReplayMeta(r, viewerId));
 
+    let total;
     if (q) {
       publicItems = publicItems.filter((it) => {
         const hay = `${it.title} ${it.description} ${it.ownerName} ${it.worldMode}`.toLowerCase();
         return hay.includes(q);
       });
+      total = publicItems.length;
+    } else {
+      const cntRow = await db.prepare(
+        'SELECT COUNT(*) AS cnt FROM ov_replays WHERE visibility = ?'
+      ).bind('public').first();
+      total = cntRow ? Number(cntRow.cnt || cntRow['COUNT(*)'] || publicItems.length) : publicItems.length;
     }
 
-    const total = publicItems.length;
     const pagedItems = publicItems.slice(offset, offset + limit);
 
     let myReplays = [];
     let likedIds = [];
     if (user) {
       const myRes = await db.prepare(
-        `SELECT id, owner_id, owner_name, title, description, world_seed, world_mode,
-                duration_ms, event_count, visibility, share_token, storage_id,
-                thumb_data, views, likes, created_at
+        `SELECT ${listCols}
          FROM ov_replays
          WHERE owner_id = ?
-         ORDER BY created_at DESC`
+         ORDER BY created_at DESC
+         LIMIT 50`
       ).bind(user.id).all();
       const myRows = Array.isArray(myRes && myRes.results) ? myRes.results : (Array.isArray(myRes) ? myRes : []);
       myReplays = myRows.map((r) => serializeReplayMeta(r, viewerId));
@@ -967,7 +989,9 @@ export async function PUT(request) {
   if (!validateCsrfOrigin(request)) {
     return jsonResponse(request, { ok: false, error: 'Cross-origin request rejected' }, 403);
   }
-  return jsonResponse(request, { ok: false, error: 'Use POST /api/replays to publish or like replays' }, 405);
+  return jsonResponse(request, { ok: false, error: 'Use POST /api/replays to publish or like replays' }, 405, {
+    Allow: 'GET, POST, DELETE, OPTIONS'
+  });
 }
 
 export async function DELETE(request, context) {
@@ -985,6 +1009,13 @@ export async function DELETE(request, context) {
     }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
     const user = await resolveAuthenticatedUser(request, db, now);
@@ -992,12 +1023,11 @@ export async function DELETE(request, context) {
       return jsonResponse(request, { ok: false, error: 'Authentication required' }, 401);
     }
 
-    const url = new URL(request.url);
     let id = cleanText(url.searchParams.get('id'), 64, '');
     if (!id) {
       try {
         const text = await request.text();
-        if (text && text.length <= 4096 && text.trim()) {
+        if (text && utf8ByteLength(text) <= 4096 && text.trim()) {
           const parsed = prototypeSafeJsonParse(text);
           if (parsed && typeof parsed.id === 'string') {
             id = cleanText(parsed.id, 64, '');

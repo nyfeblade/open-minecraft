@@ -64,12 +64,15 @@ function buildCorsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, payload, status = 200) {
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function jsonResponse(request, payload, status = 200, extraHeaders = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(request)
+      ...buildCorsHeaders(request),
+      ...(extraHeaders || {})
     }
   });
 }
@@ -99,7 +102,7 @@ function extractWorldId(request, context) {
 }
 
 function parseCookies(headerValue) {
-  const map = {};
+  const map = Object.create(null);
   if (!headerValue || typeof headerValue !== 'string') return map;
   const pairs = headerValue.split(';');
   for (let i = 0; i < pairs.length; i++) {
@@ -109,7 +112,7 @@ function parseCookies(headerValue) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) {
+    if (key && !FORBIDDEN_JSON_KEYS.has(key)) {
       try {
         map[key] = decodeURIComponent(val);
       } catch (_) {
@@ -571,9 +574,9 @@ export async function PUT(request, context) {
         )
       : (existing.payload_encoding || 'json');
 
-    const nextUpdatedAt = clientUpdatedAt !== null
-      ? clientUpdatedAt
-      : (force ? Math.max(now, serverUpdatedAt + 1) : now);
+    const nextUpdatedAt = force
+      ? Math.max(clientUpdatedAt !== null ? clientUpdatedAt : now, serverUpdatedAt + 1)
+      : (clientUpdatedAt !== null ? clientUpdatedAt : now);
 
     await db.prepare(
       `UPDATE ov_worlds
@@ -681,4 +684,10 @@ export async function DELETE(request, context) {
       error: 'Internal server error'
     }, 500);
   }
+}
+
+export async function POST(request) {
+  return jsonResponse(request, { ok: false, error: 'Use PUT /api/worlds/:id to update or POST /api/worlds to create' }, 405, {
+    Allow: 'GET, PUT, DELETE, OPTIONS'
+  });
 }

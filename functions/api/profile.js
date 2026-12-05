@@ -140,8 +140,43 @@ function checkCodeLookupLimit(ipKey, now) {
   return true;
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ALLOWED_PROFILE_ACTIONS = new Set([
+  '',
+  'sync',
+  'update',
+  'heartbeat',
+  'add_friend',
+  'request_friend',
+  'accept_friend',
+  'decline_friend',
+  'remove_friend'
+]);
+const SAFE_RASTER_DATA_URI_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+={0,2}$/i;
+
+function utf8ByteLength(str) {
+  return new TextEncoder().encode(String(str)).length;
+}
+
+function parseJsonSafe(raw) {
+  return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
+}
+
+function stripForbiddenKeys(val, depth = 0) {
+  if (depth > 20 || val == null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map((item) => stripForbiddenKeys(item, depth + 1));
+  const out = {};
+  const keys = Object.keys(val);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (FORBIDDEN_JSON_KEYS.has(k)) continue;
+    out[k] = stripForbiddenKeys(val[k], depth + 1);
+  }
+  return out;
+}
+
 function parseCookies(headerValue) {
-  const map = {};
+  const map = Object.create(null);
   if (!headerValue || typeof headerValue !== 'string') return map;
   const pairs = headerValue.split(';');
   for (let i = 0; i < pairs.length; i++) {
@@ -151,7 +186,7 @@ function parseCookies(headerValue) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) {
+    if (key && !FORBIDDEN_JSON_KEYS.has(key)) {
       try {
         map[key] = decodeURIComponent(val);
       } catch (_) {
@@ -297,7 +332,7 @@ function safeJsonParse(raw, fallback) {
   if (raw == null || raw === '') return fallback;
   if (typeof raw !== 'string') return raw;
   try {
-    return JSON.parse(raw);
+    return parseJsonSafe(raw);
   } catch (_) {
     return fallback;
   }
@@ -308,14 +343,16 @@ function normalizeJsonBlob(val, fallbackStr) {
   let parsed = val;
   if (typeof val === 'string') {
     try {
-      parsed = JSON.parse(val);
+      parsed = parseJsonSafe(val);
     } catch (_) {
       return fallbackStr;
     }
+  } else if (typeof val === 'object') {
+    parsed = stripForbiddenKeys(val);
   }
   if (!parsed || typeof parsed !== 'object') return fallbackStr;
   const out = JSON.stringify(parsed);
-  return out.length <= MAX_JSON_FIELD_BYTES ? out : fallbackStr;
+  return utf8ByteLength(out) <= MAX_JSON_FIELD_BYTES ? out : fallbackStr;
 }
 
 function normalizeAvatarSkin(val, fallbackStr) {
@@ -323,15 +360,19 @@ function normalizeAvatarSkin(val, fallbackStr) {
   if (typeof val === 'string') {
     const t = val.trim();
     if (!t) return fallbackStr;
-    if (/^data:/i.test(t) && !/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(t)) {
+    if (/^data:/i.test(t) && !SAFE_RASTER_DATA_URI_RE.test(t)) {
       return fallbackStr;
     }
     if (/^(?:javascript|vbscript):/i.test(t)) return fallbackStr;
-    return t.slice(0, MAX_JSON_FIELD_BYTES);
+    return utf8ByteLength(t) <= MAX_JSON_FIELD_BYTES ? t : fallbackStr;
   }
   if (typeof val === 'object') {
-    const out = JSON.stringify(val);
-    return out.length <= MAX_JSON_FIELD_BYTES ? out : fallbackStr;
+    const cleaned = stripForbiddenKeys(val);
+    const out = JSON.stringify(cleaned);
+    if (/(?:javascript|vbscript):|data:\s*(?:text\/html|image\/svg\+xml|application\/|text\/javascript)/i.test(out)) {
+      return fallbackStr;
+    }
+    return utf8ByteLength(out) <= MAX_JSON_FIELD_BYTES ? out : fallbackStr;
   }
   return fallbackStr;
 }
@@ -341,11 +382,11 @@ function computeLevel(xp) {
   return Math.max(1, Math.floor(Math.sqrt(safeXp / 50)) + 1);
 }
 
-function computeBadge(level) {
-  if (level >= 50) return 'Mythic';
-  if (level >= 35) return 'Legend';
-  if (level >= 22) return 'Master';
-  if (level >= 14) return 'Champion';
+function computeBadge(level, bossesDefeated = 0, minigameWins = 0) {
+  if (level >= 50 || bossesDefeated >= 10) return 'Mythic';
+  if (level >= 35 || bossesDefeated >= 5) return 'Legend';
+  if (level >= 22 || minigameWins >= 25) return 'Master';
+  if (level >= 14 || minigameWins >= 10) return 'Champion';
   if (level >= 8) return 'Explorer';
   if (level >= 3) return 'Builder';
   return 'Novice';
@@ -481,6 +522,9 @@ async function ensureSchema(db) {
       advancements INT NOT NULL DEFAULT 0,
       updated_at BIGINT NOT NULL,
       PRIMARY KEY (player_key),
+      INDEX idx_ov_lb_xp (xp),
+      INDEX idx_ov_lb_username (username),
+      INDEX idx_ov_lb_user (user_id),
       INDEX idx_ov_lb_blocks (blocks_mined),
       INDEX idx_ov_lb_mobs (mobs_slain),
       INDEX idx_ov_lb_bosses (bosses_defeated),
@@ -615,7 +659,7 @@ async function syncUserLeaderboardRow(db, userRow, now) {
     existing ? clampInt(existing.level, 1, 10000, 1) : 1,
     computeLevel(xp)
   );
-  const badge = computeBadge(level);
+  const badge = computeBadge(level, bossesDefeated, minigameWins);
   const coins = clampInt(userRow.coins, 0, MAX_COINS_TOTAL, 0);
 
   await db.prepare(
@@ -663,9 +707,15 @@ export async function GET(request, context) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
 
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
+
   try {
     await ensureSchema(db);
-    const url = new URL(request.url);
     const lookupCodeRaw = url.searchParams.get('code') || url.searchParams.get('friendCode');
 
     if (lookupCodeRaw) {
@@ -696,9 +746,9 @@ export async function GET(request, context) {
           includePresenceDetails = true;
         } else {
           const isFriend = await db.prepare(
-            'SELECT user_id FROM ov_friends WHERE user_id = ? AND friend_id = ?'
+            'SELECT user_id, status FROM ov_friends WHERE user_id = ? AND friend_id = ?'
           ).bind(viewer.id, target.id).first();
-          includePresenceDetails = Boolean(isFriend);
+          includePresenceDetails = Boolean(isFriend && (!isFriend.status || isFriend.status === 'accepted'));
         }
       }
 
@@ -900,6 +950,21 @@ async function handleProfileWrite(request, context) {
         if (!pendingRow) {
           return jsonResponse(request, { ok: false, error: 'No pending friend request from this player' }, 404);
         }
+        if (pendingRow.status === 'pending_out') {
+          return jsonResponse(request, { ok: false, error: 'Cannot accept your own outgoing friend request' }, 403);
+        }
+        if (pendingRow.status && pendingRow.status !== 'pending_in' && pendingRow.status !== 'accepted') {
+          return jsonResponse(request, { ok: false, error: 'Invalid friend request state' }, 409);
+        }
+        const blockedByMe = await db.prepare(
+          'SELECT user_id FROM ov_blocked_users WHERE user_id = ? AND blocked_user_id = ?'
+        ).bind(me.id, targetId).first();
+        const blockedByTarget = await db.prepare(
+          'SELECT user_id FROM ov_blocked_users WHERE user_id = ? AND blocked_user_id = ?'
+        ).bind(targetId, me.id).first();
+        if (blockedByMe || blockedByTarget) {
+          return jsonResponse(request, { ok: false, error: 'Cannot accept friend request from this player' }, 403);
+        }
         await db.prepare(
           `INSERT INTO ov_friends (user_id, friend_id, status, created_at)
            VALUES (?, ?, 'accepted', ?)
@@ -963,6 +1028,10 @@ async function handleProfileWrite(request, context) {
       }, 200);
     }
 
+    if (!ALLOWED_PROFILE_ACTIONS.has(action)) {
+      return jsonResponse(request, { ok: false, error: `Unsupported profile action: ${action}` }, 400);
+    }
+
     // Default: sync / update / heartbeat with server-side progression bounds
     const nextBio = body.bio !== undefined ? cleanText(body.bio, 280, '') : (me.bio || '');
     const nextAvatar = (body.avatar_skin !== undefined || body.avatarSkin !== undefined)
@@ -984,7 +1053,7 @@ async function handleProfileWrite(request, context) {
       ? boundXpUpdate(me.xp, body.xp)
       : (Number(me.xp) || 0);
     const nextRoom = (body.current_room !== undefined || body.currentRoom !== undefined)
-      ? cleanText(body.current_room !== undefined ? body.current_room : body.currentRoom, 16, '').toUpperCase()
+      ? cleanText(body.current_room !== undefined ? body.current_room : body.currentRoom, 16, '').toUpperCase().replace(/[^A-Z0-9_-]/g, '')
       : (me.current_room || '');
 
     await db.prepare(
@@ -1052,6 +1121,12 @@ export async function DELETE(request, context) {
   if (!db) {
     return jsonResponse(request, { ok: false, error: 'Database binding (env.DB) is unavailable' }, 503);
   }
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch (_) {
+    return jsonResponse(request, { ok: false, error: 'Invalid request URL' }, 400);
+  }
   try {
     await ensureSchema(db);
     const me = await resolveAuthenticatedUser(request, db, now);
@@ -1059,14 +1134,15 @@ export async function DELETE(request, context) {
       return jsonResponse(request, { ok: false, error: 'Authentication required' }, 401);
     }
 
-    const url = new URL(request.url);
     let friendId = cleanText(url.searchParams.get('friendId'), 64, '');
     if (!friendId) {
       try {
         const text = await request.text();
-        if (text && text.length <= 4096 && text.trim()) {
-          const parsed = JSON.parse(text);
-          if (parsed && parsed.friendId) friendId = cleanText(parsed.friendId, 64, '');
+        if (text && utf8ByteLength(text) <= 4096 && text.trim()) {
+          const parsed = parseJsonSafe(text);
+          if (parsed && typeof parsed === 'object' && parsed.friendId) {
+            friendId = cleanText(parsed.friendId, 64, '');
+          }
         }
       } catch (_) {}
     }

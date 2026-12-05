@@ -78,7 +78,7 @@ function authorizeCronRequest(request, context) {
   const cronHeader = request.headers.get('x-spacefast-cron') || request.headers.get('X-Spacefast-Cron');
   if (typeof cronHeader === 'string') {
     const normalized = cronHeader.trim().toLowerCase();
-    if (normalized.length > 0 && normalized !== '0' && normalized !== 'false') {
+    if (normalized.length > 0 && normalized !== '0' && normalized !== 'false' && normalized !== 'no' && normalized !== 'off' && normalized !== 'null') {
       return { ok: true, mode: 'spacefast_header' };
     }
   }

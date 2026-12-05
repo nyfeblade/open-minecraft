@@ -446,11 +446,20 @@
   }
 
   function World(seed, opts) {
-    this.worldMode = normalizeWorldMode(opts);
-    this.generator = new MC.WorldGen(seed, this.worldMode);
+    const rawMode = (opts && typeof opts === 'object')
+      ? (opts.worldMode || opts.worldType || opts.mode || 'default')
+      : opts;
+    this.worldMode = normalizeWorldMode(rawMode);
+    const canonicalSeed = (MC.Noise && typeof MC.Noise.normalizeSeed === 'function')
+      ? MC.Noise.normalizeSeed(seed)
+      : seed;
+    this.generator = new MC.WorldGen(canonicalSeed, this.worldMode);
     this.worldGen = this.generator;
-    this.seed = this.generator.seed;
-    this.dimension = 'overworld';
+    this.seed = this.generator.seed | 0;
+    this._fingerprintCache = new Map();
+    this.dimension = (opts && typeof opts === 'object' && (opts.dimension === 'nether' || opts.dimension === 'end'))
+      ? opts.dimension
+      : 'overworld';
     this.dragonDefeated = false;
     this._overworldReturnPos = null;
     this.enderChest = new Array(27).fill(null);
@@ -491,6 +500,7 @@
   World.prototype.setWorldMode = function (mode) {
     const next = normalizeWorldMode(mode);
     this.worldMode = next;
+    if (this._fingerprintCache) this._fingerprintCache.clear();
     if (this.generator) {
       if (typeof this.generator.setWorldMode === 'function') {
         this.generator.setWorldMode(next);
@@ -499,6 +509,229 @@
       }
     }
     return this.worldMode;
+  };
+
+  /**
+   * Computes a fast, 100% deterministic fingerprint of the base generated terrain
+   * around origin (0, 0) for (this.seed, this.worldMode, dimension).
+   * Purely a function of the generator — unaffected by player edits or chunk load order.
+   */
+  World.prototype.getWorldFingerprint = function (dimension) {
+    const dim = (dimension === 'nether' || dimension === 'end') ? dimension : 'overworld';
+    const mode = this.worldMode || 'default';
+    const cacheKey = `${this.seed}|${mode}|${dim}`;
+    if (this._fingerprintCache && this._fingerprintCache.has(cacheKey)) {
+      return this._fingerprintCache.get(cacheKey);
+    }
+
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    function mix(v) {
+      h1 ^= (v & 0xff);
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= ((v + 0x55) & 0xff);
+      h2 = Math.imul(h2, 0x85ebca6b);
+    }
+
+    // Mix seed and worldMode tag
+    const s = this.seed | 0;
+    mix(s & 0xff); mix((s >>> 8) & 0xff); mix((s >>> 16) & 0xff); mix((s >>> 24) & 0xff);
+    for (let i = 0; i < mode.length; i++) mix(mode.charCodeAt(i));
+    for (let i = 0; i < dim.length; i++) mix(dim.charCodeAt(i));
+
+    // Sample a fixed 2x2 chunk grid around (0,0): chunks (-1,-1), (0,-1), (-1,0), (0,0)
+    const sampleCoords = [[-1, -1], [0, -1], [-1, 0], [0, 0]];
+    const scratchBlocks = new Uint8Array(CHUNK_VOL);
+    const scratchMeta = new Uint8Array(CHUNK_VOL);
+    const scratchLight = new Uint8Array(CHUNK_VOL);
+    const scratchBiomes = new Uint8Array(CHUNK_X * CHUNK_Z);
+
+    for (let ci = 0; ci < sampleCoords.length; ci++) {
+      const cx = sampleCoords[ci][0];
+      const cz = sampleCoords[ci][1];
+      scratchBlocks.fill(0);
+      scratchMeta.fill(0);
+      scratchBiomes.fill(0);
+      const fakeChunk = {
+        cx,
+        cz,
+        key: `${cx},${cz}`,
+        dimension: dim,
+        blocks: scratchBlocks,
+        meta: scratchMeta,
+        light: scratchLight,
+        biomes: scratchBiomes,
+        pendingChests: [],
+        pendingMobs: [],
+        pendingCrystals: [],
+        structures: [],
+      };
+      if (dim === 'nether' && typeof this.generator.generateNetherChunk === 'function') {
+        this.generator.generateNetherChunk(fakeChunk);
+      } else if (dim === 'end' && typeof this.generator.generateEndChunk === 'function') {
+        this.generator.generateEndChunk(fakeChunk);
+      } else {
+        this.generator.generateChunk(fakeChunk, dim);
+      }
+      // Sample 4x4 grid of columns across every 2 Y-levels + surface height for strong sensitivity & speed
+      for (let lz = 0; lz < CHUNK_Z; lz += 4) {
+        for (let lx = 0; lx < CHUNK_X; lx += 4) {
+          const col = (lz << 4) | lx;
+          mix(scratchBiomes[col]);
+          let topY = 0;
+          for (let y = 0; y < CHUNK_Y; y += 2) {
+            const bid = scratchBlocks[(y << 8) | col];
+            mix(bid);
+            if (bid !== 0) topY = y;
+          }
+          mix(topY);
+        }
+      }
+    }
+
+    h1 ^= h1 >>> 16; h1 = Math.imul(h1, 0x85ebca6b); h1 ^= h1 >>> 13;
+    h2 ^= h2 >>> 16; h2 = Math.imul(h2, 0xc2b2ae35); h2 ^= h2 >>> 13;
+    const fp = 'v2:' + (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+    if (this._fingerprintCache) {
+      this._fingerprintCache.set(cacheKey, fp);
+    }
+    return fp;
+  };
+
+  /**
+   * Exports all modified blocks across all dimensions as a flat list for Multiplayer V2 room seeding.
+   */
+  World.prototype.exportModifiedBlockList = function (maxBlocks) {
+    const cap = (typeof maxBlocks === 'number' && maxBlocks > 0) ? Math.floor(maxBlocks) : 5000;
+    const out = [];
+    const dims = ['overworld', 'nether', 'end'];
+    for (let di = 0; di < dims.length && out.length < cap; di++) {
+      const dim = dims[di];
+      const store = this._dimStores && this._dimStores[dim];
+      if (!store || !store.modifications) continue;
+      store.modifications.forEach((modMap, chunkKey) => {
+        if (out.length >= cap) return;
+        const parts = String(chunkKey).split(',');
+        if (parts.length < 2) return;
+        const cx = parts[0] | 0;
+        const cz = parts[1] | 0;
+        const x0 = cx * CHUNK_X;
+        const z0 = cz * CHUNK_Z;
+        modMap.forEach((entry, idx) => {
+          if (out.length >= cap) return;
+          const wy = (idx >> 8) & 0xff;
+          const lz = (idx >> 4) & 0xf;
+          const lx = idx & 0xf;
+          const id = (typeof entry === 'object' && entry !== null) ? (entry.id & 0xff) : (entry & 0xff);
+          const meta = (typeof entry === 'object' && entry !== null) ? ((entry.meta || 0) & 0xff) : 0;
+          out.push({ dim, x: x0 + lx, y: wy, z: z0 + lz, id, meta });
+        });
+      });
+    }
+    return out;
+  };
+
+  /**
+   * Applies a single remote block edit cleanly in either the active dimension or an off-dimension store.
+   */
+  World.prototype.applyRemoteBlockEdit = function (dim, wx, wy, wz, id, meta) {
+    const targetDim = (dim === 'nether' || dim === 'end') ? dim : 'overworld';
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    const iz = Math.floor(wz);
+    if (iy < 0 || iy >= CHUNK_Y) return false;
+    const bid = (id | 0) & 0xff;
+    const bmeta = (meta | 0) & 0xff;
+    const curDim = this.dimension || 'overworld';
+    if (targetDim === curDim) {
+      if (bmeta !== 0) {
+        this.setBlock(ix, iy, iz, bid, bmeta, { recordMod: true });
+        if (typeof this.setMeta === 'function' && (!this.getMeta || this.getMeta(ix, iy, iz) !== bmeta)) {
+          this.setMeta(ix, iy, iz, bmeta);
+        }
+      } else {
+        this.setBlock(ix, iy, iz, bid, { recordMod: true, meta: 0 });
+        if (typeof this.setMeta === 'function' && this.getMeta && this.getMeta(ix, iy, iz) !== 0) {
+          this.setMeta(ix, iy, iz, 0);
+        }
+      }
+      if (typeof this.updateRedstone === 'function') {
+        this.updateRedstone(ix, iy, iz);
+      }
+      return true;
+    }
+    if (!this._dimStores[targetDim]) this._dimStores[targetDim] = createDimStore();
+    const store = this._dimStores[targetDim];
+    const cx = ix >> 4;
+    const cz = iz >> 4;
+    const lx = ix & 15;
+    const lz = iz & 15;
+    const idx = (iy << 8) | (lz << 4) | lx;
+    const ck = cx + ',' + cz;
+    let modMap = store.modifications.get(ck);
+    if (!modMap) {
+      modMap = new Map();
+      store.modifications.set(ck, modMap);
+    }
+    modMap.set(idx, bmeta !== 0 ? { id: bid, meta: bmeta } : bid);
+    return true;
+  };
+
+  /**
+   * Batch-applies an array of { dim?, x, y, z, id, meta? } block entries from Multiplayer V2 server snapshot.
+   */
+  World.prototype.applyBlockList = function (blocks) {
+    if (!Array.isArray(blocks) || blocks.length === 0) return 0;
+    let applied = 0;
+    const dirtyChunks = new Set();
+    const curDim = this.dimension || 'overworld';
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b || typeof b !== 'object') continue;
+      const ix = Math.floor(Number(b.x));
+      const iy = Math.floor(Number(b.y));
+      const iz = Math.floor(Number(b.z));
+      const bid = Number(b.id);
+      if (!Number.isFinite(ix) || !Number.isFinite(iy) || !Number.isFinite(iz) || !Number.isFinite(bid)) continue;
+      if (iy < 0 || iy >= CHUNK_Y) continue;
+      const dim = (b.dim === 'nether' || b.dim === 'end' || b.dimension === 'nether' || b.dimension === 'end')
+        ? (b.dim || b.dimension)
+        : 'overworld';
+      const bmeta = Number.isFinite(Number(b.meta)) ? ((Number(b.meta) | 0) & 0xff) : 0;
+      const clampedId = (bid | 0) & 0xff;
+      if (!this._dimStores[dim]) this._dimStores[dim] = createDimStore();
+      const store = this._dimStores[dim];
+      const cx = ix >> 4;
+      const cz = iz >> 4;
+      const lx = ix & 15;
+      const lz = iz & 15;
+      const idx = (iy << 8) | (lz << 4) | lx;
+      const ck = cx + ',' + cz;
+      let modMap = store.modifications.get(ck);
+      if (!modMap) {
+        modMap = new Map();
+        store.modifications.set(ck, modMap);
+      }
+      modMap.set(idx, bmeta !== 0 ? { id: clampedId, meta: bmeta } : clampedId);
+      if (dim === curDim) {
+        const ch = this.chunks.get(ck);
+        if (ch && ch.generated) {
+          ch.blocks[idx] = clampedId;
+          if (ch.meta) ch.meta[idx] = bmeta;
+          ch.modified = true;
+          ch.dirty = true;
+          ch.urgent = true;
+          dirtyChunks.add(ch);
+        }
+      }
+      applied++;
+    }
+    if (dirtyChunks.size > 0 && MC.Lighting && typeof MC.Lighting.computeInitialLight === 'function') {
+      dirtyChunks.forEach((ch) => {
+        try { MC.Lighting.computeInitialLight(this, ch); } catch (_) {}
+      });
+    }
+    return applied;
   };
 
   World.prototype._bindDimStore = function (dim) {
@@ -916,6 +1149,10 @@
         entities: (opts && opts.entities) || this.entities || this._lastEntities,
         audio: (opts && opts.audio) || this._lastAudio
       });
+    }
+
+    if (MC.Fire && typeof MC.Fire.onBlockChanged === 'function') {
+      MC.Fire.onBlockChanged(this, ix, iy, iz, oldId, blockId);
     }
 
     // Auto-detect Wither T-pattern summon when placing Wither Skull with active entities
@@ -1683,6 +1920,9 @@
           this.setBlock(px, y, pz, BLK.PORTAL, { recordMod: true, skipRelight: true, triggerFluid: false });
           changes.push({ x: px, y, z: pz, oldId, newId: BLK.PORTAL });
           affectedChunks.add((px >> 4) + ',' + (pz >> 4));
+          if (MC.Multiplayer && typeof MC.Multiplayer.sendBlockChange === 'function') {
+            try { MC.Multiplayer.sendBlockChange(this.dimension || 'overworld', px, y, pz, BLK.PORTAL, 0); } catch (_) {}
+          }
         }
       }
     }

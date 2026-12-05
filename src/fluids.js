@@ -154,7 +154,7 @@
   function isFluidReplaceable(id) {
     const B = getBlocks();
     if (id === B.AIR || id === 0) return true;
-    return (
+    if (
       id === B.TALL_GRASS ||
       id === B.POPPY ||
       id === B.DANDELION ||
@@ -164,8 +164,103 @@
       id === (B.REDSTONE_WIRE || 66) ||
       id === (B.REDSTONE_TORCH || 67) ||
       id === (B.WHEAT || 65) ||
-      id === (B.NETHER_WART || 77)
-    );
+      id === (B.NETHER_WART || 77) ||
+      id === (B.RAIL || 82) ||
+      id === (B.POWERED_RAIL || 83) ||
+      id === (B.REPEATER || 87) ||
+      id === (B.COMPARATOR || 164) ||
+      id === (B.LEVER || 68) ||
+      id === (B.STONE_BUTTON || 69) ||
+      id === (B.GLOW_BERRIES_VINE || 246) ||
+      id === (B.DRIPLEAF || 247) ||
+      id === (B.SPORE_BLOSSOM || 248) ||
+      id === (B.CARPET || 147) ||
+      id === (B.CARPET_RED || 148) ||
+      id === (B.CARPET_BLUE || 149) ||
+      id === (B.CARPET_GREEN || 150) ||
+      id === (B.CARPET_YELLOW || 151) ||
+      id === (B.CARPET_BLACK || 152) ||
+      id === (B.CARPET_PURPLE || 153) ||
+      id === (B.CARPET_CYAN || 154)
+    ) {
+      return true;
+    }
+    if (
+      (B.COBWEB !== undefined && id === B.COBWEB) ||
+      (B.SNOW_LAYER !== undefined && id === B.SNOW_LAYER) ||
+      (B.OAK_SAPLING !== undefined && id === B.OAK_SAPLING) ||
+      (B.BIRCH_SAPLING !== undefined && id === B.BIRCH_SAPLING) ||
+      (B.SPRUCE_SAPLING !== undefined && id === B.SPRUCE_SAPLING) ||
+      (B.JUNGLE_SAPLING !== undefined && id === B.JUNGLE_SAPLING) ||
+      (B.ACACIA_SAPLING !== undefined && id === B.ACACIA_SAPLING) ||
+      (B.CHERRY_SAPLING !== undefined && id === B.CHERRY_SAPLING)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function handleFluidWashAway(world, x, y, z, oldId, oldMeta, fluidId, entities, audio) {
+    const B = getBlocks();
+    const I = getItems();
+    if (!oldId || oldId === B.AIR || oldId === B.WATER || oldId === B.LAVA) return;
+
+    // Fire extinguished by water or replaced by lava
+    if (oldId === B.FIRE || oldId === (B.SOUL_FIRE || 99)) {
+      if (fluidId === B.WATER) emitReactionEffects(world, x, y, z, B.AIR, entities, audio);
+      return;
+    }
+
+    // Lava destroys washed-away blocks without drops
+    if (fluidId === B.LAVA) {
+      emitReactionEffects(world, x, y, z, B.AIR, entities, audio);
+      return;
+    }
+
+    // Water washes away non-solid blocks and drops their items
+    if (!entities || typeof entities.spawnDrop !== 'function') return;
+
+    if (oldId === (B.REDSTONE_WIRE || 66)) {
+      entities.spawnDrop(x + 0.5, y + 0.4, z + 0.5, I.REDSTONE || 147, 1);
+      return;
+    }
+    if (oldId === (B.WHEAT || 65)) {
+      const stage = (oldMeta || 0) & 3;
+      if (stage >= 3 && I.WHEAT_ITEM) {
+        entities.spawnDrop(x + 0.5, y + 0.4, z + 0.5, I.WHEAT_ITEM, 1);
+      }
+      if (I.WHEAT_SEEDS) {
+        entities.spawnDrop(x + 0.5, y + 0.4, z + 0.5, I.WHEAT_SEEDS, stage >= 3 ? 2 : 1);
+      }
+      return;
+    }
+    if (oldId === (B.NETHER_WART || 77)) {
+      const nStage = (oldMeta || 0) & 3;
+      if (I.NETHER_WART_ITEM) {
+        entities.spawnDrop(x + 0.5, y + 0.4, z + 0.5, I.NETHER_WART_ITEM, nStage >= 3 ? 3 : 1);
+      }
+      return;
+    }
+    if (oldId === B.TALL_GRASS) {
+      if (Math.random() < 0.125 && I.WHEAT_SEEDS) {
+        entities.spawnDrop(x + 0.5, y + 0.4, z + 0.5, I.WHEAT_SEEDS, 1);
+      }
+      return;
+    }
+    if (oldId === (B.GLOW_BERRIES_VINE || 246)) {
+      if (I.GLOW_BERRIES) {
+        entities.spawnDrop(x + 0.5, y + 0.4, z + 0.5, I.GLOW_BERRIES, 1);
+      }
+      return;
+    }
+    if (B.COBWEB !== undefined && oldId === B.COBWEB) {
+      if (I.STRING) entities.spawnDrop(x + 0.5, y + 0.4, z + 0.5, I.STRING, 1);
+      return;
+    }
+    if (B.SNOW_LAYER !== undefined && oldId === B.SNOW_LAYER) {
+      return;
+    }
+    entities.spawnDrop(x + 0.5, y + 0.4, z + 0.5, oldId, 1);
   }
 
   function isSolidOrLiquid(world, x, y, z) {
@@ -190,17 +285,30 @@
   /**
    * Returns ground horizontal acceleration & slip factor for Player physics.
    * Normal ground accel is 18.0; Ice is ~2.4 (high inertia / low friction).
+   * Provides both `drag` (read by src/player.js) and `stopDrag` (read by tests).
    */
   function getGroundPhysics(world, x, y, z) {
+    const B = getBlocks();
     const bx = Math.floor(x);
     const by = Math.floor(y - 0.1);
     const bz = Math.floor(z);
     const belowId = world ? world.getBlock(bx, by, bz) : 0;
+    if (B.BLUE_ICE !== undefined && belowId === B.BLUE_ICE) {
+      return {
+        slippery: true,
+        blockId: belowId,
+        accel: 1.4,
+        drag: 0.9,
+        stopDrag: 0.9,
+        speedMult: 1.15,
+      };
+    }
     if (isSlipperyBlock(belowId)) {
       return {
         slippery: true,
         blockId: belowId,
         accel: 2.4,
+        drag: 1.8,
         stopDrag: 1.8,
         speedMult: 1.08,
       };
@@ -209,9 +317,110 @@
       slippery: false,
       blockId: belowId,
       accel: 18.0,
+      drag: 18.0,
       stopDrag: 18.0,
       speedMult: 1.0,
     };
+  }
+
+  /**
+   * Computes horizontal fluid current vector at world position (x, y, z)
+   * so flowing water/lava pushes entities and dropped items downstream.
+   */
+  function getFluidFlowVector(world, x, y, z) {
+    if (!world) return [0, 0, 0];
+    const B = getBlocks();
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const iz = Math.floor(z);
+    const bid = world.getBlock(ix, iy, iz);
+    if (bid !== B.WATER && bid !== B.LAVA) return [0, 0, 0];
+
+    const curMeta = world.getMeta(ix, iy, iz) & 15;
+    const curEff = isFalling(curMeta) ? 0 : getFluidLevel(curMeta);
+    let fx = 0;
+    let fz = 0;
+
+    for (let d = 0; d < 4; d++) {
+      const dx = HORIZ_DIRS[d][0];
+      const dz = HORIZ_DIRS[d][1];
+      const nbId = world.getBlock(ix + dx, iy, iz + dz);
+      if (nbId === bid) {
+        const nbMeta = world.getMeta(ix + dx, iy, iz + dz) & 15;
+        const nbEff = isFalling(nbMeta) ? 0 : getFluidLevel(nbMeta);
+        const diff = nbEff - curEff;
+        if (diff !== 0) {
+          fx += dx * diff;
+          fz += dz * diff;
+        }
+      } else if (isFluidReplaceable(nbId)) {
+        const belowNb = iy > 0 ? world.getBlock(ix + dx, iy - 1, iz + dz) : 0;
+        if (belowNb === bid) {
+          fx += dx * 2;
+          fz += dz * 2;
+        }
+      }
+    }
+
+    const len = Math.hypot(fx, fz);
+    if (len < 1e-4) return [0, 0, 0];
+    const strength = bid === B.WATER ? 1.8 : 0.7;
+    return [(fx / len) * strength, 0, (fz / len) * strength];
+  }
+
+  /**
+   * Authentic Java bubble columns: water source column above Soul Sand lifts up
+   * and restores breath; water source column above Magma Block pulls down.
+   */
+  function getBubbleColumnEffect(world, x, y, z) {
+    if (!world) return null;
+    const B = getBlocks();
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const iz = Math.floor(z);
+    if (world.getBlock(ix, iy, iz) !== B.WATER) return null;
+
+    for (let checkY = iy; checkY >= Math.max(0, iy - 32); checkY--) {
+      const bid = world.getBlock(ix, checkY, iz);
+      if (bid === B.WATER) continue;
+      if (bid === B.SOUL_SAND) {
+        return { kind: 'up', vy: 6.5, restoreAir: true, sourceY: checkY };
+      }
+      if (B.MAGMA_BLOCK !== undefined && bid === B.MAGMA_BLOCK) {
+        return { kind: 'down', vy: -4.5, restoreAir: true, sourceY: checkY };
+      }
+      return null;
+    }
+    return null;
+  }
+
+  function isItemFireproof(itemId) {
+    const I = getItems();
+    const B = getBlocks();
+    if (!itemId) return false;
+    if (
+      (I.NETHERITE_INGOT && itemId === I.NETHERITE_INGOT) ||
+      (I.NETHERITE_SCRAP && itemId === I.NETHERITE_SCRAP) ||
+      (I.NETHERITE_SWORD && itemId === I.NETHERITE_SWORD) ||
+      (I.NETHERITE_PICKAXE && itemId === I.NETHERITE_PICKAXE) ||
+      (I.NETHERITE_AXE && itemId === I.NETHERITE_AXE) ||
+      (I.NETHERITE_SHOVEL && itemId === I.NETHERITE_SHOVEL) ||
+      (I.NETHERITE_HOE && itemId === I.NETHERITE_HOE) ||
+      (I.NETHERITE_HELMET && itemId === I.NETHERITE_HELMET) ||
+      (I.NETHERITE_CHESTPLATE && itemId === I.NETHERITE_CHESTPLATE) ||
+      (I.NETHERITE_LEGGINGS && itemId === I.NETHERITE_LEGGINGS) ||
+      (I.NETHERITE_BOOTS && itemId === I.NETHERITE_BOOTS) ||
+      (B.ANCIENT_DEBRIS && itemId === B.ANCIENT_DEBRIS) ||
+      (B.NETHERITE_BLOCK && itemId === B.NETHERITE_BLOCK)
+    ) {
+      return true;
+    }
+    const info = MC.Registry && typeof MC.Registry.getItemInfo === 'function'
+      ? MC.Registry.getItemInfo(itemId)
+      : null;
+    if (info && info.fireproof) return true;
+    if (info && info.name && /netherite|ancient debris/i.test(String(info.name))) return true;
+    return false;
   }
 
   function isStrongHeatEmitter(id, meta) {
@@ -578,6 +787,9 @@
       } else if (isDropOffBelow(world, x, y, z, fluidId)) {
         const belowMeta = world.getMeta(x, y - 1, z) & 15;
         if (belowId !== fluidId || !isFalling(belowMeta)) {
+          if (belowId !== B.AIR && belowId !== fluidId) {
+            handleFluidWashAway(world, x, y - 1, z, belowId, belowMeta, fluidId, entities, audio);
+          }
           world.setBlock(x, y - 1, z, fluidId, FALLING_BIT, {
             recordMod: true,
             triggerFluid: false,
@@ -634,6 +846,10 @@
               targetMeta = 0;
             }
           }
+        }
+
+        if (nbId !== B.AIR && nbId !== fluidId) {
+          handleFluidWashAway(world, nx, y, nz, nbId, world.getMeta(nx, y, nz), fluidId, entities, audio);
         }
 
         world.setBlock(nx, y, nz, fluidId, targetMeta, {
@@ -919,7 +1135,15 @@
       triggerFluid: true,
       entities: entities,
     });
-    return info;
+    return {
+      ok: true,
+      fluid: info.fluid,
+      blockId: info.blockId,
+      itemId: info.itemId,
+      x: info.x,
+      y: info.y,
+      z: info.z,
+    };
   }
 
   function placeFluid(world, x, y, z, fluidId, opts) {
@@ -927,13 +1151,33 @@
     const ix = Math.floor(x);
     const iy = Math.floor(y);
     const iz = Math.floor(z);
-    if (fluidId !== B.WATER && fluidId !== B.LAVA) return { placed: false, reacted: false };
+    if (fluidId !== B.WATER && fluidId !== B.LAVA) {
+      return { ok: false, placed: false, reacted: false, evaporated: false };
+    }
     const existing = world.getBlock(ix, iy, iz);
     if (!isFluidReplaceable(existing) && existing !== B.WATER && existing !== B.LAVA) {
-      return { placed: false, reacted: false };
+      return { ok: false, placed: false, reacted: false, evaporated: false };
     }
     const entities = opts && opts.entities;
     const audio = opts && opts.audio;
+
+    // Authentic Java Edition: placing water in the Nether immediately evaporates with fizz & smoke!
+    if (fluidId === B.WATER && world && world.dimension === 'nether') {
+      emitReactionEffects(world, ix, iy, iz, B.AIR, entities, audio);
+      return {
+        ok: true,
+        placed: false,
+        evaporated: true,
+        reacted: false,
+        fluid: 'water',
+        pos: [ix, iy, iz],
+      };
+    }
+
+    if (existing !== B.AIR && existing !== B.WATER && existing !== B.LAVA) {
+      handleFluidWashAway(world, ix, iy, iz, existing, world.getMeta(ix, iy, iz), fluidId, entities, audio);
+    }
+
     world.setBlock(ix, iy, iz, fluidId, 0, {
       recordMod: true,
       triggerFluid: true,
@@ -942,7 +1186,9 @@
     });
     const reacted = world.getBlock(ix, iy, iz) !== fluidId || checkReactionsAt(world, ix, iy, iz, entities, audio) > 0;
     return {
+      ok: true,
       placed: true,
+      evaporated: false,
       reacted: reacted,
       fluid: fluidId === B.WATER ? 'water' : 'lava',
       pos: [ix, iy, iz],
@@ -1070,6 +1316,10 @@
     isSolidOrLiquid: isSolidOrLiquid,
     isSlipperyBlock: isSlipperyBlock,
     getGroundPhysics: getGroundPhysics,
+    getFluidFlowVector: getFluidFlowVector,
+    getBubbleColumnEffect: getBubbleColumnEffect,
+    isItemFireproof: isItemFireproof,
+    handleFluidWashAway: handleFluidWashAway,
     scheduleCell: scheduleCell,
     scheduleNeighborFluids: scheduleNeighborFluids,
     checkReactionsAt: checkReactionsAt,

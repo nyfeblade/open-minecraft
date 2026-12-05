@@ -185,11 +185,14 @@
    * Verified 1:1 against MC.TEX indices in src/textures.js.
    */
   var SELF_LUMINOUS_LAYERS = Object.freeze({
+    LAVA: 14,
     FURNACE_LIT_FRONT: 35,
     TORCH: 41,
     GLOWSTONE: 66,
+    PORTAL: 67,
     FIRE: 72,
     END_PORTAL_EYE: 80,
+    END_PORTAL_STARFIELD: 81,
     REDSTONE_TORCH_ON: 93,
     REDSTONE_LAMP_ON: 97,
     POWERED_RAIL_ON: 123,
@@ -202,6 +205,8 @@
     GLOW_BERRIES_VINE: 215,
     AMETHYST_CLUSTER: 221,
     SCULK_SENSOR_TOP: 224,
+    SCULK_SHRIEKER_TOP: 226,
+    SCULK_CATALYST_TOP: 230,
   });
 
   MC.VisualPolish = {

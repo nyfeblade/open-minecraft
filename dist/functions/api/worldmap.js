@@ -6,6 +6,7 @@ const MAX_BODY_BYTES = 512 * 1024; // 512 KB outer JSON cap
 const MAX_TILES_PER_BATCH = 32;
 const MAX_TILES_PER_QUERY = 128;
 const MAX_MARKERS_PER_WORLD = 50;
+const MAX_WORLDS_PER_OWNER = 50;
 const PIN_TTL_MS = 90 * 1000; // 90 seconds fresh player pin window
 const PIN_STALE_PURGE_MS = 10 * 60 * 1000; // 10 minutes
 const PIN_RATE_WINDOW_MS = 60 * 1000;
@@ -16,7 +17,8 @@ const WORLD_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MARKER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const REALM_ID_RE = /^[A-Za-z0-9_-]{0,64}$/;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const BASE64_RE = /^[A-Za-z0-9+/=]+$/;
+const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const VALID_MARKER_ICONS = new Set(['home', 'village', 'portal', 'castle', 'mine', 'pin']);
 const VALID_DIMENSIONS = new Set(['overworld', 'nether', 'end']);
 const VALID_MODES = new Set(['default', 'superflat', 'skyblock', 'amplified', 'creative', 'survival']);
@@ -96,12 +98,13 @@ function buildCorsHeaders(request) {
   return headers;
 }
 
-function jsonResponse(request, payload, status = 200) {
+function jsonResponse(request, payload, status = 200, extraHeaders = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      ...buildCorsHeaders(request)
+      ...buildCorsHeaders(request),
+      ...(extraHeaders || {})
     }
   });
 }
@@ -111,7 +114,7 @@ function getDb(context) {
 }
 
 function parseCookies(headerValue) {
-  const map = {};
+  const map = Object.create(null);
   if (!headerValue || typeof headerValue !== 'string') return map;
   const pairs = headerValue.split(';');
   for (let i = 0; i < pairs.length; i++) {
@@ -121,7 +124,7 @@ function parseCookies(headerValue) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) {
+    if (key && !FORBIDDEN_JSON_KEYS.has(key)) {
       try {
         map[key] = decodeURIComponent(val);
       } catch (_) {
@@ -439,7 +442,8 @@ async function ensureSchema(db) {
       dimension VARCHAR(16) NOT NULL DEFAULT 'overworld',
       updated_at BIGINT NOT NULL,
       PRIMARY KEY (world_id, user_id),
-      INDEX idx_ov_map_pins_world_updated (world_id, updated_at)
+      INDEX idx_ov_map_pins_world_updated (world_id, updated_at),
+      INDEX idx_ov_map_pins_updated (updated_at)
     )`
   ).run();
 
@@ -795,6 +799,17 @@ export async function POST(request, context) {
         ? realmId
         : (existing ? (existing.realm_id || '') : '');
 
+      // Verify realm membership when linking a world map to a realm
+      if (finalRealmId && (!existing || existing.realm_id !== finalRealmId)) {
+        const isMember = await isRealmMember(db, finalRealmId, me.id);
+        if (!isMember) {
+          return jsonResponse(request, {
+            ok: false,
+            error: 'You must be a member of the specified realm to link a world map'
+          }, 403);
+        }
+      }
+
       if (existing) {
         await db.prepare(
           `UPDATE ov_map_worlds
@@ -836,6 +851,18 @@ export async function POST(request, context) {
           world: updatedWorld,
           serverTime: now
         }, 200);
+      }
+
+      const ownedCountRow = await db.prepare(
+        'SELECT COUNT(*) AS cnt FROM ov_map_worlds WHERE owner_id = ?'
+      ).bind(me.id).first();
+      const ownedCount = Number(ownedCountRow && ownedCountRow.cnt) || 0;
+      if (ownedCount >= MAX_WORLDS_PER_OWNER) {
+        return jsonResponse(request, {
+          ok: false,
+          code: 'QUOTA_EXCEEDED',
+          error: `Maximum ${MAX_WORLDS_PER_OWNER} mapped worlds per account reached`
+        }, 403);
       }
 
       await db.prepare(
@@ -963,27 +990,24 @@ export async function POST(request, context) {
         });
       }
 
-      for (let i = 0; i < validated.length; i++) {
-        const t = validated[i];
-        await db.prepare(
-          `INSERT INTO ov_map_tiles (
-            world_id, tx, tz, surface_b64, height_b64, biome_b64, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE
-            surface_b64 = VALUES(surface_b64),
-            height_b64 = VALUES(height_b64),
-            biome_b64 = VALUES(biome_b64),
-            updated_at = VALUES(updated_at)`
-        ).bind(
-          worldId,
-          t.tx,
-          t.tz,
-          t.surface_b64,
-          t.height_b64,
-          t.biome_b64,
-          now
-        ).run();
-      }
+      await Promise.all(validated.map((t) => db.prepare(
+        `INSERT INTO ov_map_tiles (
+          world_id, tx, tz, surface_b64, height_b64, biome_b64, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+          surface_b64 = VALUES(surface_b64),
+          height_b64 = VALUES(height_b64),
+          biome_b64 = VALUES(biome_b64),
+          updated_at = VALUES(updated_at)`
+      ).bind(
+        worldId,
+        t.tx,
+        t.tz,
+        t.surface_b64,
+        t.height_b64,
+        t.biome_b64,
+        now
+      ).run()));
 
       const countRow = await db.prepare(
         'SELECT COUNT(*) AS cnt FROM ov_map_tiles WHERE world_id = ?'
@@ -1233,4 +1257,16 @@ export async function POST(request, context) {
     console.error('[api/worldmap POST]', err && err.message ? err.message : err);
     return jsonResponse(request, { ok: false, error: 'Internal server error' }, 500);
   }
+}
+
+export async function PUT(request) {
+  return jsonResponse(request, { ok: false, error: 'Method not allowed' }, 405, {
+    Allow: 'GET, POST, OPTIONS'
+  });
+}
+
+export async function DELETE(request) {
+  return jsonResponse(request, { ok: false, error: 'Method not allowed' }, 405, {
+    Allow: 'GET, POST, OPTIONS'
+  });
 }

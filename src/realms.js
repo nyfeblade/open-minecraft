@@ -719,12 +719,21 @@
       return Promise.resolve('');
     }
     var user = getCurrentUser();
+    var canonicalSeed = (MC.Noise && typeof MC.Noise.normalizeSeed === 'function')
+      ? MC.Noise.normalizeSeed(realm.seed != null ? realm.seed : 1337)
+      : (Number(realm.seed || 1337) | 0);
+    var terrainMode = (realm.worldMode && realm.worldMode !== 'survival' && realm.worldMode !== 'creative')
+      ? realm.worldMode
+      : 'default';
     var opts = {
       hostName: (user && user.username) || 'Host',
-      seed: String(realm.seed || 1337),
+      playerName: (user && user.username) || 'Host',
+      seed: String(canonicalSeed),
+      seedInt: canonicalSeed,
       gameMode: realm.mode || 'survival',
-      worldMode: realm.mode || 'survival',
+      worldMode: terrainMode,
       worldName: realm.name || 'OpenVoxel Realm',
+      visibility: 'private',
       isPublic: false,
       maxPlayers: realm.maxPlayers || 8
     };

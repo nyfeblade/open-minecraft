@@ -97,11 +97,13 @@ function isMissingTableError(err) {
   );
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function safeJsonParse(raw, fallback) {
   if (raw == null || raw === '') return fallback;
   if (typeof raw !== 'string') return raw;
   try {
-    return JSON.parse(raw);
+    return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
   } catch (_) {
     return fallback;
   }
